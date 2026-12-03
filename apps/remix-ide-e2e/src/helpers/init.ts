@@ -31,6 +31,27 @@ export default function (browser: NightwatchBrowser, callback: VoidFunction, url
     .url(targetUrl)
     .pause(5000)
     .switchBrowserTab(0)
+    // The AI assistant's first-use dialog traps focus inside its own panel.
+    // Dismiss it through its real action before file-picker and keyboard tests;
+    // the app may mount the dialog shortly after the landing page does.
+    .waitUntil(function () {
+      return new Promise((resolve) => {
+        browser.execute(function () {
+          if (!document.querySelector('#ai-panel')) return true
+          if (localStorage.getItem('usageIntroductionModalOpened') === 'true') return true
+
+          const welcomeButton = document.querySelector('.usage-introduction-modal .btns-wrapper button') as HTMLButtonElement
+          if (welcomeButton) {
+            welcomeButton.click()
+            return true
+          }
+          return false
+        }, [], (result) => resolve(Boolean(result && result.value)))
+      })
+    }, 10000, 100, 'AI assistant welcome dialog is dismissed before E2E interactions')
+    .waitForElementNotPresent('.usage-introduction-modal', 10000)
+    .clickIfPresent('[data-id="usageAnalyticsConsent"] button:last-child')
+    .waitForElementNotPresent('[data-id="usageAnalyticsConsent"]', 10000)
     .execute(function () {
       const skip = document.querySelector('[id="remixTourSkipbtn"]') as HTMLElement
       if (skip) skip.click()
@@ -47,7 +68,8 @@ export default function (browser: NightwatchBrowser, callback: VoidFunction, url
       const overlay = document.querySelector('#webpack-dev-server-client-overlay')
       if (overlay && overlay.parentElement) overlay.parentElement.removeChild(overlay)
     })
-    .fullscreenWindow(() => {
+    // Retain the configured browser viewport; OS fullscreen uses host dimensions.
+    .perform(() => {
       if (preloadPlugins) {
         initModules(browser, () => {
           browser.clickLaunchIcon('solidity')

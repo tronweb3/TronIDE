@@ -21,6 +21,7 @@
 import { util } from '@remix-project/remix-lib'
 // eslint-disable-next-line camelcase
 const { sha3_256 } = util
+const STORAGE_SNAPSHOT_INTERVAL = 64
 
 export class TraceCache {
   returnValues
@@ -35,6 +36,8 @@ export class TraceCache {
   callDataChanges
   memoryChanges
   storageChanges
+  storageChangesByAddress
+  storageChangeSnapshotsByAddress
   sstore
 
   constructor () {
@@ -56,6 +59,8 @@ export class TraceCache {
     this.callDataChanges = []
     this.memoryChanges = []
     this.storageChanges = []
+    this.storageChangesByAddress = {}
+    this.storageChangeSnapshotsByAddress = {}
     this.sstore = {} // all sstore occurence in the trace
   }
 
@@ -128,27 +133,89 @@ export class TraceCache {
   resetStoreChanges (index, address, key, value) {
     this.sstore = {}
     this.storageChanges = []
+    this.storageChangesByAddress = {}
+    this.storageChangeSnapshotsByAddress = {}
   }
 
   pushStoreChanges (index, address, key, value) {
+    const hashedKey = key && sha3_256(key)
     this.sstore[index] = {
       address: address,
       key: key,
       value: value,
-      hashedKey: key && sha3_256(key)
+      hashedKey
     }
     this.storageChanges.push(index)
+    if (address && key) this.pushStorageDelta(index, address, key, value, hashedKey)
+  }
+
+  // Replay deltas include frame rollback, but sstore retains only the original
+  // trace facts. null restores the unknown provider baseline, never a guessed 0.
+  pushStorageDelta (index, address, key, value, hashedKey) {
+    if (!this.storageChangesByAddress[address]) this.storageChangesByAddress[address] = []
+    const changes = this.storageChangesByAddress[address]
+    changes.push({ index, key, value, hashedKey })
+    if (changes.length % STORAGE_SNAPSHOT_INTERVAL === 0) {
+      if (!this.storageChangeSnapshotsByAddress[address]) this.storageChangeSnapshotsByAddress[address] = []
+      const snapshots = this.storageChangeSnapshotsByAddress[address]
+      const previousSnapshot = snapshots.length > 0 ? snapshots[snapshots.length - 1] : null
+      const snapshot = Object.assign({}, previousSnapshot ? previousSnapshot.storage : {})
+      const start = previousSnapshot ? previousSnapshot.changeCount : 0
+      for (let i = start; i < changes.length; i++) {
+        const change = changes[i]
+        if (change.value === null) delete snapshot[change.hashedKey]
+        else snapshot[change.hashedKey] = { key: change.key, value: change.value }
+      }
+      snapshots.push({ index, changeCount: changes.length, storage: snapshot })
+    }
+  }
+
+  storageHistoryAt (index, address) {
+    const changes = this.storageChangesByAddress[address] || []
+    // The per-address list is append-only in trace order. Find the first
+    // change after the requested step instead of scanning every SSTORE from
+    // every contract for every StorageViewer instance.
+    let low = 0
+    let high = changes.length
+    while (low < high) {
+      const middle = low + Math.floor((high - low) / 2)
+      if (changes[middle].index <= index) low = middle + 1
+      else high = middle
+    }
+    const snapshots = this.storageChangeSnapshotsByAddress[address] || []
+    let snapshotLow = 0
+    let snapshotHigh = snapshots.length
+    while (snapshotLow < snapshotHigh) {
+      const middle = snapshotLow + Math.floor((snapshotHigh - snapshotLow) / 2)
+      if (snapshots[middle].index <= index) snapshotLow = middle + 1
+      else snapshotHigh = middle
+    }
+    const snapshot = snapshotLow > 0 ? snapshots[snapshotLow - 1] : null
+    return { changes, end: low, snapshot }
+  }
+
+  storageValueAt (index, address, hashedKey) {
+    const { changes, end, snapshot } = this.storageHistoryAt(index, address)
+    const start = snapshot ? snapshot.changeCount : 0
+    // Rollback needs only touched slots at frame entry. Search at most the
+    // uncheckpointed tail, not a full state copy for every frame or SSTORE.
+    for (let i = end - 1; i >= start; i--) {
+      if (changes[i].hashedKey === hashedKey) return changes[i].value
+    }
+    return snapshot && snapshot.storage[hashedKey] ? snapshot.storage[hashedKey].value : null
   }
 
   accumulateStorageChanges (index, address, storage) {
-    const ret = Object.assign({}, storage)
-    for (var k in this.storageChanges) {
-      const changesIndex = this.storageChanges[k]
-      if (changesIndex > index) {
-        return ret
-      }
-      var sstore = this.sstore[changesIndex]
-      if (sstore.address === address && sstore.key) {
+    let ret = Object.assign({}, storage)
+    const { changes, end, snapshot } = this.storageHistoryAt(index, address)
+    const start = snapshot ? snapshot.changeCount : 0
+    if (snapshot) ret = Object.assign(ret, snapshot.storage)
+    for (let i = start; i < end; i++) {
+      const sstore = changes[i]
+      if (sstore.value === null) {
+        if (Object.prototype.hasOwnProperty.call(storage, sstore.hashedKey)) ret[sstore.hashedKey] = storage[sstore.hashedKey]
+        else delete ret[sstore.hashedKey]
+      } else {
         ret[sstore.hashedKey] = {
           key: sstore.key,
           value: sstore.value

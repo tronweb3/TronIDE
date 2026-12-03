@@ -27,5 +27,7 @@ module.exports = {
     ]
   },
   moduleFileExtensions: ['ts', 'tsx', 'js', 'jsx', 'html'],
-  coverageDirectory: '../../../coverage/libs/remix-ui/modal-dialog'
+  coverageDirectory: '../../../coverage/libs/remix-ui/modal-dialog',
+  // Preserve existing snapshots when upgrading Jest.
+  snapshotFormat: { escapeString: true, printBasicPrototype: true }
 }

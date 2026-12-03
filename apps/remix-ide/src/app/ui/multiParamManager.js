@@ -19,13 +19,17 @@
 
 'use strict'
 
-var yo = require('yo-yo')
+const { html: yo, i18nText, bindAttribute } = require('../../../../../libs/remix-ui/i18n/dom')
+const { uiMessage } = require('../../../../../libs/remix-ui/i18n')
 var css = require('../../universal-dapp-styles')
 var copyToClipboard = require('./copy-to-clipboard')
 var modalDialogCustom = require('./modal-dialog-custom')
 var remixLib = require('@remix-project/remix-lib')
 var txFormat = remixLib.execution.txFormat
 var txIntegerUtils = remixLib.execution.txIntegerUtils
+
+const { integerArgumentError } = require('./abi-integer-validation')
+let parameterErrorId = 0
 
 class MultiParamManager {
   /**
@@ -40,7 +44,7 @@ class MultiParamManager {
     */
   constructor (lookupOnly, funABI, clickCallBack, inputs, title, evmBC, isDeploy) {
     this.lookupOnly = lookupOnly
-    this.funABI = funABI
+    this.funABI = { ...funABI, inputs: funABI.inputs || [] }
     this.clickCallBack = clickCallBack
     this.inputs = inputs
     this.title = title
@@ -51,16 +55,22 @@ class MultiParamManager {
   }
 
   switchMethodViewOn () {
+    this.clearParameterError()
+    if (!this.validateSingleInputUnsafeIntegers()) return
+    try { this.makeMultiVal() } catch (_) {
+      return this.showParameterError(this.basicInputField, 'Check argument syntax.')
+    }
     this.contractActionsContainerSingle.style.display = 'none'
     this.contractActionsContainerMulti.style.display = 'flex'
-    this.makeMultiVal()
+    const focusTarget = this.multiFields.querySelector('input') || this.contractActionsContainerMulti.querySelector('[data-id="collapseMethodParameters"]')
+    focusTarget.focus()
   }
 
   switchMethodViewOff () {
     this.contractActionsContainerSingle.style.display = 'flex'
     this.contractActionsContainerMulti.style.display = 'none'
-    var multiValString = this.getMultiValsString()
-    if (multiValString) this.basicInputField.value = multiValString
+    this.basicInputField.value = this.getMultiValsString()
+    this.expandButton.focus()
   }
 
   getValue (item, index) {
@@ -69,29 +79,19 @@ class MultiParamManager {
   }
 
   getMultiValsString () {
-    var valArray = this.multiFields.querySelectorAll('input')
-    var ret = ''
-    var valArrayTest = []
-
-    for (var j = 0; j < valArray.length; j++) {
-      if (ret !== '') ret += ','
-      var elVal = valArray[j].value
-      valArrayTest.push(elVal)
-      elVal = elVal.replace(/(^|,\s+|,)(\d+)(\s+,|,|$)/g, '$1"$2"$3') // replace non quoted number by quoted number
-      elVal = elVal.replace(/(^|,\s+|,)(0[xX][0-9a-fA-F]+)(\s+,|,|$)/g, '$1"$2"$3') // replace non quoted hex string by quoted hex string
+    const values = [...this.multiFields.querySelectorAll('input')].map(input => input.value)
+    if (values.every(value => value === '')) return ''
+    return values.map(value => {
+      const normalized = txFormat.normalizeJsonLikeParamLiterals(value)
       try {
-        JSON.parse(elVal)
-      } catch (e) {
-        elVal = '"' + elVal + '"'
+        JSON.parse(normalized)
+        return normalized
+      } catch (_) {
+        // Expanded text fields also accept unquoted strings. Escape their
+        // contents without trimming whitespace or changing embedded numbers.
+        return JSON.stringify(value)
       }
-      ret += elVal
-    }
-    var valStringTest = valArrayTest.join('')
-    if (valStringTest) {
-      return ret
-    } else {
-      return ''
-    }
+    }).join(',')
   }
 
   emptyInputs () {
@@ -103,35 +103,30 @@ class MultiParamManager {
   }
 
   makeMultiVal () {
-    var inputString = this.basicInputField.value
-    if (inputString) {
-      // inputString = inputString.replace(/(^|,\s+|,)(\d+)(\s+,|,|$)/g, '$1"$2"$3') // replace non quoted number by quoted number
-      // inputString = inputString.replace(/(^|,\s+|,)(0[xX][0-9a-fA-F]+)(\s+,|,|$)/g, '$1"$2"$3') // replace non quoted hex string by quoted hex string
-      // var inputJSON = JSON.parse('[' + inputString + ']')
-      var inputJSON = txFormat?.parseFunctionParams(inputString)
-      var multiInputs = this.multiFields.querySelectorAll('input')
-      for (var k = 0; k < multiInputs.length; k++) {
-        if (inputJSON[k]) {
-          multiInputs[k].value = JSON.stringify(inputJSON[k])
-        }
-      }
-    }
+    const values = txFormat.parseFunctionParams(this.basicInputField.value)
+    if (values.length > (this.funABI.inputs || []).length) throw new Error('Too many arguments.')
+    // Parse completely before touching either view. Empty and missing fields
+    // must overwrite previous values just as false and zero do.
+    this.multiFields.querySelectorAll('input').forEach((input, index) => {
+      input.value = index < values.length ? JSON.stringify(values[index]) : ''
+    })
   }
 
   showUnsafeIntegerAlert (findings) {
     const items = findings.map((finding) => {
-      const label = finding.name || `Argument ${finding.index + 1}`
+      const label = finding.name || i18nText('Argument {index}', { index: finding.index + 1 })
       return yo`<li>${label}: <code>${finding.value}</code></li>`
     })
     const firstFinding = findings[0]
-    const firstLabel = firstFinding.name || `Argument ${firstFinding.index + 1}`
-    const message = findings.length === 1
-      ? txIntegerUtils.formatSafeIntegerRangeError(firstLabel)
-      : txIntegerUtils.formatSafeIntegerRangeError('Multiple inputs')
+    const firstLabel = firstFinding.name || uiMessage('Argument {index}', { index: firstFinding.index + 1 })
+    const resolution = uiMessage('Keep the value by enclosing it in double quotes, for example "9007199254740993".')
+    const message = uiMessage(txIntegerUtils.formatSafeIntegerRangeError('{field}', '{resolution}'), {
+      field: findings.length === 1 ? firstLabel : uiMessage('Multiple inputs'), resolution
+    })
 
-    modalDialogCustom.alert('Unsafe integer input', yo`
+    modalDialogCustom.alert(uiMessage('Unsafe integer input'), yo`
       <div>
-        <div>${message}</div>
+        <div>${i18nText(message)}</div>
         <ul class="mt-2 mb-0">
           ${items}
         </ul>
@@ -174,17 +169,63 @@ class MultiParamManager {
     return false
   }
 
+  clearParameterError () {
+    if (this.parameterError) this.parameterError.replaceChildren()
+    for (const field of [this.basicInputField, ...this.multiFields.querySelectorAll('input')]) {
+      field.classList.remove('is-invalid')
+      field.removeAttribute('aria-invalid')
+      field.removeAttribute('aria-describedby')
+    }
+  }
+
+  showParameterError (field, message, type) {
+    field.classList.add('is-invalid')
+    field.setAttribute('aria-invalid', 'true')
+    field.setAttribute('aria-describedby', this.parameterError.id)
+    this.parameterError.replaceChildren(i18nText(message, { type }))
+    field.focus()
+    return false
+  }
+
+  validateIntegerArguments (expanded) {
+    this.clearParameterError()
+    const abi = this.funABI.inputs || []
+    const raw = expanded ? this.getMultiValsString() : this.basicInputField.value
+    // Raw encoded calldata remains supported by the downstream encoder.
+    if (!abi.length || raw.startsWith('raw:0x')) return true
+    let values
+    try { values = txFormat.parseFunctionParams(raw) } catch (_) {
+      return this.showParameterError(expanded ? this.multiFields.querySelector('input') : this.basicInputField, 'Check argument syntax.')
+    }
+    for (let i = 0; i < abi.length; i++) {
+      const message = integerArgumentError(abi[i].type, values[i])
+      if (message) return this.showParameterError(expanded ? this.multiFields.querySelectorAll('input')[i] : this.basicInputField, message, abi[i].type)
+    }
+    try { remixLib.execution.txHelper.normalizeBooleanArguments(abi, values) } catch (error) {
+      return this.showParameterError(expanded ? this.multiFields.querySelector('input') : this.basicInputField, error.message)
+    }
+    return true
+  }
+
   createMultiFields () {
     if (this.funABI.inputs) {
       return yo`<div>
-        ${this.funABI.inputs.map(function (inp) {
-          return yo`<div class="${css.multiArg}"><label for="${inp.name}"> ${inp.name}: </label><input class="form-control" placeholder="${inp.type}" title="${inp.name}" data-id="multiParamManagerInput${inp.name}"></div>`
+        ${this.funABI.inputs.map((inp, index) => {
+          const id = `method-parameter-${this.parameterId}-${index}`
+          const describe = (input) => input.type.startsWith('tuple') && input.components
+            ? `[${input.components.map(part => `${part.name || '_'}: ${describe(part)}`).join(', ')}]${input.type.slice(5)}`
+            : input.type
+          return yo`<div><div class="${css.multiArg}"><label for="${id}"> ${inp.name}: </label><input id="${id}" class="form-control" placeholder="${inp.type}" title="${inp.name}" data-id="multiParamManagerInput${inp.name}"></div>
+            ${inp.type.startsWith('tuple') ? yo`<div class="small text-muted" data-id="tupleInputHint" style="overflow-wrap:anywhere">${i18nText('Fields in order: {fields}', { fields: describe(inp) })}</div>` : null}
+          </div>`
         })}
       </div>`
     }
   }
 
   render () {
+    const parameterId = ++parameterErrorId
+    this.parameterId = parameterId
     var title
     if (this.title) {
       title = this.title
@@ -200,22 +241,26 @@ class MultiParamManager {
     this.basicInputField.setAttribute('data-id', this.inputs)
 
     var onClick = () => {
-      if (!this.validateSingleInputUnsafeIntegers()) return
+      this.onInputChanged?.()
+      if (!this.validateSingleInputUnsafeIntegers() || !this.validateIntegerArguments(false)) return
       this.clickCallBack(this.funABI.inputs, this.basicInputField.value)
     }
     const width = this.isDeploy ? '' : 'w-50'
-    const funcButton = yo`<button onclick=${() => onClick()} class="${css.instanceButton} ${width} btn btn-sm" data-id="multiParamManagerFuncButton">${title}</button>`
+    const funcButton = yo`<button onclick=${() => onClick()} class="${css.instanceButton} ${width} btn btn-sm" data-id="multiParamManagerFuncButton">${this.isDeploy ? i18nText(title) : title}</button>`
+    this.expandButton = yo`<button type="button" class="${css.methCaret} ${css.parameterToggle}" onclick=${() => this.switchMethodViewOn()} data-id="expandMethodParameters" aria-expanded="false" aria-controls=${`method-parameters-${parameterId}`} data-i18n-aria-label="Expand parameters" aria-label="Expand parameters" title=${title}><i class="fas fa-angle-down" aria-hidden="true"></i></button>`
+    if (this.isDeploy) bindAttribute(this.expandButton, 'title', title)
     this.contractActionsContainerSingle = yo`
     <div class="${css.contractActionsContainerSingle} pt-2">
       ${funcButton}
       ${this.basicInputField}
-      <i class="fas fa-angle-down ${css.methCaret}" onclick=${() => this.switchMethodViewOn()} title=${title} ></i>
+      ${this.expandButton}
     </div>`
 
     this.multiFields = this.createMultiFields()
 
     var multiOnClick = () => {
-      if (!this.validateExpandedInputUnsafeIntegers()) return
+      this.onInputChanged?.()
+      if (!this.validateExpandedInputUnsafeIntegers() || !this.validateIntegerArguments(true)) return
       var valsString = this.getMultiValsString()
       if (valsString) {
         this.clickCallBack(this.funABI.inputs, valsString)
@@ -226,12 +271,12 @@ class MultiParamManager {
 
     var expandedButton = yo`<button onclick=${() => { multiOnClick() }} class="${css.instanceButton}" data-id="multiParamManagerExpandedButton"></button>`
 
-    this.contractActionsContainerMulti = yo`<div class="${css.contractActionsContainerMulti}" >
+    this.contractActionsContainerMulti = yo`<div id=${`method-parameters-${parameterId}`} class="${css.contractActionsContainerMulti}" >
       <div class="${css.contractActionsContainerMultiInner} text-dark" >
-        <div onclick=${() => { this.switchMethodViewOff() }} class="${css.multiHeader}">
-          <div class="${css.multiTitle} run-instance-multi-title">${title}</div>
-          <i class='fas fa-angle-up ${css.methCaret}'></i>
-        </div>
+        <button type="button" onclick=${() => { this.switchMethodViewOff() }} class="${css.multiHeader} ${css.parameterToggle}" data-id="collapseMethodParameters" aria-expanded="true" aria-controls=${`method-parameters-${parameterId}`} data-i18n-aria-label="Collapse parameters" aria-label="Collapse parameters">
+          <span class="${css.multiTitle} run-instance-multi-title">${this.isDeploy ? i18nText(title) : title}</span>
+          <i class='fas fa-angle-up ${css.methCaret}' aria-hidden="true"></i>
+        </button>
         ${this.multiFields}
         <div class="${css.group} ${css.multiArg}" >
           ${copyToClipboard(
@@ -259,49 +304,35 @@ class MultiParamManager {
       </div>
     </div>`
 
+    this.parameterError = yo`<div id=${`abi-parameter-error-${parameterId}`} data-id="abiParameterError" class="text-danger mt-1" style="overflow-wrap:anywhere" role="alert"></div>`
+    this.basicInputField.addEventListener('input', () => { this.clearParameterError(); this.onInputChanged?.() })
+    this.multiFields.addEventListener('input', () => { this.clearParameterError(); this.onInputChanged?.() })
     var contractProperty = yo`
       <div class="${css.contractProperty}">
         ${this.contractActionsContainerSingle} ${this.contractActionsContainerMulti}
+        ${this.parameterError}
       </div>
     `
-    if (this.lookupOnly) {
-      // call. stateMutability is either pure or view
-      expandedButton.setAttribute('title', (title + ' - call'))
-      expandedButton.innerHTML = 'call'
-      expandedButton.classList.add('btn-info')
-      expandedButton.setAttribute('data-id', (title + ' - call'))
-      funcButton.setAttribute('title', (title + ' - call'))
-      funcButton.classList.add('btn-info')
-      funcButton.setAttribute('data-id', (title + ' - call'))
-    } else if (this.funABI.stateMutability === 'payable' || this.funABI.payable) {
-      // transact. stateMutability = payable
-      expandedButton.setAttribute('title', (title + ' - transact (payable)'))
-      expandedButton.innerHTML = 'transact'
-      expandedButton.classList.add('btn-danger')
-      expandedButton.setAttribute('data-id', (title + ' - transact (payable)'))
-      funcButton.setAttribute('title', (title + ' - transact (payable)'))
-      funcButton.classList.add('btn-danger')
-      funcButton.setAttribute('data-id', (title + ' - transact (payable)'))
-    } else {
-      // transact. stateMutability = nonpayable
-      expandedButton.setAttribute('title', (title + ' - transact (not payable)'))
-      expandedButton.innerHTML = 'transact'
-      expandedButton.classList.add('btn-warning')
-      expandedButton.setAttribute('data-id', (title + ' - transact (not payable)'))
-      funcButton.classList.add('btn-warning')
-      funcButton.setAttribute('title', (title + ' - transact (not payable)'))
-      funcButton.setAttribute('data-id', (title + ' - transact (not payable)'))
+    const payable = this.funABI.stateMutability === 'payable' || this.funABI.payable
+    const action = this.lookupOnly ? 'call' : payable ? 'transact (payable)' : 'transact (not payable)'
+    const message = this.lookupOnly ? '{name} - call' : payable ? '{name} - transact (payable)' : '{name} - transact (not payable)'
+    const buttonClass = this.lookupOnly ? 'btn-info' : payable ? 'btn-danger' : 'btn-warning'
+    for (const button of [funcButton, expandedButton]) {
+      bindAttribute(button, 'title', uiMessage(message, { name: this.isDeploy ? uiMessage(title) : title }))
+      button.classList.add(buttonClass)
+      button.setAttribute('data-id', title + ' - ' + action)
     }
+    expandedButton.replaceChildren(i18nText(this.lookupOnly ? 'call' : 'transact'))
 
     if (this.funABI.inputs && this.funABI.inputs.length > 0) {
       contractProperty.classList.add(css.hasArgs)
     } else if (this.funABI.type === 'fallback' || this.funABI.type === 'receive') {
       contractProperty.classList.add(css.hasArgs)
       this.basicInputField.setAttribute('title', `'(${this.funABI.type}')`) // probably should pass name instead
-      this.contractActionsContainerSingle.querySelector('i').style.visibility = 'hidden'
+      this.expandButton.style.visibility = 'hidden'
       this.basicInputField.setAttribute('data-id', `'(${this.funABI.type}')`)
     } else {
-      this.contractActionsContainerSingle.querySelector('i').style.visibility = 'hidden'
+      this.expandButton.style.visibility = 'hidden'
       this.basicInputField.style.visibility = 'hidden'
     }
 

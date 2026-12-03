@@ -1,0 +1,19 @@
+{
+  "name": "remix-ui-i18n",
+  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "libs/remix-ui/i18n",
+  "projectType": "library",
+  "targets": {
+    "lint": {
+      "executor": "@nx/eslint:lint",
+      "outputs": [
+        "{options.outputFile}"
+      ],
+      "options": {
+        "lintFilePatterns": [
+          "libs/remix-ui/i18n/**/*.{js,tsx}"
+        ]
+      }
+    }
+  }
+}

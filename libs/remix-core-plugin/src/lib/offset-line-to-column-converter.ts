@@ -20,7 +20,7 @@
 'use strict'
 import { Plugin } from '@remixproject/engine'
 
-import { sourceMappingDecoder } from '@remix-project/remix-debug'
+import * as sourceMappingDecoder from '@remix-project/remix-debug/src/source/sourceMappingDecoder'
 
 const profile = {
   name: 'offsetToLineColumnConverter',

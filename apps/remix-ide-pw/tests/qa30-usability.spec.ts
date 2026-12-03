@@ -1,0 +1,285 @@
+import { test, expect } from '@playwright/test'
+import fs from 'node:fs'
+import { gotoHome, ensureSidePanel, expandRunModule, createFile, setEditorText, saveCurrentFile, useBuiltinCompiler, activateUml } from './helpers'
+
+test.use({ actionTimeout: 15000, video: 'off' })
+
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('usageIntroductionModalOpened', 'true'))
+})
+
+test('Yul compiles through the same top-bar action as Solidity', async ({ page }, info) => {
+  await gotoHome(page)
+  await createFile(page, 'Minimal.yul')
+  const source = 'object "Minimal" { code { mstore(0, 1) return(0, 32) } }'
+  await setEditorText(page, source)
+  await saveCurrentFile(page, 'Minimal.yul', source)
+  await ensureSidePanel(page, 'solidity', '[data-id="compilerContainerCompileBtn"]')
+  await useBuiltinCompiler(page)
+  await page.locator('#compilierLanguageSelector').selectOption('Yul')
+  const compile = page.locator('[data-id="tabProxyCompileCurrent"]')
+  await expect(compile).toBeEnabled()
+  await expect(compile).toHaveAccessibleName('Compile Minimal.yul')
+  await compile.click()
+  await expect(page.locator('[data-id="compiledContracts"]')).toContainText('Minimal')
+  await page.locator('#compileTabView').screenshot({ path: info.outputPath('yul-compiled.png') })
+})
+
+test('AI failure can be retried with the keyboard without changing its presentation', async ({ page }, info) => {
+  let requests = 0
+  await page.route('https://api.bankofai.io/v1/messages', route => {
+    if (route.request().method() !== 'OPTIONS') requests++
+    return route.fulfill({ status: 401, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' }, json: { error: { type: 'authentication_error', message: 'Synthetic invalid key' } } })
+  })
+  await gotoHome(page)
+  await page.locator('[data-id="aiWorkspaceActionsToggle"]').uncheck()
+  await page.locator('[data-id="aiStreamingToggle"]').uncheck()
+  await page.locator('[data-id="aiApiKeyInput"]').fill('qa-synthetic-not-a-key')
+  await page.locator('.textarea-wrapper textarea').fill('Synthetic keyboard retry probe')
+  await page.locator('.textarea-wrapper textarea').press('Enter')
+  const retry = page.locator('.re-answer')
+  await expect(retry).toBeVisible()
+  await expect(retry).toHaveJSProperty('tagName', 'BUTTON')
+  await retry.focus()
+  await expect(retry).toBeFocused()
+  const before = requests
+  await retry.press('Enter')
+  await expect.poll(() => requests).toBeGreaterThan(before)
+  await expect(retry).toBeVisible()
+  await retry.screenshot({ path: info.outputPath('ai-retry-keyboard.png') })
+})
+
+test('Chinese snapshot names remain distinct and toast controls have accessible names', async ({ page }, info) => {
+  await gotoHome(page)
+  await ensureSidePanel(page, 'udapp', '#runTabView')
+  await expandRunModule(page, 'vmSnapshotsCard')
+  for (const name of ['部署之前', '部署之后']) {
+    await page.locator('[data-id="vmSnapshotLabel"]').fill(name)
+    await page.locator('[data-id="vmSnapshotCreate"]').click()
+    const toast = page.locator('[data-shared="tooltipPopup"]').last()
+    await expect(toast).toHaveAttribute('role', 'status')
+    await expect(toast).toHaveAttribute('aria-live', 'polite')
+    await expect(toast.locator('button[data-id="tooltipCloseButton"]')).toHaveAccessibleName('Close')
+    await toast.screenshot({ path: info.outputPath(`toast-${name}.png`) })
+    await toast.locator('button[data-id="tooltipCloseButton"]').click()
+    const row = page.locator('[data-id="vmSnapshotRow"]').filter({ hasText: name })
+    const pending = page.waitForEvent('download')
+    await row.locator('[data-id="vmSnapshotDownload"]').click()
+    const download = await pending
+    expect(download.suggestedFilename()).toBe(name + '.json')
+    expect(JSON.parse(fs.readFileSync((await download.path())!, 'utf8')).label).toBe(name)
+  }
+  await page.locator('[data-id="vmSnapshotsCard"]').screenshot({ path: info.outputPath('chinese-snapshots.png') })
+})
+
+test('backups reveal a passphrase only on request, hide advanced salt, list entries and use unique filenames', async ({ page }, info) => {
+  await gotoHome(page)
+  await page.locator('[data-id="headerInterfaceLanguage"]').selectOption('zh-CN')
+  await ensureSidePanel(page, 'udapp', '#runTabView')
+  await expandRunModule(page, 'encryptedSyncCard')
+  await expect(page.locator('[data-id="encryptedSyncAdvanced"] summary')).toHaveText('高级恢复设置')
+  await page.locator('[data-id="headerInterfaceLanguage"]').selectOption('en')
+  for (const workspace of ['default_workspace', 'qa30-second']) {
+    if (workspace !== 'default_workspace') {
+      await page.locator('[data-id="headerWorkspaceDropdown"]').click()
+      await page.locator('[data-id="headerCreateWorkspace"]').click()
+      await page.locator('[data-id="modalDialogCustomPromptTextCreate"]').fill(workspace)
+      await page.locator('[data-id="modalDialogCustomSelectTemplate"]').selectOption('empty')
+      await page.locator('[data-id="workspacesModalDialog-modal-footer-ok-react"]').click()
+      await expect(page.locator('[data-id="workspacesSelect"]')).toHaveValue(workspace)
+    }
+    await ensureSidePanel(page, 'udapp', '#runTabView')
+    await expandRunModule(page, 'encryptedSyncCard')
+    const card = page.locator('[data-id="encryptedSyncCard"]')
+    await expect(card.locator('[data-id="encryptedSyncSalt"]')).not.toBeVisible()
+    const phrase = card.locator('[data-id="encryptedSyncPassphrase"]')
+    await phrase.fill('qa30-disposable-passphrase')
+    await card.getByLabel('Show passphrase', { exact: true }).check()
+    await expect(phrase).toHaveAttribute('type', 'text')
+    await card.locator('[data-id="encryptedSyncUnlock"]').click()
+    await expect(card).toContainText('Unlocked for this tab')
+    await expect(phrase).toHaveValue('')
+    await expect(phrase).toHaveAttribute('type', 'password')
+    await card.locator('[data-id="encryptedSyncQueue"]').click()
+    await expect(card).toContainText('Latest encrypted backup saved')
+  }
+  const card = page.locator('[data-id="encryptedSyncCard"]')
+  await card.locator('[data-id="encryptedSyncBackups"] summary').click()
+  await expect(card.locator('[data-id="encryptedSyncBackupList"] li')).toHaveCount(2)
+  await expect(card).toContainText('Workspace names stay encrypted')
+  const names = []
+  for (let i = 0; i < 2; i++) {
+    const pending = page.waitForEvent('download')
+    await card.locator('[data-id="encryptedSyncDownload"]').click()
+    const file = await pending
+    names.push(file.suggestedFilename())
+    expect(file.suggestedFilename()).toMatch(/^tronide-encrypted-sync-outbox-\d{4}-.*\.json$/)
+    const text = fs.readFileSync((await file.path())!, 'utf8')
+    expect(JSON.parse(text)).toHaveLength(2)
+    expect(text).not.toContain('qa30-disposable-passphrase')
+    expect(text).not.toContain('qa30-second')
+  }
+  expect(names[0]).not.toBe(names[1])
+  await card.screenshot({ path: info.outputPath('simple-encrypted-backups.png') })
+  await page.locator('[data-id="headerInterfaceLanguage"]').selectOption('zh-TW')
+  await expect(card.locator('[data-id="encryptedSyncBackups"] summary')).toHaveText('已儲存的備份（2）')
+  await expect(card.locator('[data-id="encryptedSyncBackupList"] li')).toHaveCount(2)
+  await page.locator('[data-id="headerInterfaceLanguage"]').selectOption('en')
+  await card.locator('[data-id="encryptedSyncClose"]').click()
+  await expect(card.locator('[data-id="encryptedSyncQueue"]')).toBeDisabled()
+})
+
+test('Settings gives a read-only storage estimate and Git points to the existing top-bar connection', async ({ page }, info) => {
+  await gotoHome(page)
+  await ensureSidePanel(page, 'settings', '[data-id="settingsTabThemePanel"]')
+  await page.locator('[data-id="settingsStorage"] summary').click()
+  await expect(page.locator('[data-id="settingsStorageEstimate"]')).toContainText('MiB used of')
+  await page.locator('[data-id="settingsStorage"]').screenshot({ path: info.outputPath('storage-estimate.png') })
+  await page.locator('[data-id="settingsStorage"] summary').click()
+  await page.evaluate(() => {
+    (window as any).__qaEstimate = navigator.storage.estimate
+    navigator.storage.estimate = () => Promise.reject(new Error('Synthetic estimate failure'))
+  })
+  await page.locator('[data-id="settingsStorage"] summary').click()
+  await expect(page.locator('[data-id="settingsStorageEstimate"]')).toContainText('cannot report storage usage')
+  await page.locator('[data-id="settingsStorage"] summary').click()
+  await page.evaluate(() => { navigator.storage.estimate = (window as any).__qaEstimate })
+  await page.locator('[data-id="settingsStorage"] summary').click()
+  await expect(page.locator('[data-id="settingsStorageEstimate"]')).toContainText('MiB used of')
+  await ensureSidePanel(page, 'gitPanel', '[data-id="gitPanel"]')
+  await expect(page.locator('[data-id="gitCloneAuthHint"]')).toContainText('use Connect GitHub in the top bar first.')
+  await expect(page.locator('[data-id="gitPanel"]')).not.toContainText('on the Home tab')
+  await ensureSidePanel(page, 'udapp', '#runTabView')
+  await expandRunModule(page, 'tronBoxFullNodeIntegrationCard')
+  await expect(page.locator('[data-id="tronBoxConnectionHelp"]')).toHaveText('This public version supports TronBox export and read-only FullNode diagnostics. Local compile, test and deploy through a helper are not available here.')
+  await page.locator('[data-id="tronBoxConnectionHelp"]').screenshot({ path: info.outputPath('bridge-help.png') })
+  await page.locator('[data-id="headerInterfaceLanguage"]').selectOption('zh-TW')
+  await expect(page.locator('[data-id="tronBoxConnectionHelp"]')).toHaveText('目前公開版支援 TronBox 匯出及 FullNode 唯讀診斷，不提供透過助手執行本機編譯、測試或部署的功能。')
+})
+
+test('owned GitHub incomplete and timeout messages follow the selected language', async ({ page, context }, info) => {
+  await context.route('**/capabilities', route => route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*' }, json: { authMode: 'bff-v1', githubTokenInBrowser: false, authProvider: 'oauth_app', repositoryInstallationRequired: false } }))
+  await context.route('**/oauth/start?**', route => route.fulfill({ status: 200, contentType: 'text/html', body: '<p>Synthetic OAuth page. No credentials or authorization.</p>' }))
+  await gotoHome(page)
+  await page.locator('[data-id="headerInterfaceLanguage"]').selectOption('zh-CN')
+  const pending = page.waitForEvent('popup')
+  await page.locator('[data-id="headerGithubConnect"]').click()
+  const popup = await pending
+  await popup.waitForLoadState('domcontentloaded')
+  await popup.close()
+  await expect(page.locator('body')).toContainText('GitHub 连接未完成，未收到授权结果。请重新连接。')
+  await expect(page.locator('body')).not.toContainText('GitHub connection cancelled.')
+  await page.clock.install()
+  const pendingAgain = page.waitForEvent('popup')
+  await page.locator('[data-id="headerGithubConnect"]').click()
+  const popupAgain = await pendingAgain
+  await popupAgain.waitForLoadState('domcontentloaded')
+  await page.clock.fastForward(600001)
+  await expect(page.locator('body')).toContainText('连接 GitHub 超时，请重试。')
+  await page.getByText('连接 GitHub 超时，请重试。', { exact: true }).screenshot({ path: info.outputPath('github-zh.png') })
+})
+
+test('previews have accessible names, UML includes member details and marks partial source', async ({ page }, info) => {
+  await gotoHome(page)
+  await createFile(page, 'Accessible.sol')
+  const source = 'pragma solidity ^0.8.20; contract Accessible { event Changed(uint256 value); modifier ready() { _; } function readValue(uint256 key) public pure ready returns(uint256) {return key;} }'
+  await setEditorText(page, source)
+  await saveCurrentFile(page, 'Accessible.sol', source)
+  await ensureSidePanel(page, 'solidity', '[data-id="compilerContainerCompileBtn"]')
+  await useBuiltinCompiler(page)
+  await page.locator('[data-id="compilerContainerCompileBtn"]').click()
+  await expect(page.locator('[data-id="compiledContracts"]')).toContainText('Accessible')
+  if (!await page.locator('#icon-panel [plugin="contractVerification"]').count()) {
+    await ensureSidePanel(page, 'pluginManager', '#pluginManager')
+    await page.locator('[data-id="pluginManagerComponentActivateButtoncontractVerification"]').click()
+  }
+  await ensureSidePanel(page, 'contractVerification', '[data-id="contractVerificationPlugin"]')
+  await page.locator('[data-id="contractVerificationContractSelect"]').selectOption({ label: 'Accessible — Accessible.sol' })
+  await page.locator('[data-id="contractVerificationNetworkSelect"]').selectOption('nile')
+  await page.locator('[data-id="contractVerificationAddressInput"]').fill('TJRabPrwbZy45sbavfcjinPJC18kjpRTv8')
+  await page.locator('[data-id="contractVerificationFlatten"]').click()
+  await expect(page.locator('[data-id="contractVerificationFlattenText"]')).toHaveAccessibleName('Flattened source')
+  await page.locator('[data-id="contractVerificationGeneratePackage"]').click()
+  await page.getByText('Advanced JSON reference', { exact: true }).click()
+  await expect(page.locator('[data-id="contractVerificationMetadataText"]')).toHaveAccessibleName('Verification package JSON')
+  await activateUml(page)
+  await expect(page.locator('[data-id="umlDiagram"] svg')).toBeVisible()
+  await expect(page.locator('[data-id="umlDiagram"]')).toContainText('uint256 key')
+  await expect(page.locator('[data-id="umlDiagram"]')).toContainText('event')
+  await expect(page.locator('[data-id="umlDiagram"]')).toContainText('modifier')
+  await expect(page.locator('[data-id="umlDiagram"]')).toContainText('pure')
+  await page.getByText('Mermaid source', { exact: true }).click()
+  await expect(page.locator('[data-id="umlMermaidText"]')).toHaveAccessibleName('Mermaid source')
+  await page.locator('[data-id="solidityUmlPanel"]').screenshot({ path: info.outputPath('uml-members.png') })
+  await setEditorText(page, 'pragma solidity ^0.8.20; contract Broken { function foo(')
+  await saveCurrentFile(page, 'Accessible.sol', 'contract Broken')
+  await page.locator('[data-id="umlGenerate"]').click()
+  await expect(page.locator('[data-id="umlStatus"]')).toContainText('syntax errors')
+  await page.locator('[data-id="solidityUmlPanel"]').screenshot({ path: info.outputPath('uml-partial.png') })
+})
+
+test('mobile AI controls are not covered by the editor tab dropdown; desktop tabs still work', async ({ page }, info) => {
+  await gotoHome(page)
+  await page.setViewportSize({ width: 390, height: 844 })
+  const ai = page.locator('[data-id="remixIdeAiPanel"]')
+  await expect(ai).toBeVisible()
+  const dropdown = page.locator('remix-tabs .dropdown')
+  const hitIsEditor = await dropdown.evaluate(e => {
+    const r = e.getBoundingClientRect()
+    const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
+    return Boolean(hit && e.contains(hit))
+  })
+  expect(hitIsEditor).toBe(false)
+  await ai.screenshot({ path: info.outputPath('mobile-ai-clear.png') })
+  await page.locator('[data-id="headerToggleAiPanel"]').click()
+  await dropdown.click()
+  await expect(page.locator('#dropdownMenu')).toBeVisible()
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await dropdown.click()
+  await dropdown.click()
+  await expect(page.locator('#dropdownMenu')).toBeVisible()
+})
+
+test('dark enabled outline-button text has readable contrast', async ({ page }, info) => {
+  await gotoHome(page)
+  await ensureSidePanel(page, 'settings', '[data-id="settingsTabThemePanel"]')
+  await page.locator('[data-id="settingsTabThemeDark"]').check({ force: true })
+  await ensureSidePanel(page, 'udapp', '#runTabView')
+  await expandRunModule(page, 'encryptedSyncCard')
+  await page.locator('[data-id="encryptedSyncAdvanced"] summary').click()
+  const salt = page.locator('[data-id="encryptedSyncGenerateSalt"]')
+  const contrast = async locator => locator.evaluate(e => {
+    const parse = c => (c.match(/[\d.]+/g) || []).map(Number)
+    const lum = c => c.slice(0, 3).map(v => { v /= 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4 }).reduce((s, v, i) => s + v * [.2126, .7152, .0722][i], 0)
+    let p = e; const colors = []
+    while (p) { colors.push(parse(getComputedStyle(p).backgroundColor)); p = p.parentElement }
+    let bg = [255, 255, 255]
+    for (const c of colors.reverse()) if (c.length >= 3) bg = bg.map((v, i) => c[i] * (c[3] ?? 1) + v * (1 - (c[3] ?? 1)))
+    const a = lum(parse(getComputedStyle(e).color)), b = lum(bg)
+    return (Math.max(a, b) + .05) / (Math.min(a, b) + .05)
+  })
+  await expect.poll(() => contrast(salt)).toBeGreaterThanOrEqual(4.5)
+  await salt.screenshot({ path: info.outputPath('dark-salt-contrast.png') })
+  await ensureSidePanel(page, 'gitPanel', '[data-id="gitPanel"]')
+  await page.locator('[data-id="gitInit"]').click()
+  const remote = page.getByRole('button', { name: 'Add remote', exact: true })
+  await expect(remote).toBeEnabled()
+  expect(await contrast(remote)).toBeGreaterThanOrEqual(4.5)
+})
+
+test('Debugger accepts a pasted TRON hash without requiring users to add 0x', async ({ page }) => {
+  await gotoHome(page)
+  if (!await page.locator('#icon-panel [plugin="debugger"]').count()) {
+    await ensureSidePanel(page, 'pluginManager', '#pluginManager')
+    await page.locator('[data-id="pluginManagerComponentActivateButtondebugger"]').click()
+  }
+  await ensureSidePanel(page, 'debugger', '[data-id="debuggerTransactionInput"]')
+  const input = page.locator('[data-id="debuggerTransactionInput"]')
+  await input.fill('ab'.repeat(32))
+  await page.locator('[data-id="debuggerTransactionStartButton"]').click()
+  await expect(input).toHaveValue('0x' + 'ab'.repeat(32))
+  await expect(page.locator('body')).not.toContainText('Invalid transaction hash.')
+  await input.fill('not-a-transaction')
+  await page.locator('[data-id="debuggerTransactionStartButton"]').click()
+  await expect(page.locator('body')).toContainText('Invalid transaction hash.')
+})

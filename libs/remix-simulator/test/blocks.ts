@@ -229,15 +229,15 @@ describe('blocks', () => {
 
       await contractInstance.methods.set(100).send({ from: accounts[0].toLowerCase(), gas: 400000 })
       let storage = await web3.eth.getStorageAt(contractInstance.options.address, 0)
-      assert.deepEqual(storage, '0x64')
+      assert.deepEqual(storage, '0x' + '64'.padStart(64, '0'))
 
       await contractInstance.methods.set(200).send({ from: accounts[0], gas: 400000 })
       storage = await web3.eth.getStorageAt(contractInstance.options.address, 0)
-      assert.deepEqual(storage, '0x64')
+      assert.deepEqual(storage, '0x' + 'c8'.padStart(64, '0'))
 
       await contractInstance.methods.set(200).send({ from: accounts[0], gas: 400000 })
       storage = await web3.eth.getStorageAt(contractInstance.options.address, 0)
-      assert.deepEqual(storage, '0xc8')
+      assert.deepEqual(storage, '0x' + 'c8'.padStart(64, '0'))
     })
   })
 

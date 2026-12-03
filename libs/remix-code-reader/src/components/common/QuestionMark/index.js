@@ -14,71 +14,70 @@
  * limitations under the License.
  */
 
-import React from "react";
-import { alpha } from "../../../utils";
-import {Tooltip} from "antd";
+import React from 'react'
+import { alpha } from '../../../utils'
+import Tooltip from 'antd/lib/tooltip'
 // import {t,t2,tv} from "../../utils/i18n";
-import cx from 'classnames';
-import './index.scss';
+import cx from 'classnames'
+import './index.scss'
 // import isMobile from "@/utils/isMobile";
-import IconComponent from "../IconComponent";
-
+import IconComponent from '../IconComponent'
 
 export class QuestionMark extends React.Component {
-
-    constructor(props) {
-        super(props);
-        this.state = {
-            open: false,
-            id: alpha(24),
-        };
+  constructor (props) {
+    super(props)
+    this.state = {
+      open: false,
+      id: alpha(24)
     }
+  }
 
-    render() {
-      let {open, id } = this.state;
-      let { text, placement, testSecond = '', className = '', info = '', wrapText = '', wrapVal = {},
-        overlayStyle, tvText, tvValue, arrowPointAtCenter = false, offset = null, onOpenChange,
-        dangerHtml = false, intl, addTipMoreClass = false, useLinkClass = false, wrapClassName = '',
-        isTextLeft = false
-      } = this.props;
-      const formattedWrapText = wrapText && intl
-        ? intl.formatMessage({ id: wrapText }, wrapVal)
-        : "";
-        return (
-          <div className={`d-inline-block ${wrapClassName}`}>
-            <Tooltip title={
-              <div className={cx({
-                'tooltip-learn-more': addTipMoreClass,
-                'tooltip-link-wrap': useLinkClass,
-                'tooltip-text-left': isTextLeft
-              })}>
-                {text?t(text):""}
-                {testSecond? <span><br/> {t(testSecond)}</span> :""}
-                {info?info:""}
-                {wrapText ? dangerHtml ?
-                  <span>{formattedWrapText}</span>
-                  : t2(wrapText, wrapVal) : ""
-                }
-                {tvText ? tv(tvText, tvValue) : ""}
-              </div>
+  render () {
+    let { open, id } = this.state
+    let {
+      text, placement, testSecond = '', className = '', info = '', wrapText = '', wrapVal = {},
+      overlayStyle, tvText, tvValue, arrowPointAtCenter = false, offset = null, onOpenChange,
+      dangerHtml = false, intl, addTipMoreClass = false, useLinkClass = false, wrapClassName = '',
+      isTextLeft = false
+    } = this.props
+    const formattedWrapText = wrapText && intl
+      ? intl.formatMessage({ id: wrapText }, wrapVal)
+      : ''
+    return (
+      <div className={`d-inline-block ${wrapClassName}`}>
+        <Tooltip title={
+          <div className={cx({
+            'tooltip-learn-more': addTipMoreClass,
+            'tooltip-link-wrap': useLinkClass,
+            'tooltip-text-left': isTextLeft
+          })}>
+            {text ? t(text) : ''}
+            {testSecond ? <span><br/> {t(testSecond)}</span> : ''}
+            {info || ''}
+            {wrapText ? dangerHtml
+              ? <span>{formattedWrapText}</span>
+              : t2(wrapText, wrapVal) : ''
             }
-            align={{
-              offset: offset ? offset : [0,-15],
-            }}
-            // open={true}
-            trigger={ ['hover','click']}
-            overlayStyle={overlayStyle}
-            onOpenChange={onOpenChange}
-            autoAdjustOverflow={true}
-            arrow={true}
-            placement={ placement } defaultOpen={ open } target={ id }
-            overlayClassName={`${className} home-tooltip-overlay`}
-            innerClassName="w-100">
-              <div className="question-mark">
-                <IconComponent className='tron-icon question-mark-icon' icon='#icon-icon-ask' />
-              </div>
-            </Tooltip>
+            {tvText ? tv(tvText, tvValue) : ''}
           </div>
-        )
-    }
+        }
+        align={{
+          offset: offset || [0, -15]
+        }}
+        // open={true}
+        trigger={ ['hover', 'click']}
+        overlayStyle={overlayStyle}
+        onOpenChange={onOpenChange}
+        autoAdjustOverflow={true}
+        arrow={true}
+        placement={ placement } defaultOpen={ open } target={ id }
+        overlayClassName={`${className} home-tooltip-overlay`}
+        innerClassName="w-100">
+          <div className="question-mark">
+            <IconComponent className='tron-icon question-mark-icon' icon='#icon-icon-ask' />
+          </div>
+        </Tooltip>
+      </div>
+    )
+  }
 }

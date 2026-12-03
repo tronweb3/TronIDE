@@ -18,6 +18,7 @@
  */
 
 import React, { useState, useEffect } from 'react' // eslint-disable-line
+import { I18nElement } from '../../../../i18n/react'
 
 export const Slider = ({ jumpTo, sliderValue, traceLength }) => {
   const [state, setState] = useState({
@@ -44,13 +45,14 @@ export const Slider = ({ jumpTo, sliderValue, traceLength }) => {
 
   return (
     <div>
-      <input id='slider'
+      <I18nElement as="input" i18nAttrs={['aria-label']} aria-label="Execution step" id='slider'
         data-id="slider"
         className='w-100 my-0'
         type='range'
         min={0}
         max={traceLength ? traceLength - 1 : 0}
         value={state.currentValue}
+        aria-valuetext={`${state.currentValue + 1} / ${traceLength || 0}`}
         onChange={handleChange}
         disabled={traceLength ? traceLength === 0 : true}
       />

@@ -102,7 +102,7 @@ test.describe('Workspace robustness', () => {
     await page.locator('#icon-panel div[plugin="udapp"]').click()
     const recorderCard = page.locator('div[class*="cardContainer"]').filter({ hasText: 'Transactions recorded' })
     await recorderCard.locator('i[class*="arrow"]').first().click()
-    await page.locator('i.savetransaction').click()
+    await page.locator('button.savetransaction').click()
     const okBtn = page.locator('#modal-footer-ok')
     await expect(okBtn).toBeVisible({ timeout: 10_000 })
     await okBtn.click()

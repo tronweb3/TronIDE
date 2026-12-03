@@ -20,6 +20,7 @@
 import { Plugin } from '@remixproject/engine'
 import { EventEmitter } from 'events'
 import QueryParams from '../../lib/query-params'
+import { decodeUrlParameter } from '../../lib/url-param-security'
 import * as packageJson from '../../../../../package.json'
 import yo from 'yo-yo'
 const _paq = window._paq = window._paq || []
@@ -51,11 +52,8 @@ export class ThemeModule extends Plugin {
     this._deps = {
       config: registry.get('config').api
     }
-    this.themes = themes.reduce((acc, theme) => {
-      theme.url = window.location.origin + window.location.pathname + theme.url
-      return { ...acc, [theme.name]: theme }
-    }, {})
-    let queryTheme = (new QueryParams()).get().theme
+    this.themes = Object.fromEntries(themes.map(theme => [theme.name, { ...theme, url: new URL(theme.url, document.baseURI).href }]))
+    let queryTheme = decodeUrlParameter((new QueryParams()).get().theme, 128)
     queryTheme = this.themes[queryTheme] ? queryTheme : null
     let currentTheme = this._deps.config.get('settings/theme')
     currentTheme = this.themes[currentTheme] ? currentTheme : null
@@ -99,65 +97,69 @@ export class ThemeModule extends Plugin {
     const next = themeName || this.active // Name
     _paq.push(['trackEvent', 'themeModule', 'switchTo', next])
     const nextTheme = this.themes[next] // Theme
-    if (!this.forced) this._deps.config.set('settings/theme', next)
-
-    // Keep `this.active` and the `--theme` flag in sync up-front so that any
-    // consumer reading `currentTheme()` while the new stylesheet is loading
-    // already sees the target theme.
-    if (themeName) this.active = themeName
-    document.documentElement.style.setProperty('--theme', nextTheme.quality)
-
-    // The rest of the UI is re-styled by swapping the `<link>` stylesheet,
-    // which the browser fetches/parses asynchronously. The Monaco/Ace editor
-    // instead reacts to `themeChanged` by injecting bundled inline CSS, which
-    // repaints immediately. Emitting `themeChanged` right after setting `href`
-    // therefore made the editor flip ~1s before the rest of the UI (the time
-    // it takes the new stylesheet to load). To keep both in sync we defer the
-    // `themeChanged` notification until the new stylesheet has actually been
-    // applied, so the editor and the surrounding UI repaint together.
+    const previous = this._appliedTheme || this.active
+    this._appliedTheme = previous
+    this.active = next
+    const notify = theme => {
+      document.documentElement.style.setProperty('--theme', theme.quality)
+      this.emit('themeChanged', theme)
+      this.events.emit('themeChanged', theme)
+    }
     this._applyThemeStylesheet(nextTheme, () => {
-      // TODO: Only keep `this.emit` (issue#2210)
-      this.emit('themeChanged', nextTheme)
-      this.events.emit('themeChanged', nextTheme)
+      this._appliedTheme = next
+      if (!this.forced) this._deps.config.set('settings/theme', next)
+      notify(nextTheme)
+    }, () => {
+      this.active = this._appliedTheme || previous
+      notify(this.themes[this.active])
+      require('../ui/tooltip')(require('../../../../../libs/remix-ui/i18n/runtime').uiMessage('Theme could not be loaded. The previous theme was kept; try again.'))
     })
   }
 
-  /**
-   * Swap the active theme stylesheet and invoke `onApplied` once the browser
-   * has loaded/parsed it (i.e. once the new styles are actually painted).
-   * Falls back to a synchronous notification when the `<link>` is missing or
-   * the href is unchanged, and guards against the `load` event never firing.
-   * @param {Theme} nextTheme - the theme being activated
-   * @param {Function} onApplied - called exactly once when the theme is applied
-   */
-  _applyThemeStylesheet (nextTheme, onApplied) {
-    const themeLink = document.getElementById('theme-link')
-    if (!themeLink) {
+  // Keep the working stylesheet applied until its replacement has loaded.
+  // A failed or superseded request must never remove the usable theme.
+  _applyThemeStylesheet (nextTheme, onApplied, onFailed) {
+    if (this._pendingThemeUrl === nextTheme.url) return
+    this._cancelThemeLoad?.()
+    const current = document.getElementById('theme-link')
+    if (!current || (current.href === nextTheme.url && current.sheet)) {
       onApplied()
       return
     }
-    // Already on this stylesheet: no load event would fire, notify right away.
-    if (themeLink.getAttribute('href') === nextTheme.url) {
-      onApplied()
-      return
-    }
-
+    const candidate = document.createElement('link')
+    candidate.rel = 'stylesheet'
+    candidate.media = 'not all'
+    candidate.href = nextTheme.url
+    this._pendingThemeUrl = nextTheme.url
     let settled = false
-    const settle = () => {
+    const cleanup = () => {
+      clearTimeout(timer)
+      candidate.removeEventListener('load', loaded)
+      candidate.removeEventListener('error', failed)
+      this._pendingThemeUrl = null
+      this._cancelThemeLoad = null
+    }
+    const cancel = () => {
       if (settled) return
       settled = true
-      themeLink.removeEventListener('load', settle)
-      themeLink.removeEventListener('error', settle)
+      cleanup()
+      candidate.remove()
+    }
+    const failed = () => { cancel(); onFailed() }
+    const loaded = () => {
+      if (settled) return
+      settled = true
+      cleanup()
+      candidate.media = 'all'
+      candidate.id = 'theme-link'
+      current.replaceWith(candidate)
       onApplied()
     }
-
-    themeLink.addEventListener('load', settle)
-    themeLink.addEventListener('error', settle)
-    themeLink.setAttribute('href', nextTheme.url)
-
-    // Safety net: cached stylesheets normally still fire `load`, but never let
-    // a missed event leave the editor and UI permanently out of sync.
-    setTimeout(settle, 1000)
+    const timer = setTimeout(failed, 15000)
+    this._cancelThemeLoad = cancel
+    candidate.addEventListener('load', loaded)
+    candidate.addEventListener('error', failed)
+    document.head.appendChild(candidate)
   }
 
   /**

@@ -23,7 +23,7 @@ import { encodeParams as encodeParamsHelper, encodeFunctionId, tMakeFullTypeDefi
 import { eachOfSeries } from 'async'
 import { linkBytecode as linkBytecodeSolc } from 'solc/linker'
 import { isValidAddress, addHexPrefix, BN } from 'ethereumjs-util'
-import { tConvertTypes, addressToBase58 } from '../util'
+import { tConvertTypes, addressToBase58, addressToHex } from '../util'
 
 const SAFE_INTEGER_MAX = new BN(Number.MAX_SAFE_INTEGER.toString(), 10)
 
@@ -61,6 +61,7 @@ export function encodeParams (params, funAbi, callback) {
   let data: Buffer | string = ''
   let dataHex: string = ''
   let funArgs
+  let rawConstructorArgs
   if (params.indexOf('raw:0x') === 0) {
     // in that case we consider that the input is already encoded and *does not* contain the method signature
     dataHex = params.replace('raw:0x', '')
@@ -68,6 +69,7 @@ export function encodeParams (params, funAbi, callback) {
       return callback('Error encoding arguments: invalid raw hex data')
     }
     data = Buffer.from(dataHex, 'hex')
+    if (funAbi?.type === 'constructor') ({ funArgs, rawConstructorArgs } = recordedConstructorArgs(dataHex, funAbi))
   } else {
     try {
       params = normalizeJsonLikeParamLiterals(params)
@@ -78,19 +80,20 @@ export function encodeParams (params, funAbi, callback) {
     if (funArgs.length > 0) {
       try {
         data = encodeParamsHelper(funAbi, funArgs)
-        dataHex = data.toString()
+        const encodedData = data.toString()
+        dataHex = encodedData
+        if (encodedData.slice(0, 9) === 'undefined') {
+          dataHex = encodedData.slice(9)
+        }
+        if (encodedData.slice(0, 2) === '0x') {
+          dataHex = encodedData.slice(2)
+        }
       } catch (e) {
         return callback('Error encoding arguments: ' + e)
       }
     }
-    if (data.slice(0, 9) === 'undefined') {
-      dataHex = data.slice(9)
-    }
-    if (data.slice(0, 2) === '0x') {
-      dataHex = data.slice(2)
-    }
   }
-  callback(null, { data: data, dataHex: dataHex, funArgs: funArgs })
+  callback(null, { data: data, dataHex: dataHex, funArgs: funArgs, rawConstructorArgs })
 }
 
 /**
@@ -125,9 +128,11 @@ export function encodeConstructorCallAndLinkLibraries (contract, params, funAbi,
       if (linkLibraries && linkReferences) {
         for (const libFile in linkLibraries) {
           for (const lib in linkLibraries[libFile]) {
-            const address = linkLibraries[libFile][lib]
-            if (!isValidAddress(address)) return callback(address + ' is not a valid address. Please check the provided address is valid.')
-            bytecodeToDeploy = this.linkLibraryStandardFromlinkReferences(lib, address.replace('0x', ''), bytecodeToDeploy, linkReferences)
+            const input = linkLibraries[libFile][lib]
+            let address
+            try { address = addressToHex(input) } catch (_) {}
+            if (typeof address !== 'string' || !isValidAddress(address)) return callback(input + ' is not a valid address. Please check the provided address is valid.')
+            bytecodeToDeploy = this.linkLibraryStandardFromlinkReferences(lib, address.replace('0x', ''), bytecodeToDeploy, linkReferences, libFile)
           }
         }
       }
@@ -135,7 +140,7 @@ export function encodeConstructorCallAndLinkLibraries (contract, params, funAbi,
     if (bytecodeToDeploy.indexOf('_') >= 0) {
       return callback('Failed to link some libraries')
     }
-    return callback(null, { dataHex: bytecodeToDeploy + encodedParam.dataHex, funAbi, funArgs: encodedParam.funArgs, contractBytecode: contract.evm.bytecode.object })
+    return callback(null, { dataHex: bytecodeToDeploy + encodedParam.dataHex, funAbi, funArgs: encodedParam.funArgs, rawConstructorArgs: encodedParam.rawConstructorArgs, contractBytecode: contract.evm.bytecode.object, creationSourceMap: contract.evm.bytecode.sourceMap, deployedBytecode: contract.evm.deployedBytecode })
   })
 }
 
@@ -164,14 +169,14 @@ export function encodeConstructorCallAndDeployLibraries (contractName, contract,
           callback('Error deploying required libraries: ' + err)
         } else {
           bytecodeToDeploy = bytecode + dataHex
-          return callback(null, { dataHex: bytecodeToDeploy, funAbi, funArgs: encodedParam.funArgs, contractBytecode, contractName: contractName })
+          return callback(null, { dataHex: bytecodeToDeploy, funAbi, funArgs: encodedParam.funArgs, contractBytecode, creationSourceMap: contract.evm.bytecode.sourceMap, deployedBytecode: contract.evm.deployedBytecode, contractName: contractName })
         }
       }, callbackStep, callbackDeployLibrary)
       return
     } else {
       dataHex = bytecodeToDeploy + encodedParam.dataHex
     }
-    callback(null, { dataHex: bytecodeToDeploy, funAbi, funArgs: encodedParam.funArgs, contractBytecode, contractName: contractName })
+    callback(null, { dataHex: bytecodeToDeploy, funAbi, funArgs: encodedParam.funArgs, contractBytecode, creationSourceMap: contract.evm.bytecode.sourceMap, deployedBytecode: contract.evm.deployedBytecode, contractName: contractName })
   })
 }
 
@@ -192,6 +197,7 @@ export function buildData (contractName, contract, contracts, isConstructor, fun
   let funArgs = []
   let data: Buffer | string = ''
   let dataHex: string = ''
+  let rawConstructorArgs
 
   if (params.indexOf('raw:0x') === 0) {
     // in that case we consider that the input is already encoded and *does not* contain the method signature
@@ -200,6 +206,7 @@ export function buildData (contractName, contract, contracts, isConstructor, fun
       return callback('Error encoding arguments: invalid raw hex data')
     }
     data = Buffer.from(dataHex, 'hex')
+    if (isConstructor && funAbi?.type === 'constructor') ({ funArgs, rawConstructorArgs } = recordedConstructorArgs(dataHex, funAbi))
   } else {
     try {
       if (params.length > 0) {
@@ -210,15 +217,16 @@ export function buildData (contractName, contract, contracts, isConstructor, fun
     }
     try {
       data = encodeParamsHelper(funAbi, funArgs)
-      dataHex = data.toString()
+      const encodedData = data.toString()
+      dataHex = encodedData
+      if (encodedData.slice(0, 9) === 'undefined') {
+        dataHex = encodedData.slice(9)
+      }
+      if (encodedData.slice(0, 2) === '0x') {
+        dataHex = encodedData.slice(2)
+      }
     } catch (e) {
       return callback('Error encoding arguments: ' + e)
-    }
-    if (data.slice(0, 9) === 'undefined') {
-      dataHex = data.slice(9)
-    }
-    if (data.slice(0, 2) === '0x') {
-      dataHex = data.slice(2)
     }
   }
   let contractBytecode
@@ -231,7 +239,7 @@ export function buildData (contractName, contract, contracts, isConstructor, fun
           callback('Error deploying required libraries: ' + err)
         } else {
           bytecodeToDeploy = bytecode + dataHex
-          return callback(null, { dataHex: bytecodeToDeploy, funAbi, funArgs, contractBytecode, contractName: contractName })
+          return callback(null, { dataHex: bytecodeToDeploy, funAbi, funArgs, rawConstructorArgs, contractBytecode, creationSourceMap: contract.evm.bytecode.sourceMap, deployedBytecode: contract.evm.deployedBytecode, contractName: contractName })
         }
       }, callbackStep, callbackDeployLibrary)
       return
@@ -241,16 +249,42 @@ export function buildData (contractName, contract, contracts, isConstructor, fun
   } else {
     dataHex = encodeFunctionId(funAbi) + dataHex
   }
-  callback(null, { dataHex, funAbi, funArgs, contractBytecode, contractName: contractName })
+  callback(null, {
+    dataHex,
+    funAbi,
+    funArgs,
+    rawConstructorArgs,
+    contractBytecode,
+    ...(isConstructor ? { creationSourceMap: contract.evm.bytecode.sourceMap, deployedBytecode: contract.evm.deployedBytecode } : {}),
+    contractName: contractName
+  })
 }
 
 function isValidRawHex (value: string): boolean {
   return /^[0-9a-fA-F]*$/.test(value) && value.length % 2 === 0
 }
 
+// Recover typed arguments only when decoding and re-encoding preserves every
+// byte. The original deployment still uses dataHex, including opaque tails.
+// Typed recordings can relocate ABI address leaves; opaque tails cannot.
+function recordedConstructorArgs (dataHex, funAbi) {
+  const rawConstructorArgs = '0x' + dataHex
+  try {
+    const types = (funAbi.inputs || []).map(tMakeFullTypeDefinition)
+    tConvertTypes(types)
+    const coder = new ethers.utils.AbiCoder()
+    const decoded = coder.decode(types, rawConstructorArgs)
+    if (coder.encode(types, decoded).toLowerCase() === rawConstructorArgs.toLowerCase()) {
+      const plain = value => Array.isArray(value) ? value.map(plain) : ethers.BigNumber.isBigNumber(value) ? value.toString() : value
+      return { funArgs: plain(decoded), rawConstructorArgs: undefined }
+    }
+  } catch (e) { /* Keep non-canonical bytes, but do not invent replay arguments. */ }
+  return { funArgs: [], rawConstructorArgs }
+}
+
 export function atAddress () {}
 
-export function linkBytecodeStandard (contract, contracts, callback, callbackStep, callbackDeployLibrary) {
+export function linkBytecodeStandard (contract, contracts, callback, callbackStep, callbackDeployLibrary, deployedLibraries = new Map()) {
   let contractBytecode = contract.evm.bytecode.object
   eachOfSeries(contract.evm.bytecode.linkReferences, (libs, file, cbFile) => {
     eachOfSeries(contract.evm.bytecode.linkReferences[file], (libRef, libName, cbLibDeployed) => {
@@ -264,9 +298,9 @@ export function linkBytecodeStandard (contract, contracts, callback, callbackSte
           if (hexAddress.slice(0, 2) === '0x') {
             hexAddress = hexAddress.slice(2)
           }
-          contractBytecode = this.linkLibraryStandard(libName, hexAddress, contractBytecode, contract)
+          contractBytecode = this.linkLibraryStandard(libName, hexAddress, contractBytecode, contract, file)
           cbLibDeployed()
-        }, callbackStep, callbackDeployLibrary)
+        }, callbackStep, callbackDeployLibrary, deployedLibraries)
       } else {
         cbLibDeployed('Cannot find compilation data of library ' + libName)
       }
@@ -281,7 +315,7 @@ export function linkBytecodeStandard (contract, contracts, callback, callbackSte
   })
 }
 
-export function linkBytecodeLegacy (contract, contracts, callback, callbackStep, callbackDeployLibrary) {
+export function linkBytecodeLegacy (contract, contracts, callback, callbackStep, callbackDeployLibrary, deployedLibraries = new Map()) {
   const libraryRefMatch = contract.evm.bytecode.object.match(/__([^_]{1,36})__/)
   if (!libraryRefMatch) {
     return callback('Invalid bytecode format.')
@@ -308,52 +342,55 @@ export function linkBytecodeLegacy (contract, contracts, callback, callbackStep,
     if (hexAddress.slice(0, 2) === '0x') {
       hexAddress = hexAddress.slice(2)
     }
-    contract.evm.bytecode.object = this.linkLibrary(libraryName, hexAddress, contract.evm.bytecode.object)
-    this.linkBytecode(contract, contracts, callback, callbackStep, callbackDeployLibrary)
-  }, callbackStep, callbackDeployLibrary)
+    const linkedContract = { ...contract, evm: { ...contract.evm, bytecode: { ...contract.evm.bytecode, object: this.linkLibrary(libraryName, hexAddress, contract.evm.bytecode.object) } } }
+    this.linkBytecode(linkedContract, contracts, callback, callbackStep, callbackDeployLibrary, deployedLibraries)
+  }, callbackStep, callbackDeployLibrary, deployedLibraries)
 }
 
-export function linkBytecode (contract, contracts, callback?, callbackStep?, callbackDeployLibrary?) {
+export function linkBytecode (contract, contracts, callback?, callbackStep?, callbackDeployLibrary?, deployedLibraries = new Map()) {
   if (contract.evm.bytecode.object.indexOf('_') < 0) {
     return callback(null, contract.evm.bytecode.object)
   }
   if (contract.evm.bytecode.linkReferences && Object.keys(contract.evm.bytecode.linkReferences).length) {
-    this.linkBytecodeStandard(contract, contracts, callback, callbackStep, callbackDeployLibrary)
+    this.linkBytecodeStandard(contract, contracts, callback, callbackStep, callbackDeployLibrary, deployedLibraries)
   } else {
-    this.linkBytecodeLegacy(contract, contracts, callback, callbackStep, callbackDeployLibrary)
+    this.linkBytecodeLegacy(contract, contracts, callback, callbackStep, callbackDeployLibrary, deployedLibraries)
   }
 }
 
-export function deployLibrary (libraryName, libraryShortName, library, contracts, callback, callbackStep, callbackDeployLibrary) {
-  const address = library.address
-  if (address) {
-    return callback(null, address)
-  }
-  const bytecode = library.evm.bytecode.object
-  if (bytecode.indexOf('_') >= 0) {
-    this.linkBytecode(library, contracts, (err, bytecode) => {
-      if (err) callback(err)
-      else {
-        library.evm.bytecode.object = bytecode
-        this.deployLibrary(libraryName, libraryShortName, library, contracts, callback, callbackStep, callbackDeployLibrary)
-      }
-    }, callbackStep, callbackDeployLibrary)
-  } else {
+export function deployLibrary (libraryName, libraryShortName, library, contracts, callback, callbackStep, callbackDeployLibrary, deployedLibraries = new Map()) {
+  // Compiled artifacts are reusable across providers. Only this linking
+  // invocation can reuse a freshly deployed library, never library.address.
+  const address = deployedLibraries.get(library)
+  if (address) return callback(null, address)
+  const deploy = (bytecode) => {
     callbackStep(`creation of library ${libraryName} pending...`)
-    const data = { dataHex: bytecode, funAbi: { type: 'constructor' }, funArgs: [], contractBytecode: bytecode, contractName: libraryShortName, contractABI: library.abi }
+    const data = { dataHex: bytecode, funAbi: { type: 'constructor' }, funArgs: [], contractBytecode: bytecode, creationSourceMap: library.evm.bytecode.sourceMap, deployedBytecode: library.evm.deployedBytecode, contractName: libraryShortName, contractABI: library.abi }
     callbackDeployLibrary({ data: data, useCall: false }, (err, txResult) => {
       if (err) {
+        callbackStep(`creation of library ${libraryName} errored: ${err.message || err}`)
         return callback(err)
       }
       const address = txResult.receipt.contractAddress
-      library.address = address
+      deployedLibraries.set(library, address)
+      callbackStep(`creation of library ${libraryName} succeeded.`)
       callback(err, address)
     })
   }
+  const bytecode = library.evm.bytecode.object
+  if (bytecode.indexOf('_') >= 0) {
+    this.linkBytecode(library, contracts, (error, linkedBytecode) => {
+      if (error) return callback(error)
+      deploy(linkedBytecode)
+    }, callbackStep, callbackDeployLibrary, deployedLibraries)
+  } else deploy(bytecode)
 }
 
-export function linkLibraryStandardFromlinkReferences (libraryName, address, bytecode, linkReferences) {
+export function linkLibraryStandardFromlinkReferences (libraryName, address, bytecode, linkReferences, libraryFile?: string | number) {
   for (const file in linkReferences) {
+    // A Solidity library is identified by its source unit as well as its name.
+    // Keep the optional short-name form for legacy recordings/callers.
+    if (libraryFile !== undefined && file !== libraryFile) continue
     for (const libName in linkReferences[file]) {
       if (libraryName === libName) {
         bytecode = this.setLibraryAddress(address, bytecode, linkReferences[file][libName])
@@ -363,8 +400,8 @@ export function linkLibraryStandardFromlinkReferences (libraryName, address, byt
   return bytecode
 }
 
-export function linkLibraryStandard (libraryName, address, bytecode, contract) {
-  return this.linkLibraryStandardFromlinkReferences(libraryName, address, bytecode, contract.evm.bytecode.linkReferences)
+export function linkLibraryStandard (libraryName, address, bytecode, contract, libraryFile?: string | number) {
+  return this.linkLibraryStandardFromlinkReferences(libraryName, address, bytecode, contract.evm.bytecode.linkReferences, libraryFile)
 }
 
 export function setLibraryAddress (address, bytecodeToLink, positions) {
@@ -396,7 +433,6 @@ export function decodeResponse (response, fnabi) {
 
       tConvertTypes(outputTypes)
 
-      if (!response || !response.length) response = new Uint8Array(32 * fnabi.outputs.length) // ensuring the data is at least filled by 0 cause `AbiCoder` throws if there's not engouh data
       // decode data
       const abiCoder = new ethers.utils.AbiCoder()
       const decodedObj = abiCoder.decode(outputTypes, response)
@@ -417,64 +453,46 @@ export function decodeResponse (response, fnabi) {
 }
 
 export function parseFunctionParams (params) {
-  let args = []
-  // Check if parameter string starts with array or string
-  let startIndex = this.isArrayOrStringStart(params, 0) ? -1 : 0
-  for (let i = 0; i < params.length; i++) {
-    // If a quote is received
-    if (params.charAt(i) === '"') {
-      startIndex = -1
-      let endQuoteIndex = false
-      // look for closing quote. On success, push the complete string in arguments list
-      for (let j = i + 1; !endQuoteIndex && j < params.length; j++) {
-        if (params.charAt(j) === '"') {
-          args.push(params.substring(i + 1, j))
-          endQuoteIndex = true
-          i = j
-        }
+  const args = []
+  let start = 0
+  let depth = 0
+  let inString = false
+  let escaping = false
+  const append = (end) => {
+    const token = params.slice(start, end).trim()
+    if (token.startsWith('"') || token.startsWith('[')) {
+      try {
+        args.push(JSON.parse(normalizeJsonLikeParamLiterals(token)))
+      } catch (_) {
+        throw new Error(token.startsWith('[') ? 'invalid tuple params' : 'invalid params')
       }
-      // Throw error if end of params string is arrived but couldn't get end quote
-      if (!endQuoteIndex) {
-        throw new Error('invalid params')
-      }
-    } else if (params.charAt(i) === '[') { // If an array/struct opening bracket is received
-      startIndex = -1
-      let bracketCount = 1
-      let j
-      for (j = i + 1; bracketCount !== 0 && j < params.length; j++) {
-        // Increase count if another array opening bracket is received (To handle nested array)
-        if (params.charAt(j) === '[') {
-          bracketCount++
-        } else if (params.charAt(j) === ']') { // // Decrease count if an array closing bracket is received (To handle nested array)
-          bracketCount--
-        }
-      }
-      // Throw error if end of params string is arrived but couldn't get end of tuple
-      if (bracketCount !== 0) {
-        throw new Error('invalid tuple params')
-      }
-      // If bracketCount = 0, it means complete array/nested array parsed, push it to the arguments list
-      args.push(JSON.parse(normalizeJsonLikeParamLiterals(params.substring(i, j))))
-      i = j - 1
-    } else if (params.charAt(i) === ',') {
-      // if startIndex >= 0, it means a parameter was being parsed, it can be first or other parameter
-      if (startIndex >= 0) {
-        args.push(params.substring(startIndex, i))
-      }
-      // Register start index of a parameter to parse
-      startIndex = this.isArrayOrStringStart(params, i + 1) ? -1 : i + 1
-    } else if (startIndex >= 0 && i === params.length - 1) {
-      // If start index is registered and string is completed (To handle last parameter)
-      args.push(params.substring(startIndex, params.length))
+    } else {
+      if (/["\[\]]/.test(token)) throw new Error('invalid params')
+      // Keep bare scalars as strings: Number/JSON coercion would round large
+      // integers and would change the existing unquoted address/text syntax.
+      args.push(token)
     }
   }
-  args = args.map(e => {
-    if (!Array.isArray(e)) {
-      return e.trim()
-    } else {
-      return e
+  for (let i = 0; i < params.length; i++) {
+    const char = params.charAt(i)
+    if (inString) {
+      if (escaping) escaping = false
+      else if (char === '\\') escaping = true
+      else if (char === '"') inString = false
+    } else if (char === '"') {
+      inString = true
+    } else if (char === '[') {
+      depth++
+    } else if (char === ']') {
+      if (--depth < 0) throw new Error('invalid tuple params')
+    } else if (char === ',' && depth === 0) {
+      append(i)
+      start = i + 1
     }
-  })
+  }
+  if (depth !== 0) throw new Error('invalid tuple params')
+  if (inString) throw new Error('invalid params')
+  if (params.slice(start).trim()) append(params.length)
   return args
 }
 

@@ -33,6 +33,11 @@
     "Courier New", monospace;
   --ai-top-bg: #1f2020;
   --ai-title: #d5d5d5;
+  --ai-task-muted: #aeb1c6;
+  --ai-task-running: #90baff;
+  --ai-task-warning: #ffd077;
+  --ai-task-success: #67d99b;
+  --ai-task-danger: #ff909b;
   --ai-text: #9e9eab;
   --ai-input: #252525;
   --ai-input-text: #aaaaaa;

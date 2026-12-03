@@ -1,5 +1,5 @@
 import { test, expect, Page } from '@playwright/test'
-import { dismissWelcomeModal } from './helpers'
+import { dismissWelcomeModal, openAIAdvancedSettings } from './helpers'
 
 // undo_last_change: reverse the AI's most recent file write. Deterministic via
 // the mocked gateway — create + edit + undo restores the prior content; create
@@ -14,8 +14,13 @@ async function openHome (page: Page) {
   await page.locator('[data-id="landingWorkspaceStatus"]').waitFor({ timeout: 30_000 })
 }
 async function setKeyAndGateway (page: Page) {
-  await page.locator('[data-id="aiApiKeyInput"]').fill('sk-gw-shortkey-123')
   await page.locator('[data-id="aiBaseUrlInput"]').fill(GW)
+  await page.locator('[data-id="aiApiKeyInput"]').fill('sk-gw-shortkey-123')
+  await openAIAdvancedSettings(page)
+  await page.locator('[data-id="aiCheckCapabilities"]').click()
+  await expect(page.locator('[data-id="aiCapability-tools"]')).toHaveAttribute('data-status', 'supported')
+  const header = page.locator('.ai-topset-wrapper .ant-collapse-header')
+  if (await header.getAttribute('aria-expanded') === 'true') await header.click()
 }
 async function ask (page: Page, q: string) {
   await page.locator('.textarea-wrapper textarea').fill(q)
@@ -29,6 +34,19 @@ function mockToolSequence (page: Page, tools: Array<{ name: string, input: any }
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors })
     try {
       const sent = JSON.parse(req.postData() || '{}')
+      if (String(sent.system || '').startsWith('This is an isolated capability check.')) {
+        const tool = sent.tools?.some((item: any) => item.name === 'tronide_capability_echo') &&
+          !sent.messages?.some((message: any) => Array.isArray(message.content) && message.content.some((item: any) => item.type === 'tool_result'))
+        const content = tool ? [{ type: 'tool_use', id: 'synthetic-echo', name: 'tronide_capability_echo', input: { nonce: 'TRONIDE_SYNTHETIC_PROBE' } }] : [{ type: 'text', text: 'SYNTHETIC-CAPABILITY-OK' }]
+        const answer = { id: 'capability', type: 'message', role: 'assistant', model: sent.model, content, stop_reason: tool ? 'tool_use' : 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } }
+        const stream = [
+          { type: 'message_start', message: { ...answer, content: [] } },
+          { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+          { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'SYNTHETIC-CAPABILITY-OK' } },
+          { type: 'content_block_stop', index: 0 }, { type: 'message_delta', delta: { stop_reason: 'end_turn' } }, { type: 'message_stop' }
+        ].map(chunk => `event: ${chunk.type}\ndata: ${JSON.stringify(chunk)}\n\n`).join('')
+        return route.fulfill({ status: 200, headers: cors, contentType: sent.stream ? 'text/event-stream' : 'application/json', body: sent.stream ? stream : JSON.stringify(answer) })
+      }
       if (Array.isArray(sent.tools)) cap.toolNames = sent.tools.map((t: any) => t.name)
       const msg = [...(sent.messages || [])].reverse().find((m: any) => Array.isArray(m.content) && m.content.some((c: any) => c.type === 'tool_result'))
       const block = msg && msg.content.find((c: any) => c.type === 'tool_result')
@@ -75,8 +93,8 @@ test.describe('AI undo_last_change tool', () => {
     await setKeyAndGateway(page)
     await ask(page, 'Create it, edit it, then undo the edit.')
 
-    await approve(page, `AI wants to create ${FILE}`)
-    await approve(page, `AI wants to edit ${FILE}`)
+    await approve(page, `Create ${FILE}?`)
+    await approve(page, `Edit ${FILE}?`)
     await approve(page, 'AI wants to UNDO its last change')
 
     await expect(page.getByText('UNDO-DONE').first()).toBeVisible({ timeout: 30_000 })
@@ -101,7 +119,7 @@ test.describe('AI undo_last_change tool', () => {
     await setKeyAndGateway(page)
     await ask(page, 'Create a file, then undo creating it.')
 
-    await approve(page, `AI wants to create ${FILE}`)
+    await approve(page, `Create ${FILE}?`)
     await approve(page, 'AI wants to UNDO its last change')
 
     await expect(page.getByText('UNDO-CREATE-DONE').first()).toBeVisible({ timeout: 30_000 })

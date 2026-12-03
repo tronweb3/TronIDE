@@ -21,11 +21,27 @@ import React from 'react'
 import { File } from '../types'
 import { extractNameFromKey, extractParentFromKey } from '../utils'
 
-const queuedEvents = []
-const pendingEvents = {}
-let provider = null
-let plugin = null
-let dispatch: React.Dispatch<any> = null
+// Ordering belongs to one explorer/provider/workspace, not to all consumers of
+// a provider. Different directories may complete independently.
+const directoryScopes = new WeakMap<React.Dispatch<any>, any>()
+const directoryScope = (provider, dispatch, reset = false) => {
+  const workspace = provider?.workspace || provider?.type || ''
+  let scope = directoryScopes.get(dispatch)
+  if (reset || !scope || scope.provider !== provider || scope.workspace !== workspace) {
+    scope = { provider, workspace, paths: new Map(), input: null, owner: reset ? {} : scope?.owner || {} }
+    directoryScopes.set(dispatch, scope)
+  }
+  return scope
+}
+const trackDirectory = (provider, path: string, dispatch) => {
+  const scope = directoryScope(provider, dispatch)
+  const normalized = path.replace(/^\/+|\/+$/g, '')
+  const key = normalized === scope.workspace ? '' : normalized.startsWith(scope.workspace + '/') ? normalized.slice(scope.workspace.length + 1) : normalized
+  const request = {}
+  scope.paths.set(key, request)
+  const isContextCurrent = () => directoryScopes.get(dispatch) === scope && (provider.workspace || provider.type || '') === scope.workspace
+  return { isContextCurrent, isCurrent: () => isContextCurrent() && scope.paths.get(key) === request }
+}
 
 export const fetchDirectoryError = (error: any) => {
   return {
@@ -60,6 +76,9 @@ const normalize = (parent, filesList, newInputType?: string): any => {
 
   Object.keys(filesList || {}).forEach(key => {
     key = key.replace(/^\/|\/$/g, '') // remove first and last slash
+    // Git metadata belongs to the repository implementation, not the user's
+    // project tree. Keep it available to isomorphic-git but hide it here.
+    if (key.split('/').includes('.git')) return
     let path = key
     path = path.replace(/^\/|\/$/g, '') // remove first and last slash
 
@@ -121,13 +140,14 @@ const fetchDirectoryContent = async (provider, folderPath: string, newInputType?
 }
 
 export const fetchDirectory = (provider, path: string) => (dispatch: React.Dispatch<any>) => {
+  const current = trackDirectory(provider, path, dispatch)
   const promise = fetchDirectoryContent(provider, path)
 
   dispatch(fetchDirectoryRequest(promise))
   promise.then((files) => {
-    dispatch(fetchDirectorySuccess(path, files))
+    if (current.isCurrent()) dispatch(fetchDirectorySuccess(path, files))
   }).catch((error) => {
-    dispatch(fetchDirectoryError({ error }))
+    if (current.isCurrent()) dispatch(fetchDirectoryError({ error }))
   })
   return promise
 }
@@ -154,13 +174,14 @@ export const resolveDirectorySuccess = (path: string, files: File[]) => {
 }
 
 export const resolveDirectory = (provider, path: string) => (dispatch: React.Dispatch<any>) => {
+  const current = trackDirectory(provider, path, dispatch)
   const promise = fetchDirectoryContent(provider, path)
 
   dispatch(resolveDirectoryRequest(promise))
   promise.then((files) => {
-    dispatch(resolveDirectorySuccess(path, files))
+    if (current.isCurrent()) dispatch(resolveDirectorySuccess(path, files))
   }).catch((error) => {
-    dispatch(resolveDirectoryError({ error }))
+    if (current.isCurrent()) dispatch(resolveDirectoryError({ error }))
   })
   return promise
 }
@@ -215,47 +236,174 @@ export const fileRenamedSuccess = (path: string, removePath: string, files) => {
 }
 
 export const init = (fileProvider, filePanel, registry) => (reducerDispatch: React.Dispatch<any>) => {
-  provider = fileProvider
-  plugin = filePanel
-  dispatch = reducerDispatch
-  if (provider) {
-    provider.event.on('fileAdded', async (filePath) => {
-      await executeEvent('fileAdded', filePath)
-    })
-    provider.event.on('folderAdded', async (folderPath) => {
-      await executeEvent('folderAdded', folderPath)
-    })
-    provider.event.on('fileRemoved', async (removePath) => {
-      await executeEvent('fileRemoved', removePath)
-    })
-    provider.event.on('fileRenamed', async (oldPath) => {
-      await executeEvent('fileRenamed', oldPath)
-    })
-    provider.event.on('rootFolderChanged', async () => {
-      await executeEvent('rootFolderChanged')
-    })
-    provider.event.on('fileExternallyChanged', async (path: string, file: { content: string }) => {
-      const config = registry.get('config').api
-      const editor = registry.get('editor').api
+  const provider = fileProvider
+  const plugin = filePanel
+  const dispatch = reducerDispatch
+  const scope = directoryScope(provider, dispatch, true)
+  let active = true
+  const queuedEvents = []
+  const pendingEvents = {}
 
-      if (config.get('currentFile') === path && editor.currentContent() !== file.content) {
-        if (provider.isReadOnly(path)) return editor.setText(file.content)
-        dispatch(displayNotification(
-          path + ' changed',
-          'This file has been changed outside of Remix IDE.',
-          'Replace by the new content', 'Keep the content displayed in Remix',
-          () => {
-            editor.setText(file.content)
-          }
-        ))
+  const isActive = () => active && provider === fileProvider
+
+  const fileAdded = async (filePath: string) => {
+    if (!isActive() || extractParentFromKey(filePath) === '/.workspaces') return
+    const path = extractParentFromKey(filePath) || provider.workspace || provider.type || ''
+    const current = trackDirectory(provider, path, dispatch)
+    try {
+      const data = await fetchDirectoryContent(provider, path)
+      if (!isActive()) return
+      if (current.isCurrent()) await dispatch(fileAddedSuccess(path, data))
+    } catch (error) {
+      console.error('[fileSystem] could not refresh directory after file add', error)
+    }
+    if (isActive() && current.isContextCurrent() && filePath.includes('_test.sol')) {
+      plugin.emit('newTestFileCreated', filePath)
+    }
+  }
+
+  const folderAdded = async (folderPath: string) => {
+    if (!isActive() || extractParentFromKey(folderPath) === '/.workspaces') return
+    const path = extractParentFromKey(folderPath) || provider.workspace || provider.type || ''
+    const current = trackDirectory(provider, path, dispatch)
+    try {
+      const data = await fetchDirectoryContent(provider, path)
+      if (!isActive() || !current.isCurrent()) return
+      await dispatch(folderAddedSuccess(path, data))
+    } catch (error) {
+      console.error('[fileSystem] could not refresh directory after folder add', error)
+    }
+  }
+
+  const fileRemoved = async (removePath: string) => {
+    if (!isActive()) return
+    const path = extractParentFromKey(removePath) || provider.workspace || provider.type || ''
+    trackDirectory(provider, path, dispatch)
+    await dispatch(fileRemovedSuccess(path, removePath))
+  }
+
+  const fileRenamed = async (oldPath: string, newPath?: string) => {
+    if (!isActive()) return
+    const path = extractParentFromKey(oldPath) || provider.workspace || provider.type || ''
+    const current = trackDirectory(provider, path, dispatch)
+    try {
+      const data = await fetchDirectoryContent(provider, path)
+      if (!isActive() || !current.isContextCurrent()) return
+      if (current.isCurrent()) await dispatch(fileRenamedSuccess(path, oldPath, data))
+      // A move changes two directories. Refresh the destination as well, using
+      // the provider's canonical event path (not the user's ../ input).
+      if (newPath && extractParentFromKey(newPath) !== extractParentFromKey(oldPath)) {
+        await fileAdded(newPath)
       }
+    } catch (error) {
+      console.error('[fileSystem] could not refresh directory after rename', error)
+    }
+  }
+
+  const rootFolderChanged = async () => {
+    if (!isActive()) return
+    const workspaceName = provider.workspace || provider.type || ''
+    const current = trackDirectory(provider, workspaceName, dispatch)
+    const promise = fetchDirectoryContent(provider, workspaceName)
+    dispatch(fetchDirectoryRequest(promise))
+    try {
+      const files = await promise
+      if (isActive() && current.isCurrent()) dispatch(fetchDirectorySuccess(workspaceName, files))
+    } catch (error) {
+      if (isActive() && current.isCurrent()) dispatch(fetchDirectoryError({ error }))
+    }
+  }
+
+  const executeEvent = async (eventName: 'fileAdded' | 'folderAdded' | 'fileRemoved' | 'fileRenamed' | 'rootFolderChanged', path?: string, newPath?: string) => {
+    if (!isActive()) return
+    if (Object.keys(pendingEvents).length) {
+      queuedEvents.push({ eventName, path, newPath })
+      return
+    }
+    const eventKey = eventName + path
+    pendingEvents[eventKey] = { eventName, path }
+    try {
+      switch (eventName) {
+        case 'fileAdded':
+          await fileAdded(path)
+          break
+        case 'folderAdded':
+          await folderAdded(path)
+          break
+        case 'fileRemoved':
+          await fileRemoved(path)
+          break
+        case 'fileRenamed':
+          await fileRenamed(path, newPath)
+          break
+        case 'rootFolderChanged':
+          await rootFolderChanged()
+          break
+      }
+    } finally {
+      delete pendingEvents[eventKey]
+      if (isActive() && queuedEvents.length) {
+        const next = queuedEvents.shift()
+        await executeEvent(next.eventName, next.path, next.newPath)
+      }
+    }
+  }
+
+  const runEvent = (eventName, path?, newPath?) => {
+    executeEvent(eventName, path, newPath).catch(error => {
+      if (isActive()) console.error(`[fileSystem] ${eventName} event failed`, error)
     })
-    provider.event.on('fileRenamedError', async () => {
-      dispatch(displayNotification('File Renamed Failed', '', 'Ok', 'Cancel'))
-    })
-    dispatch(fetchProviderSuccess(provider))
-  } else {
+  }
+
+  const listeners = []
+  const register = (eventName, listener) => {
+    provider.event.on(eventName, listener)
+    listeners.push({ eventName, listener })
+  }
+
+  if (!provider) {
     dispatch(fetchProviderError('No provider available'))
+    return () => { active = false }
+  }
+
+  register('fileAdded', (filePath) => runEvent('fileAdded', filePath))
+  register('folderAdded', (folderPath) => runEvent('folderAdded', folderPath))
+  register('fileRemoved', (removePath) => runEvent('fileRemoved', removePath))
+  register('fileRenamed', (oldPath, newPath) => runEvent('fileRenamed', oldPath, newPath))
+  register('rootFolderChanged', () => runEvent('rootFolderChanged'))
+  register('fileExternallyChanged', (path: string, file: { content: string }) => {
+    if (!isActive()) return
+    const config = registry.get('config').api
+    const editor = registry.get('editor').api
+
+    if (config.get('currentFile') === path && editor.currentContent() !== file.content) {
+      if (provider.isReadOnly(path)) return editor.setText(file.content)
+      dispatch(displayNotification(
+        path + ' changed',
+        'This file has been changed outside of Remix IDE.',
+        'Replace by the new content', 'Keep the content displayed in Remix',
+        () => {
+          if (isActive()) editor.setText(file.content)
+        }
+      ))
+    }
+  })
+  register('fileRenamedError', () => {
+    if (isActive()) dispatch(displayNotification('File Renamed Failed', '', 'Ok', 'Cancel'))
+  })
+  dispatch(fetchProviderSuccess(provider))
+
+  return () => {
+    if (!active) return
+    active = false
+    if (directoryScopes.get(dispatch)?.owner === scope.owner) directoryScopes.delete(dispatch)
+    queuedEvents.length = 0
+    Object.keys(pendingEvents).forEach(key => delete pendingEvents[key])
+    listeners.forEach(({ eventName, listener }) => {
+      if (typeof provider.event.off === 'function') provider.event.off(eventName, listener)
+      else if (typeof provider.event.removeListener === 'function') provider.event.removeListener(eventName, listener)
+      else if (typeof provider.event.unregister === 'function') provider.event.unregister(eventName, listener)
+    })
   }
 }
 
@@ -266,7 +414,7 @@ export const setCurrentWorkspace = (name: string) => {
   }
 }
 
-export const addInputFieldSuccess = (path: string, files: File[]) => {
+export const addInputFieldSuccess = (path: string, files: Record<string, Record<string, File>>) => {
   return {
     type: 'ADD_INPUT_FIELD',
     payload: { path, files }
@@ -274,10 +422,16 @@ export const addInputFieldSuccess = (path: string, files: File[]) => {
 }
 
 export const addInputField = (provider, type: string, path: string) => (dispatch: React.Dispatch<any>) => {
-  const promise = fetchDirectoryContent(provider, path, type)
+  const scope = directoryScope(provider, dispatch)
+  const input = {}
+  scope.input = input
+  const current = trackDirectory(provider, path, dispatch)
+  const promise = fetchDirectoryContent(provider, path)
 
   promise.then((files) => {
-    dispatch(addInputFieldSuccess(path, files))
+    if (!current.isContextCurrent() || scope.input !== input) return
+    if (current.isCurrent()) dispatch(resolveDirectorySuccess(path, files))
+    dispatch(addInputFieldSuccess(path, { [extractNameFromKey(path)]: normalize(path, {}, type) }))
   }).catch((error) => {
     console.error(error)
   })
@@ -292,6 +446,8 @@ export const removeInputFieldSuccess = (path: string) => {
 }
 
 export const removeInputField = (path: string) => (dispatch: React.Dispatch<any>) => {
+  const scope = directoryScopes.get(dispatch)
+  if (scope) scope.input = null
   return dispatch(removeInputFieldSuccess(path))
 }
 
@@ -304,115 +460,10 @@ export const displayNotification = (title: string, message: string, labelOk: str
 
 export const hideNotification = () => {
   return {
-    type: 'DISPLAY_NOTIFICATION'
+    type: 'HIDE_NOTIFICATION'
   }
 }
 
 export const closeNotificationModal = () => (dispatch: React.Dispatch<any>) => {
   dispatch(hideNotification())
-}
-
-const fileAdded = async (filePath: string) => {
-  if (extractParentFromKey(filePath) === '/.workspaces') return
-  const path = extractParentFromKey(filePath) || provider.workspace || provider.type || ''
-  try {
-    const data = await fetchDirectoryContent(provider, path)
-    await dispatch(fileAddedSuccess(path, data))
-  } catch (error) {
-    console.error('[fileSystem] could not refresh directory after file add', error)
-  }
-  if (filePath.includes('_test.sol')) {
-    plugin.emit('newTestFileCreated', filePath)
-  }
-}
-
-const folderAdded = async (folderPath: string) => {
-  if (extractParentFromKey(folderPath) === '/.workspaces') return
-  const path = extractParentFromKey(folderPath) || provider.workspace || provider.type || ''
-  try {
-    const data = await fetchDirectoryContent(provider, path)
-    await dispatch(folderAddedSuccess(path, data))
-  } catch (error) {
-    console.error('[fileSystem] could not refresh directory after folder add', error)
-  }
-}
-
-const fileRemoved = async (removePath: string) => {
-  const path = extractParentFromKey(removePath) || provider.workspace || provider.type || ''
-
-  await dispatch(fileRemovedSuccess(path, removePath))
-}
-
-const fileRenamed = async (oldPath: string) => {
-  const path = extractParentFromKey(oldPath) || provider.workspace || provider.type || ''
-  try {
-    const data = await fetchDirectoryContent(provider, path)
-    await dispatch(fileRenamedSuccess(path, oldPath, data))
-  } catch (error) {
-    console.error('[fileSystem] could not refresh directory after rename', error)
-  }
-}
-
-const rootFolderChanged = async () => {
-  const workspaceName = provider.workspace || provider.type || ''
-
-  await fetchDirectory(provider, workspaceName)(dispatch)
-}
-
-const executeEvent = async (eventName: 'fileAdded' | 'folderAdded' | 'fileRemoved' | 'fileRenamed' | 'rootFolderChanged', path?: string) => {
-  if (Object.keys(pendingEvents).length) {
-    return queuedEvents.push({ eventName, path })
-  }
-  pendingEvents[eventName + path] = { eventName, path }
-  switch (eventName) {
-    case 'fileAdded':
-      await fileAdded(path)
-      delete pendingEvents[eventName + path]
-      if (queuedEvents.length) {
-        const next = queuedEvents.pop()
-
-        await executeEvent(next.eventName, next.path)
-      }
-      break
-
-    case 'folderAdded':
-      await folderAdded(path)
-      delete pendingEvents[eventName + path]
-      if (queuedEvents.length) {
-        const next = queuedEvents.pop()
-
-        await executeEvent(next.eventName, next.path)
-      }
-      break
-
-    case 'fileRemoved':
-      await fileRemoved(path)
-      delete pendingEvents[eventName + path]
-      if (queuedEvents.length) {
-        const next = queuedEvents.pop()
-
-        await executeEvent(next.eventName, next.path)
-      }
-      break
-
-    case 'fileRenamed':
-      await fileRenamed(path)
-      delete pendingEvents[eventName + path]
-      if (queuedEvents.length) {
-        const next = queuedEvents.pop()
-
-        await executeEvent(next.eventName, next.path)
-      }
-      break
-
-    case 'rootFolderChanged':
-      await rootFolderChanged()
-      delete pendingEvents[eventName + path]
-      if (queuedEvents.length) {
-        const next = queuedEvents.pop()
-
-        await executeEvent(next.eventName, next.path)
-      }
-      break
-  }
 }

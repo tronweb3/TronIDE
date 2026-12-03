@@ -1,3 +1,5 @@
+import { t } from '../../../i18n'
+import { useLocale } from '../../../i18n/react'
 /*
  * Original work Copyright © 2018-2021 Remix Team
  * Licensed under the MIT License.
@@ -18,10 +20,11 @@
  */
 
 import React, { useState, useEffect } from 'react' //eslint-disable-line
-import { Tooltip } from 'antd'
+import Tooltip from 'antd/lib/tooltip'
 import { FileExplorerMenuProps } from './types'
 
 export const FileExplorerMenu = (props: FileExplorerMenuProps) => {
+  useLocale()
   const [state, setState] = useState({
     menuItems: [
       {
@@ -70,13 +73,21 @@ export const FileExplorerMenu = (props: FileExplorerMenuProps) => {
         state.menuItems.map(({ action, title, icon }, index) => {
           if (action === 'uploadFile') {
             return (
-              <Tooltip title={title} key={index}>
+              <Tooltip title={t(title)} key={index}>
                 <label
                   id={action}
                   data-id={'fileExplorerUploadFile' + action }
                   className={icon + ' mb-0 remixui_newFile'}
-                  // title={title}
-                  // key={index}
+                  role="button"
+                  tabIndex={0}
+                  title={t(title)}
+                  aria-label={t(title)}
+                  onKeyDown={(e) => {
+                    if (e.key !== 'Enter' && e.key !== ' ') return
+                    e.preventDefault()
+                    const input = e.currentTarget.querySelector('input[type="file"]') as HTMLInputElement
+                    if (input) input.click()
+                  }}
                 >
                   <input id="fileUpload" data-id="fileExplorerFileUpload" type="file" onChange={(e) => {
                     e.stopPropagation()
@@ -84,16 +95,19 @@ export const FileExplorerMenu = (props: FileExplorerMenuProps) => {
                     e.target.value = null
                     window?.gtag('event', 'click', { event_category: 'workspace_user_action', event_label: 'upload_file' })
                   }}
-                  multiple />
+                  tabIndex={-1} aria-hidden="true" multiple />
                 </label>
               </Tooltip>
             )
           } else {
             return (
-              <Tooltip title={title} key={index}>
-                <span
+              <Tooltip title={t(title)} key={index}>
+                <button
+                  type="button"
                   id={action}
                   data-id={'fileExplorerNewFile' + action}
+                  title={t(title)}
+                  aria-label={t(title)}
                   onClick={(e) => {
                     e.stopPropagation()
                     if (action === 'createNewFile') {
@@ -110,10 +124,8 @@ export const FileExplorerMenu = (props: FileExplorerMenuProps) => {
                     }
                   }}
                   className={'newFile ' + icon + ' remixui_newFile'}
-                  // title={title}
-                  // key={index}
                 >
-                </span>
+                </button>
               </Tooltip>
             )
           }

@@ -17,18 +17,12 @@
  * limitations under the License.
  */
 
-import React, { useState, useEffect } from 'react' // eslint-disable-line
+import React from 'react' // eslint-disable-line
 import DropdownPanel from './dropdown-panel' // eslint-disable-line
 import { extractData } from '../../utils/solidityTypeFormatter' // eslint-disable-line
 import { ExtractData } from '../../types' // eslint-disable-line
 
 export const SolidityLocals = ({ data, message, registerEvent, triggerEvent }) => {
-  const [calldata, setCalldata] = useState(null)
-
-  useEffect(() => {
-    data && setCalldata(data)
-  }, [data])
-
   const formatSelf = (key: string, data: ExtractData) => {
     let color = 'var(--primary)'
     if (data.isArray || data.isStruct || data.isMapping) {
@@ -66,7 +60,7 @@ export const SolidityLocals = ({ data, message, registerEvent, triggerEvent }) =
       <DropdownPanel
         dropdownName='Solidity Locals'
         dropdownMessage={message}
-        calldata={calldata || {}}
+        calldata={data || {}}
         extractFunc={extractData}
         formatSelfFunc={formatSelf}
         registerEvent={registerEvent}

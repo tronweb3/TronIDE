@@ -33,7 +33,7 @@ export class TraceAnalyser {
     this.trace = trace
     this.traceCache.pushStoreChanges(0, tx.to)
     let context = {
-      storageContext: [tx.to],
+      storageFrames: [{ address: tx.to, start: 0, depth: trace[0].depth, touched: new Map() }],
       currentCallIndex: 0,
       lastCallIndex: 0
     }
@@ -59,11 +59,13 @@ export class TraceAnalyser {
       const size = 2 * parseInt(step.stack[step.stack.length - 2], 16)
       const memory = this.trace[this.traceCache.memoryChanges[this.traceCache.memoryChanges.length - 1]].memory
       const noOfReturnParams = size / 64
-      const memoryInString = memory.join('')
+      // Memory is represented as 32-byte words. Joining the complete memory
+      // for every RETURN copied the whole trace snapshot even when only a few
+      // return words were needed. Slice the requested range word-by-word.
+      const memoryInString = this.sliceMemory(memory, offset, size)
       const returnParamsObj = []
       for (let i = 0; i < noOfReturnParams; i++) {
-        returnParamsObj.push('0x' + memoryInString.substring(offset, offset + 64))
-        offset += 64
+        returnParamsObj.push('0x' + memoryInString.substring(i * 64, (i + 1) * 64))
       }
 
       this.traceCache.pushReturnValue(index, returnParamsObj)
@@ -102,9 +104,19 @@ export class TraceAnalyser {
         offset = 2 * parseInt(stack[stack.length - 4], 16)
         size = 2 * parseInt(stack[stack.length - 5], 16)
       }
-      calldata = '0x' + memory.join('').substr(offset, size)
+      calldata = '0x' + this.sliceMemory(memory, offset, size)
       this.traceCache.pushCallDataChanges(index + 1, calldata)
     }
+  }
+
+  sliceMemory (memory, offset, size) {
+    if (!Array.isArray(memory) || !Number.isFinite(offset) || !Number.isFinite(size) || size <= 0) return ''
+    const firstWord = Math.max(0, Math.floor(offset / 64))
+    const lastWord = Math.ceil((offset + size) / 64)
+    const words = []
+    for (let i = firstWord; i < lastWord && i < memory.length; i++) words.push(memory[i] || '')
+    const start = offset - (firstWord * 64)
+    return words.join('').substring(Math.max(0, start), Math.max(0, start) + size)
   }
 
   buildMemory (index, step) {
@@ -114,22 +126,51 @@ export class TraceAnalyser {
   }
 
   buildStorage (index, step, context) {
-    if (traceHelper.newContextStorage(step) && !traceHelper.isCallToPrecompiledContract(index, this.trace)) {
-      const calledAddress = traceHelper.resolveCalledAddress(index, this.trace)
-      if (calledAddress) {
-        context.storageContext.push(calledAddress)
-      } else {
-        console.log('unable to build storage changes. ' + index + ' does not match with a CALL. storage changes will be corrupted')
+    const frames = context.storageFrames
+    const frame = frames[frames.length - 1]
+    const next = this.trace[index + 1]
+    const hasDepth = next && Number.isFinite(step.depth) && Number.isFinite(next.depth)
+    if (traceHelper.isSSTOREInstruction(step)) {
+      if (!frame || !frame.address) throw new Error('Unable to resolve the storage context for SSTORE.')
+      this.traceCache.pushStoreChanges(index + 1, frame.address, step.stack[step.stack.length - 1], step.stack[step.stack.length - 2])
+      const change = this.traceCache.sstore[index + 1]
+      if (!frame.touched.has(frame.address)) frame.touched.set(frame.address, new Map())
+      frame.touched.get(frame.address).set(change.hashedKey, change.key)
+    }
+    if (traceHelper.isCallInstruction(step) && next && (hasDepth ? next.depth > step.depth : !traceHelper.isCallToPrecompiledContract(index, this.trace))) {
+      const address = step.op === 'DELEGATECALL' || step.op === 'CALLCODE' ? frame.address : traceHelper.resolveCalledAddress(index, this.trace)
+      if (!address) throw new Error('Unable to resolve the storage context for a call.')
+      frames.push({ address, start: index + 1, depth: next.depth, touched: new Map() })
+      this.traceCache.pushStoreChanges(index + 1, address)
+    } else {
+      const returned = traceHelper.isReturnInstruction(step) || traceHelper.isStopInstruction(step) || step.op === 'SELFDESTRUCT' || step.op === 'DESTRUCT'
+      const failed = traceHelper.isRevertInstruction(step) || Boolean(step.error)
+      if (!next || (hasDepth ? next.depth < step.depth : returned || failed || step.invalidDepthChange)) {
+        while (frames.length) {
+          const ended = frames.pop()
+          const parent = frames[frames.length - 1]
+          // A depth drop can be successful code-end, not an exception. The
+          // resumed caller receives 1/address on CALL/CREATE success, or 0 on
+          // failure. That result belongs only to its direct child; an inner
+          // REVERT must not mark an implicitly returned ancestor as failed.
+          const result = next && parent && parent.depth === next.depth ? next.stack[next.stack.length - 1] : undefined
+          const reverted = (ended === frame && failed) || (result !== undefined && parseInt(result, 16) === 0)
+          for (const [address, slots] of ended.touched) {
+            if (reverted) {
+              for (const [hashedKey, key] of slots) {
+                const value = this.traceCache.storageValueAt(ended.start, address, hashedKey)
+                this.traceCache.pushStorageDelta(index + 1, address, key, value, hashedKey)
+              }
+            } else if (parent) {
+              if (!parent.touched.has(address)) parent.touched.set(address, new Map())
+              for (const [hashedKey, key] of slots) parent.touched.get(address).set(hashedKey, key)
+            }
+          }
+          if (next && (!hasDepth || !frames.length || frames[frames.length - 1].depth <= next.depth)) break
+        }
+        // Context markers must not replace a real (possibly failed) SSTORE.
+        if (!traceHelper.isSSTOREInstruction(step)) this.traceCache.pushStoreChanges(index + 1, frames[frames.length - 1]?.address)
       }
-      this.traceCache.pushStoreChanges(index + 1, context.storageContext[context.storageContext.length - 1])
-    } else if (traceHelper.isSSTOREInstruction(step)) {
-      this.traceCache.pushStoreChanges(index + 1, context.storageContext[context.storageContext.length - 1], step.stack[step.stack.length - 1], step.stack[step.stack.length - 2])
-    } else if (traceHelper.isReturnInstruction(step) || traceHelper.isStopInstruction(step)) {
-      context.storageContext.pop()
-      this.traceCache.pushStoreChanges(index + 1, context.storageContext[context.storageContext.length - 1])
-    } else if (traceHelper.isRevertInstruction(step)) {
-      context.storageContext.pop()
-      this.traceCache.resetStoreChanges()
     }
     return context
   }

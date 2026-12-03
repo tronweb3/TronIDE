@@ -14,16 +14,17 @@
  * limitations under the License.
  */
 
-import React from 'react';
+import React from 'react'
+import { I18nText } from '../../../../../remix-ui/i18n/react'
 
 const NewSessionItemRender = ({ text }) => {
   return (
     <div className="session-dialogue-item">
       <span className="session-dialogue-item-line"></span>
-      <span className="session-dialogue-item-text">{text}</span>
+      <span className="session-dialogue-item-text">{text === 'New Chat' ? <I18nText message={'New chat'} /> : text}</span>
       <span className="session-dialogue-item-line"></span>
     </div>
   )
-};
+}
 
-export default NewSessionItemRender;
+export default React.memo(NewSessionItemRender)

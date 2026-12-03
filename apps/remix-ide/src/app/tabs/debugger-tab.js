@@ -18,15 +18,17 @@
  */
 
 import toaster from '../ui/tooltip'
-import { DebuggerUI, DebuggerApiMixin } from '@remix-ui/debugger-ui' // eslint-disable-line
+import { DebuggerApiMixin } from '../../../../../libs/remix-ui/debugger-ui/src/lib/api/debugger-api'
 import { ViewPlugin } from '@remixproject/engine-web'
 import * as packageJson from '../../../../../package.json'
 import React from 'react' // eslint-disable-line
 import ReactDOM from 'react-dom'
 import modalDialogCustom from '../ui/modal-dialog-custom'
 import * as remixBleach from '../../lib/remixBleach'
+import { decode } from 'he'
 const css = require('./styles/debugger-tab-styles')
-const yo = require('yo-yo')
+const { html: yo, i18nText } = require('../../../../../libs/remix-ui/i18n/dom')
+const { uiMessage } = require('../../../../../libs/remix-ui/i18n/runtime')
 
 const profile = {
   name: 'debugger',
@@ -48,6 +50,13 @@ export class DebuggerTab extends DebuggerApiMixin(ViewPlugin) {
     this.initDebuggerApi()
   }
 
+  async activate () {
+    // Finish loading before ViewPlugin renders and registers the debug listeners.
+    // Failed chunk requests are not cached here, so normal activation can retry.
+    this.DebuggerUI ||= (await import(/* webpackChunkName: "transaction-debugger-ui" */ '../../../../../libs/remix-ui/debugger-ui/src/lib/debugger-ui')).DebuggerUI
+    return super.activate()
+  }
+
   render () {
     if (this.el) return this.el
 
@@ -57,23 +66,23 @@ export class DebuggerTab extends DebuggerApiMixin(ViewPlugin) {
       </div>`
 
     this.on('fetchAndCompile', 'compiling', (settings) => {
-      toaster(yo`<div><b>Recompiling and debugging with params</b><pre class="text-left">${JSON.stringify(settings, null, '\t')}</pre></div>`)
+      toaster(yo`<div><b>${i18nText('Recompiling and debugging with params')}</b><pre class="text-left">${JSON.stringify(settings, null, '\t')}</pre></div>`)
     })
 
     this.on('fetchAndCompile', 'compilationFailed', (data) => {
-      toaster(yo`<div><b>Compilation failed...</b> continuing <i>without</i> source code debugging.</div>`)
+      toaster(yo`<div><b>${i18nText('Compilation failed...')}</b> ${i18nText('continuing')} <i>${i18nText('without')}</i> ${i18nText('source code debugging.')}</div>`)
     })
 
     this.on('fetchAndCompile', 'notFound', (contractAddress) => {
-      toaster(yo`<div><b>Contract ${contractAddress} not found in source code repository</b> continuing <i>without</i> source code debugging.</div>`)
+      toaster(yo`<div><b>${i18nText(uiMessage('Contract {address} not found in source code repository', { address: contractAddress }))}</b> ${i18nText('continuing')} <i>${i18nText('without')}</i> ${i18nText('source code debugging.')}</div>`)
     })
 
     this.on('fetchAndCompile', 'usingLocalCompilation', (contractAddress) => {
-      toaster(yo`<div><b>Using compilation result from Solidity module</b></div>`)
+      toaster(yo`<div><b>${i18nText('Using compilation result from Solidity module')}</b></div>`)
     })
 
     this.on('fetchAndCompile', 'sourceVerificationNotAvailable', () => {
-      toaster(yo`<div><b>Source verification plugin not activated or not available.</b> continuing <i>without</i> source code debugging.</div>`)
+      toaster(yo`<div><b>${i18nText('Source verification plugin not activated or not available.')}</b> ${i18nText('continuing')} <i>${i18nText('without')}</i> ${i18nText('source code debugging.')}</div>`)
     })
 
     this.renderComponent()
@@ -83,13 +92,16 @@ export class DebuggerTab extends DebuggerApiMixin(ViewPlugin) {
 
   showMessage (title, message) {
     try {
-      modalDialogCustom.alert(title, remixBleach.sanitize(message))
+      // alert() inserts a text node. Decode the sanitizer's HTML serialization
+      // once so ordinary error text does not display literal &amp; / &lt; entities.
+      modalDialogCustom.alert(title, decode(remixBleach.sanitize(message)))
     } catch (e) {
       console.log(e)
     }
   }
 
   renderComponent () {
+    const DebuggerUI = this.DebuggerUI
     ReactDOM.render(
       <DebuggerUI debuggerAPI={this} />
       , this.el)

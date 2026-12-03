@@ -26,7 +26,7 @@
     "commander": "^2.19.0",
     "cors": "^2.8.5",
     "ethers": "^5.4.2",
-    "express": "^4.16.3",
+    "express": "4.22.2",
     "express-ws": "^4.0.0",
     "string-similarity": "^4.0.4",
     "time-stamp": "^2.0.0",

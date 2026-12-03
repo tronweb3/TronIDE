@@ -1,5 +1,5 @@
 # This dockerfile is to build each branch seperately (for dev purposes)
-FROM node:24.22.1
+FROM node:24.22.1-bookworm
 # Create Remix user, don't use root!
 # RUN yes | adduser --disabled-password remix && mkdir /app
 # USER remix
@@ -25,4 +25,12 @@ COPY --from=0 /home/remix/background.js /usr/share/nginx/html/background.js
 COPY --from=0 /home/remix/soljson.js /usr/share/nginx/html/soljson.js
 COPY --from=0 /home/remix/package.json /usr/share/nginx/html/package.json
 
-EXPOSE 80
+RUN rm -f /etc/nginx/conf.d/default.conf \
+  && chown -R nginx:nginx /var/cache/nginx
+
+EXPOSE 8080
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
+  CMD wget -q -O /dev/null http://127.0.0.1:8080/ || exit 1
+
+USER nginx

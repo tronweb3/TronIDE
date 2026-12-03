@@ -1,0 +1,6 @@
+{
+  "demoSecret": "20260914",
+  "commitment": "1152541386691418023025490398132278928146681214419968046653901411697209239060",
+  "scheme": "Groth16 / BN254 / Poseidon",
+  "warning": "Public teaching secret. Never use this setup for funds or authentication."
+}

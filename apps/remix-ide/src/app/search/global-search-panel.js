@@ -1,15 +1,17 @@
 'use strict'
 
-const yo = require('yo-yo')
+const { html: yo, i18nText } = require('../../../../../libs/remix-ui/i18n/dom')
+const { uiMessage, t } = require('../../../../../libs/remix-ui/i18n')
+const { uiErrorMessage } = require('../../../../../libs/remix-ui/i18n/messages')
+const { SEARCH_WARNING_MESSAGES } = require('./workspace-search-messages')
 const csjs = require('csjs-inject')
 const {
-  searchWorkspaceFiles,
-  createWorkspaceReplacePreview,
   collectSearchableFiles,
   DEFAULT_LIMITS,
   DEFAULT_INCLUDE_PATTERN,
   DEFAULT_EXCLUDE_PATTERN
 } = require('./workspace-search')
+const { runWorkspaceSearch } = require('./workspace-search-runner')
 
 const HISTORY_KEY = 'tronide.globalSearch.history'
 const LONG_SEARCH_MS = 5000
@@ -68,6 +70,10 @@ const css = csjs`
   .searchControls {
     padding: 10px 12px;
     border-bottom: 1px solid var(--secondary);
+  }
+  .actionButton:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
   }
   .inputWrap {
     position: relative;
@@ -235,7 +241,9 @@ const css = csjs`
     min-width: 36px;
   }
   .preview {
-    white-space: nowrap;
+    white-space: pre;
+    min-width: 0;
+    flex: 1;
     overflow: hidden;
     text-overflow: ellipsis;
   }
@@ -253,6 +261,21 @@ const css = csjs`
     border-radius: 4px;
     font-size: 12px;
   }
+  .replacementBlock {
+    white-space: normal;
+  }
+  .replacementDiff {
+    display: block;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-family: monospace;
+  }
+  .removedText {
+    color: var(--danger);
+  }
+  .addedText {
+    color: var(--success);
+  }
   .retryButton {
     margin-left: 8px;
   }
@@ -269,12 +292,15 @@ class GlobalSearchPanel {
     this.editor = editor
     this.mode = opts.mode || 'floating'
     this.onClose = opts.onClose
+    this.onOpenFileExplorer = opts.onOpenFileExplorer
     this.onStatusChanged = opts.onStatusChanged
     this.query = ''
     this.replacement = ''
     this.showReplace = false
+    this.replacing = false
     this.replacePreview = null
     this.lastReplaceUndo = []
+    this.replaceNotice = null
     this.includePattern = DEFAULT_INCLUDE_PATTERN
     this.excludePattern = DEFAULT_EXCLUDE_PATTERN
     this.matchCase = false
@@ -287,6 +313,7 @@ class GlobalSearchPanel {
     this.scannedFiles = 0
     this.skippedFiles = 0
     this.warnings = []
+    this.warningDetails = []
     this.error = null
     this.loading = false
     this.longSearch = false
@@ -296,18 +323,27 @@ class GlobalSearchPanel {
     this.expandedGroups = {}
     this.history = this.loadHistory()
     this.showHistory = false
-    this.lastValidState = null
     this.searchTimer = null
     this.longSearchTimer = null
     this.searchRequestId = 0
     this.flashKey = ''
     this._view = null
+    this._workspaceEpoch = 0
+    this._activeSearchIdentity = null
+    this._replaceIdentity = null
+    this._lastReplaceIdentity = null
+    this._workspaceEvents = null
+    if (this.fileManager && this.fileManager.events && typeof this.fileManager.events.on === 'function') {
+      this._workspaceEvents = () => this.invalidateWorkspaceContext()
+      this.fileManager.events.on('filesAllClosed', this._workspaceEvents)
+      this.fileManager.events.on('workspaceChanged', this._workspaceEvents)
+    }
   }
 
   render () {
     if (this._view) return this._view
     this._view = yo`
-      <div class="${css.globalSearchPanel} ${this.mode === 'floating' ? css.floatingPanel : ''}" data-id="globalSearchPanel" style="display: ${this.visible ? 'flex' : 'none'}">
+      <div class="${css.globalSearchPanel} ${this.mode === 'floating' ? css.floatingPanel : ''}" data-id="globalSearchPanel" role="region" aria-labelledby="globalSearchTitle" style="display: ${this.visible ? 'flex' : 'none'}">
         ${this.renderHeader()}
         ${this.renderControls()}
         ${this.renderProgress()}
@@ -321,10 +357,10 @@ class GlobalSearchPanel {
   renderHeader () {
     return yo`
       <div class=${css.searchHeader}>
-        <div class=${css.title}>SEARCH IN FILES</div>
+        <div class=${css.title} id="globalSearchTitle">${i18nText('SEARCH IN FILES')}</div>
         <div class=${css.actions}>
-          <button class=${css.actionButton} title="Refresh" data-id="globalSearchRefresh" onclick=${() => this.runSearchNow()}>↻</button>
-          <button class=${css.actionButton} title="Collapse" data-id="globalSearchClose" onclick=${() => this.hide()}>⌄</button>
+          <button class=${css.actionButton} disabled=${!this.query} data-i18n-title=${this.query ? 'Refresh search' : 'Type a keyword to search across workspace files'} title=${this.query ? 'Refresh search' : 'Type a keyword to search across workspace files'} data-i18n-aria-label="Refresh search" aria-label="Refresh search" data-id="globalSearchRefresh" onclick=${() => this.runSearchNow()}>↻</button>
+          <button class=${css.actionButton} data-i18n-title="Collapse search panel" title="Collapse search panel" data-i18n-aria-label="Collapse search panel" aria-label="Collapse search panel" data-id="globalSearchClose" onclick=${() => this.hide()}>⌄</button>
         </div>
       </div>
     `
@@ -334,7 +370,8 @@ class GlobalSearchPanel {
     return yo`
       <div class=${css.searchControls}>
         <div class=${css.inputWrap}>
-          <input class="form-control ${css.searchInput}" data-id="globalSearchInput" placeholder="Type to search" value=${this.query} onfocus=${() => this.onInputFocus()} onkeydown=${(event) => this.onInputKeydown(event)} oninput=${(event) => this.onQueryInput(event.target.value)} />
+          <label class="sr-only" for="globalSearchInput">${i18nText('Search workspace files')}</label>
+          <input id="globalSearchInput" data-i18n-aria-label="Search workspace files" aria-label="Search workspace files" class="form-control ${css.searchInput}" data-id="globalSearchInput" data-i18n-placeholder="Type to search" placeholder="Type to search" value=${this.query} onfocus=${() => this.onInputFocus()} onkeydown=${(event) => this.onInputKeydown(event)} oninput=${(event) => this.onQueryInput(event.target.value)} />
           <div class=${css.modifiers}>
             ${this.renderModifier('Aa', 'Match Case', 'matchCase')}
             ${this.renderModifier('ab', 'Match Whole Word', 'matchWholeWord', this.useRegex)}
@@ -342,22 +379,24 @@ class GlobalSearchPanel {
           </div>
         </div>
         <div class=${css.replaceRow}>
-          <button class="btn btn-sm btn-secondary" data-id="globalSearchToggleReplace" onclick=${() => this.toggleReplace()}>${this.showReplace ? 'Hide Replace' : 'Replace'}</button>
-          ${this.showReplace ? yo`<input class="form-control ${css.replaceInput}" data-id="globalSearchReplaceInput" placeholder="Replace with" value=${this.replacement} oninput=${(event) => this.onReplacementInput(event.target.value)} />` : ''}
-          ${this.showReplace ? yo`<button class="btn btn-sm btn-primary" data-id="globalSearchApplyReplace" disabled=${!this.replacePreview || !this.replacePreview.canApply} onclick=${() => this.applyReplace()}>Apply</button>` : ''}
-          ${this.showReplace ? yo`<button class="btn btn-sm btn-secondary" data-id="globalSearchUndoReplace" disabled=${!this.lastReplaceUndo.length} onclick=${() => this.undoReplace()}>Undo</button>` : ''}
+          <button class="btn btn-sm btn-secondary" data-id="globalSearchToggleReplace" onclick=${() => this.toggleReplace()}>${this.showReplace ? i18nText('Hide Replace') : i18nText('Replace')}</button>
+          ${this.showReplace ? yo`<input class="form-control ${css.replaceInput}" data-id="globalSearchReplaceInput" data-i18n-aria-label="Replace matches with" aria-label="Replace matches with" data-i18n-placeholder="Replace with" placeholder="Replace with" value=${this.replacement} oninput=${(event) => this.onReplacementInput(event.target.value)} />` : ''}
+          ${this.showReplace ? yo`<button class="btn btn-sm btn-primary" data-id="globalSearchApplyReplace" disabled=${this.replacing || !this.replacePreview || !this.replacePreview.canApply} onclick=${() => this.applyReplace()}>${i18nText('Apply')}</button>` : ''}
+          ${this.showReplace ? yo`<button class="btn btn-sm btn-secondary" data-id="globalSearchUndoReplace" disabled=${this.replacing || !this.lastReplaceUndo.length} onclick=${() => this.undoReplace()}>${i18nText('Undo')}</button>` : ''}
         </div>
-        ${this.showReplace && this.replacePreview ? yo`<div class=${css.meta} data-id="globalSearchReplaceMeta">Replace preview: ${this.replacePreview.totalMatches} matches in ${this.replacePreview.fileMatches} files.</div>` : ''}
-        ${this.error && this.error.type === 'regex' ? yo`<div class=${css.inlineError}>⚠ Regex error: ${this.error.message}</div>` : ''}
+        ${this.showReplace && this.replaceNotice ? yo`<div class=${css.warning} role="alert" data-id="globalSearchReplaceNotice">${i18nText(this.replaceNotice)}</div>` : ''}
+        ${this.showReplace && this.replacePreview ? yo`<div class=${css.meta} data-id="globalSearchReplaceMeta">${i18nText('Replace preview: {matches} matches in {files} files.', { matches: this.replacePreview.totalMatches, files: this.replacePreview.fileMatches })}</div>` : ''}
+        ${this.showReplace && this.replacePreview && (this.replacePreview.truncated || this.replacePreview.skippedFiles) ? yo`<div class=${css.warning} data-id="globalSearchReplaceIncomplete">${i18nText('Replace is disabled because the search is incomplete. Narrow the search or resolve skipped files, then try again.')}</div>` : ''}
+        ${this.error && this.error.type === 'regex' ? yo`<div class=${css.inlineError}>${i18nText('⚠ Regex error: {error}', { error: this.error.message })}</div>` : ''}
         ${this.renderHistory()}
         <div class=${css.filterBlock}>
-          <label>Files to include</label>
-          <input class="form-control ${css.filterInput}" data-id="globalSearchInclude" value=${this.includePattern} oninput=${(event) => this.onFilterInput('includePattern', event.target.value)} />
-          ${this.error && this.error.type === 'glob' ? yo`<div class=${css.inlineError}>⚠ Invalid glob pattern</div>` : ''}
+          <label for="globalSearchInclude">${i18nText('Files to include')}</label>
+          <input id="globalSearchInclude" class="form-control ${css.filterInput}" data-id="globalSearchInclude" value=${this.includePattern} oninput=${(event) => this.onFilterInput('includePattern', event.target.value)} />
+          ${this.error && this.error.type === 'glob' ? yo`<div class=${css.inlineError}>${i18nText('⚠ Invalid glob pattern')}</div>` : ''}
         </div>
         <div class=${css.filterBlock}>
-          <label>Files to exclude</label>
-          <input class="form-control ${css.filterInput}" data-id="globalSearchExclude" value=${this.excludePattern} oninput=${(event) => this.onFilterInput('excludePattern', event.target.value)} />
+          <label for="globalSearchExclude">${i18nText('Files to exclude')}</label>
+          <input id="globalSearchExclude" class="form-control ${css.filterInput}" data-id="globalSearchExclude" value=${this.excludePattern} oninput=${(event) => this.onFilterInput('excludePattern', event.target.value)} />
         </div>
       </div>
     `
@@ -368,20 +407,20 @@ class GlobalSearchPanel {
     const classes = `${css.modifier} ${active ? css.modifierOn : ''} ${disabled ? css.modifierDisabled : ''}`
     if (disabled) {
       return yo`
-        <button class=${classes} title=${title} aria-pressed=${active ? 'true' : 'false'} disabled onclick=${() => this.toggleModifier(prop)}>${label}</button>
+        <button class=${classes} data-i18n-title=${title} title=${title} data-i18n-aria-label=${title} aria-label=${title} aria-pressed=${active ? 'true' : 'false'} disabled onclick=${() => this.toggleModifier(prop)}>${label}</button>
       `
     }
     return yo`
-      <button class=${classes} title=${title} aria-pressed=${active ? 'true' : 'false'} onclick=${() => this.toggleModifier(prop)}>${label}</button>
+      <button class=${classes} data-i18n-title=${title} title=${title} data-i18n-aria-label=${title} aria-label=${title} aria-pressed=${active ? 'true' : 'false'} onclick=${() => this.toggleModifier(prop)}>${label}</button>
     `
   }
 
   renderHistory () {
-    if (!this.showHistory || this.query.trim() || !this.history.length) return ''
+    if (!this.showHistory || this.query || !this.history.length) return ''
     return yo`
       <div class=${css.history} data-id="globalSearchHistory">
         ${this.history.map((item) => yo`<button class=${css.historyRow} onclick=${() => this.useHistory(item)}>${item}</button>`)}
-        <button class="${css.historyRow} ${css.historyClear}" onclick=${() => this.clearHistory()}>Clear search history</button>
+        <button class="${css.historyRow} ${css.historyClear}" onclick=${() => this.clearHistory()}>${i18nText('Clear search history')}</button>
       </div>
     `
   }
@@ -394,11 +433,22 @@ class GlobalSearchPanel {
     let message = 'Type a keyword to search across workspace files'
     if (this.loading) message = this.longSearch ? 'Still searching…' : 'Searching workspace files…'
     else if (this.error && this.error.type === 'network') message = 'Search failed. Please try again.'
-    else if (this.query.trim()) message = `${this.totalMatches}${this.truncated ? '+' : ''} results in ${this.fileMatches}${this.truncated ? '+' : ''} files · ${this.durationMs || 0}ms${this.skippedFiles ? ` · skipped ${this.skippedFiles} files` : ''}`
+    else if (this.error && this.error.type === 'workspace') message = 'Workspace changed. Search again.'
+    else if (this.error && this.error.type === 'regex') message = 'Search paused until the regular expression is valid.'
+    else if (this.error && this.error.type === 'glob') message = 'Search paused until the file pattern is valid.'
+    else if (this.error) message = 'Search stopped.'
+    else if (this.query) {
+      message = uiMessage('{matches} results in {files} files · {duration}ms{skipped}', {
+        matches: `${this.totalMatches}${this.truncated ? '+' : ''}`,
+        files: `${this.fileMatches}${this.truncated ? '+' : ''}`,
+        duration: this.durationMs || 0,
+        skipped: this.skippedFiles ? uiMessage(' · skipped {count} files', { count: this.skippedFiles }) : ''
+      })
+    }
     return yo`
       <div class=${css.meta} data-id="globalSearchMeta">
-        ${message}
-        ${this.longSearch ? yo`<button class="btn btn-sm btn-secondary ${css.retryButton}" onclick=${() => this.cancelSearch()}>Cancel</button>` : ''}
+        ${i18nText(message)}
+        ${this.loading ? yo`<button class="btn btn-sm btn-secondary ${css.retryButton}" data-id="globalSearchCancel" onclick=${() => this.cancelSearch()}>${i18nText('Cancel')}</button>` : ''}
       </div>
     `
   }
@@ -414,32 +464,54 @@ class GlobalSearchPanel {
   }
 
   renderStateOrResults () {
-    if (!this.query.trim()) {
-      return yo`<div class=${css.state}><div class=${css.stateTitle}>Type a keyword to search across workspace files</div><div>Shortcut: Ctrl/Cmd + Shift + F</div>${!this.history.length ? yo`<div style="margin-top:10px">First search — no history yet</div>` : ''}</div>`
+    if (this.error && ['timeout', 'worker', 'worker-startup'].includes(this.error.type)) {
+      return yo`<div class=${css.state} role="alert"><div class=${css.stateTitle}>${i18nText('Search stopped')}</div><div>${i18nText(this.error.uiMessage || this.error.message)}</div><button class="btn btn-sm btn-primary" data-id="globalSearchRetry" onclick=${() => this.runSearchNow()}>${i18nText('Retry')}</button>${this.useRegex ? yo`<button class="btn btn-sm btn-secondary" data-id="globalSearchDisableRegex" onclick=${() => this.toggleModifier('useRegex')}>${i18nText('Turn off Regular Expression')}</button>` : ''}</div>`
+    }
+    if (!this.query) {
+      return yo`<div class=${css.state}><div class=${css.stateTitle}>${i18nText('Type a keyword to search across workspace files')}</div><div>${i18nText('Shortcut: Ctrl/Cmd + Shift + F')}</div>${!this.history.length ? yo`<div style="margin-top:10px">${i18nText('First search — no history yet')}</div>` : ''}</div>`
     }
     if (this.error && this.error.type === 'network') {
-      return yo`<div class=${css.state}><div class=${css.stateTitle}>Search failed. Please try again.</div><button class="btn btn-sm btn-primary" onclick=${() => this.runSearchNow()}>Retry</button></div>`
+      return yo`<div class=${css.state}><div class=${css.stateTitle}>${i18nText('Search failed. Please try again.')}</div><button class="btn btn-sm btn-primary" onclick=${() => this.runSearchNow()}>${i18nText('Retry')}</button></div>`
+    }
+    if (this.error && this.error.type === 'workspace') {
+      return yo`<div class=${css.state}><div class=${css.stateTitle}>${i18nText('Workspace changed')}</div><div>${i18nText('Run the search again in the current workspace.')}</div></div>`
+    }
+    if (this.error && this.error.type === 'regex') {
+      return yo`<div class=${css.state}><div class=${css.stateTitle}>${i18nText('Invalid regular expression')}</div><div>${i18nText('Fix the expression to run a new search. Previous results were cleared.')}</div></div>`
     }
     if (this.error && this.error.type === 'glob') {
-      return yo`<div class=${css.state}><div class=${css.stateTitle}>Invalid glob pattern</div><div>Adjust Include / Exclude and search again.</div></div>`
+      return yo`<div class=${css.state}><div class=${css.stateTitle}>${i18nText('Invalid glob pattern')}</div><div>${i18nText('Adjust Include / Exclude and search again.')}</div></div>`
+    }
+    if (this.error) {
+      return yo`<div class=${css.state} role="alert"><div class=${css.stateTitle}>${i18nText('Search failed. Please try again.')}</div><div>${this.error.uiMessage ? i18nText(this.error.uiMessage) : this.error.message}</div><button class="btn btn-sm btn-primary" data-id="globalSearchRetry" onclick=${() => this.runSearchNow()}>${i18nText('Retry')}</button></div>`
     }
     if (this.groups.length) {
       return yo`<div>${this.groups.map((group) => this.renderGroup(group))}${this.renderWarnings()}</div>`
     }
     if (this.loading) {
-      return yo`<div class=${css.state}><div class=${css.stateTitle}>Searching workspace files…</div><div>${this.history.length ? 'Previous results will remain while searching.' : 'First search — no history yet'}</div></div>`
+      return yo`<div class=${css.state}><div class=${css.stateTitle}>${i18nText('Searching workspace files…')}</div><div>${this.history.length ? i18nText('Previous results will remain while searching.') : i18nText('First search — no history yet')}</div></div>`
     }
     if (this.scannedFiles === 0 && !this.error) {
-      return yo`<div class=${css.state}><div class=${css.stateTitle}>No searchable files in current Workspace</div><button class="btn btn-sm btn-primary">Import project</button></div>`
+      const filtered = this.includePattern !== DEFAULT_INCLUDE_PATTERN || this.excludePattern !== DEFAULT_EXCLUDE_PATTERN
+      return yo`<div class=${css.state}>
+        <div class=${css.stateTitle}>${i18nText(filtered ? 'No files match the current filters.' : 'No searchable files in current Workspace')}</div>
+        ${filtered
+          ? yo`<button class="btn btn-sm btn-primary" data-id="globalSearchResetFilters" onclick=${() => this.resetFilters()}>${i18nText('Reset file filters')}</button>`
+          : this.onOpenFileExplorer ? yo`<button class="btn btn-sm btn-primary" data-id="globalSearchOpenFiles" onclick=${() => this.onOpenFileExplorer()}>${i18nText('Open File Explorer')}</button>` : ''}
+        ${this.renderWarnings()}
+      </div>`
     }
-    return yo`<div class=${css.state}><div class=${css.stateTitle}>No results matched "${this.query}"</div><div>Try adjusting Include / Exclude, or turn off Match Case.</div></div>`
+    return yo`<div class=${css.state}><div class=${css.stateTitle}>${i18nText('No results matched "{query}"', { query: this.query })}</div><div>${i18nText('Try adjusting Include / Exclude, or turn off Match Case.')}</div>${this.renderWarnings()}</div>`
   }
 
   renderWarnings () {
     return yo`
       <div>
-        ${this.truncated ? yo`<div class=${css.warning}>⚠ Results truncated to first <b>1,000</b> hits / <b>200</b> files. Narrow your search.</div>` : ''}
-        ${this.warnings.map((warning) => yo`<div class=${css.warning}>${warning}</div>`)}
+        ${this.truncated ? yo`<div class=${css.warning}>${i18nText('⚠ Results truncated to first')} <b>1,000</b> ${i18nText('hits /')} <b>200</b> ${i18nText('files. Narrow your search.')}</div>` : ''}
+        ${this.warnings.map((warning, index) => {
+          const detail = this.warningDetails[index]
+          return yo`<div class=${css.warning}>${detail && Object.prototype.hasOwnProperty.call(SEARCH_WARNING_MESSAGES, detail.code) ? i18nText(SEARCH_WARNING_MESSAGES[detail.code], detail.values) : warning}</div>`
+        })}
       </div>
     `
   }
@@ -451,25 +523,44 @@ class GlobalSearchPanel {
         <button class=${css.fileHeader} onclick=${() => this.toggleGroup(group.path)}>
           <span>${expanded ? '▼' : '▶'}</span><span>📄</span><span class=${css.filePath}>${group.path}</span><span class=${css.count}>${group.matchCount}</span>
         </button>
-        ${expanded ? yo`<div>${group.matches.map((result) => this.renderHit(result))}</div>` : ''}
+        ${expanded ? yo`<div>${(group.lines || group.matches).map((result) => this.renderHit(result))}</div>` : ''}
       </div>
     `
   }
 
   renderHit (result) {
     const key = `${result.path}:${result.line}:${result.column}`
+    const diff = this.showReplace && this.replacePreview && result.replacementPreview
     return yo`
       <button class="${css.hit} ${this.flashKey === key ? css.hitFlash : ''}" data-id="globalSearchResultItem" onclick=${() => this.openResult(result)}>
         <span class=${css.lineNo}>L${result.line}</span>
-        <span class=${css.preview}>${this.renderHighlightedPreview(result)}</span>
+        <span class=${css.preview}>${diff ? yo`<span class=${css.replacementBlock} data-id="globalSearchReplacementDiff">
+          <span class="${css.replacementDiff} ${css.removedText}" data-i18n-title="Before replacement" title="Before replacement">${document.createTextNode(`− ${diff.before}`)}</span>
+          <span class="${css.replacementDiff} ${css.addedText}" data-i18n-title="After replacement" title="After replacement">${document.createTextNode(`+ ${diff.after}`)}</span>
+        </span>` : this.renderHighlightedPreview(result)}</span>
+        ${result.matchCount > 1 ? yo`<span class=${css.count}>${result.matchCount}</span>` : ''}
       </button>
     `
   }
 
   renderHighlightedPreview (result) {
     const preview = result.preview || ''
-    const query = this.query.trim()
+    const query = this.query
     if (!query) return preview
+    if (result.previewMatches) {
+      let offset = 0
+      const node = yo`<span></span>`
+      for (const range of result.previewMatches) {
+        node.appendChild(document.createTextNode(preview.slice(offset, range.start)))
+        const highlight = yo`<span class=${css.highlight}></span>`
+        // Preserve boundary whitespace: tagged-template interpolation trims it.
+        highlight.textContent = preview.slice(range.start, range.start + range.length)
+        node.appendChild(highlight)
+        offset = range.start + range.length
+      }
+      node.appendChild(document.createTextNode(preview.slice(offset)))
+      return node
+    }
     // Highlight the specific occurrence this result was split from, using the
     // per-match offset computed at search time. Each match on the same line is
     // a separate result, so each must highlight its own match — not the first
@@ -477,7 +568,8 @@ class GlobalSearchPanel {
     const previewMatch = result.previewMatch
     let index
     let length
-    if (previewMatch && previewMatch.length > 0) {
+    if (previewMatch) {
+      if (previewMatch.length === 0) return preview
       index = previewMatch.start
       length = previewMatch.length
     } else {
@@ -492,6 +584,7 @@ class GlobalSearchPanel {
   }
 
   show () {
+    this.history = this.loadHistory()
     this.visible = true
     this.render().style.display = 'flex'
     this.focusInput()
@@ -516,6 +609,7 @@ class GlobalSearchPanel {
   }
 
   onInputFocus () {
+    this.history = this.loadHistory()
     this.showHistory = true
     this.update()
   }
@@ -533,9 +627,13 @@ class GlobalSearchPanel {
 
   onQueryInput (query) {
     this.query = query
-    this.showHistory = !query.trim()
-    if (!query.trim()) {
+    this.showHistory = !query
+    if (!query) {
+      this.history = this.loadHistory()
       this.cancelSearch()
+      this.replacePreview = null
+      this._activeSearchIdentity = null
+      this._replaceIdentity = null
       this.updateState({ groups: [], results: [], totalMatches: 0, fileMatches: 0, scannedFiles: 0, skippedFiles: 0, warnings: [], error: null, loading: false, truncated: false })
       return
     }
@@ -544,27 +642,36 @@ class GlobalSearchPanel {
 
   onFilterInput (prop, value) {
     this[prop] = value
-    if (this.query.trim()) this.scheduleSearch()
+    if (this.query) this.scheduleSearch()
     else this.update()
+  }
+
+  resetFilters () {
+    this.includePattern = DEFAULT_INCLUDE_PATTERN
+    this.excludePattern = DEFAULT_EXCLUDE_PATTERN
+    return this.runSearchNow()
   }
 
   toggleModifier (prop) {
     this[prop] = !this[prop]
     if (prop === 'useRegex' && this.useRegex) this.matchWholeWord = false
-    if (this.query.trim()) this.runSearchNow()
+    if (this.query) this.runSearchNow()
     else this.update()
   }
 
   toggleReplace () {
     this.showReplace = !this.showReplace
-    if (!this.showReplace) this.replacePreview = null
-    if (this.showReplace && this.query.trim()) this.runSearchNow()
+    if (!this.showReplace) {
+      this.replacePreview = null
+      this._replaceIdentity = null
+    }
+    if (this.showReplace && this.query) this.runSearchNow()
     else this.update()
   }
 
   onReplacementInput (replacement) {
     this.replacement = replacement
-    if (this.showReplace && this.query.trim()) this.runSearchNow()
+    if (this.showReplace && this.query) this.runSearchNow()
     else this.update()
   }
 
@@ -574,20 +681,30 @@ class GlobalSearchPanel {
   }
 
   scheduleSearch () {
+    this.cancelSearch()
     window.clearTimeout(this.searchTimer)
     this.searchTimer = window.setTimeout(() => this.runSearchNow(), 300)
     this.update()
   }
 
   async runSearchNow () {
+    this.cancelSearch()
     window.clearTimeout(this.searchTimer)
-    const query = this.query.trim()
+    const query = this.query
     if (!query) {
+      this.replacePreview = null
+      this._activeSearchIdentity = null
+      this._replaceIdentity = null
       this.updateState({ groups: [], results: [], totalMatches: 0, fileMatches: 0, scannedFiles: 0, warnings: [], error: null, loading: false, truncated: false })
       return
     }
 
     const requestId = ++this.searchRequestId
+    const controller = new AbortController()
+    this.searchController = controller
+    const searchEpoch = this._workspaceEpoch
+    const searchIdentity = this._captureWorkspaceIdentity()
+    this._activeSearchIdentity = { identity: searchIdentity, epoch: searchEpoch }
     this.longSearch = false
     this.updateState({ loading: true, error: null, warnings: [] })
     window.clearTimeout(this.longSearchTimer)
@@ -599,49 +716,121 @@ class GlobalSearchPanel {
     }, LONG_SEARCH_MS)
 
     try {
-      const files = await this.collectWorkspaceFiles()
+      const { files, skippedFiles, warnings, warningDetails = [], truncated } = await this.collectWorkspaceFiles()
       if (requestId !== this.searchRequestId) return
-      const searchResult = searchWorkspaceFiles(files, {
+      if (!this._isSearchContextCurrent(searchIdentity, searchEpoch)) {
+        this.invalidateWorkspaceContext()
+        return
+      }
+      const { searchResult, replacePreview } = await runWorkspaceSearch(files, {
         query,
         includePattern: this.includePattern,
         excludePattern: this.excludePattern,
         matchCase: this.matchCase,
         matchWholeWord: this.matchWholeWord,
         useRegex: this.useRegex,
+        skippedFiles,
+        truncated,
         limits: DEFAULT_LIMITS
-      })
+      }, { replacement: this.showReplace ? this.replacement : undefined, signal: controller.signal })
+      searchResult.warnings = warnings.concat(searchResult.warnings || [])
+      searchResult.warningDetails = warnings.map((_, index) => warningDetails[index]).concat(searchResult.warningDetails || [])
       if (requestId !== this.searchRequestId) return
-      if (searchResult.error && searchResult.error.type === 'regex' && this.lastValidState) {
-        this.restoreLastValidWithError(searchResult.error)
-      } else {
-        this.applySearchResult(searchResult)
+      if (!this._isSearchContextCurrent(searchIdentity, searchEpoch)) {
+        this.invalidateWorkspaceContext()
+        return
       }
-      if (this.showReplace) this.refreshReplacePreview(files, query)
+      this.applySearchResult(searchResult)
+      this.replacePreview = replacePreview
+      this._replaceIdentity = replacePreview ? { identity: searchIdentity, epoch: searchEpoch } : null
+      this.update()
       if (!searchResult.error) this.saveHistory(query)
     } catch (error) {
       if (requestId !== this.searchRequestId) return
-      this.updateState({ error: { type: 'network', message: error.message || String(error) }, loading: false, longSearch: false })
+      if (error.name === 'AbortError') return
+      this.updateState({ error: { type: error.type || 'network', message: error.message || String(error), uiMessage: uiErrorMessage(error) }, loading: false, longSearch: false })
     } finally {
-      if (requestId === this.searchRequestId) window.clearTimeout(this.longSearchTimer)
+      if (requestId === this.searchRequestId) {
+        this.searchController = null
+        window.clearTimeout(this.longSearchTimer)
+      }
     }
   }
 
   applySearchResult (searchResult) {
     const state = Object.assign({}, searchResult, { loading: false, longSearch: false })
     this.updateState(state)
-    if (!searchResult.error) this.lastValidState = state
-  }
-
-  restoreLastValidWithError (error) {
-    this.updateState(Object.assign({}, this.lastValidState, { error, loading: false, longSearch: false }))
   }
 
   cancelSearch () {
+    if (this.searchController) this.searchController.abort()
+    this.searchController = null
+    this.replacePreview = null
+    this._replaceIdentity = null
     window.clearTimeout(this.searchTimer)
     window.clearTimeout(this.longSearchTimer)
     this.searchRequestId++
     this.loading = false
     this.longSearch = false
+    this.update()
+  }
+
+  _captureWorkspaceIdentity () {
+    try {
+      const provider = this.fileManager && typeof this.fileManager.fileProviderOf === 'function'
+        ? this.fileManager.fileProviderOf('/')
+        : null
+      const context = provider && typeof provider.captureMutationContext === 'function'
+        ? provider.captureMutationContext()
+        : null
+      return { provider, context, localEpoch: provider?.type === 'localhost' ? provider._formatEpoch : undefined, bound: Boolean(provider) }
+    } catch (error) {
+      return { provider: null, context: null, bound: false }
+    }
+  }
+
+  _isWorkspaceIdentityCurrent (identity) {
+    if (!identity) return false
+    const current = this._captureWorkspaceIdentity()
+    if (identity.bound !== current.bound) return false
+    if (identity.bound && identity.provider !== current.provider) return false
+    if (identity.localEpoch !== current.localEpoch) return false
+    if (identity.context || current.context) {
+      return Boolean(identity.context && current.context &&
+        identity.context.workspace === current.context.workspace &&
+        identity.context.generation === current.context.generation)
+    }
+    return true
+  }
+
+  _isSearchContextCurrent (identity, epoch) {
+    return epoch === this._workspaceEpoch && this._isWorkspaceIdentityCurrent(identity)
+  }
+
+  invalidateWorkspaceContext () {
+    this.cancelSearch()
+    this._workspaceEpoch++
+    this.searchRequestId++
+    window.clearTimeout(this.searchTimer)
+    window.clearTimeout(this.longSearchTimer)
+    this.loading = false
+    this.longSearch = false
+    this._activeSearchIdentity = null
+    this._replaceIdentity = null
+    this._lastReplaceIdentity = null
+    this.replaceNotice = null
+    this.replacePreview = null
+    this.lastReplaceUndo = []
+    this.results = []
+    this.groups = []
+    this.history = this.loadHistory()
+    this.totalMatches = 0
+    this.fileMatches = 0
+    this.scannedFiles = 0
+    this.skippedFiles = 0
+    this.warnings = []
+    this.error = this.query ? { type: 'workspace', message: 'Workspace changed. Search again.' } : null
+    this.notifyStatus()
     this.update()
   }
 
@@ -665,59 +854,187 @@ class GlobalSearchPanel {
   }
 
   getBadge () {
-    if (!this.query.trim() || !this.totalMatches) return ''
-    if (this.truncated || this.fileMatches >= 200 || this.totalMatches >= 1000) return '200+'
-    return String(this.totalMatches)
+    if (!this.query || !this.totalMatches) return ''
+    return String(this.totalMatches) + (this.truncated ? '+' : '')
   }
 
   async collectWorkspaceFiles () {
     // Shared UI-free collector (also used by the AI search_workspace tool);
     // merge its returned skips/warnings into this panel's state exactly like
     // the old inline walker mutated them.
-    const { files, skippedFiles, warnings } = await collectSearchableFiles(this.fileManager, DEFAULT_LIMITS)
-    this.skippedFiles += skippedFiles
-    this.warnings.push(...warnings)
-    return files
+    return collectSearchableFiles(this.fileManager, DEFAULT_LIMITS, { includePattern: this.includePattern, excludePattern: this.excludePattern })
   }
 
-  refreshReplacePreview (files, query) {
-    this.replacePreview = createWorkspaceReplacePreview(files, {
-      query,
-      includePattern: this.includePattern,
-      excludePattern: this.excludePattern,
-      matchCase: this.matchCase,
-      matchWholeWord: this.matchWholeWord,
-      useRegex: this.useRegex,
-      limits: DEFAULT_LIMITS
-    }, this.replacement)
-    this.update()
+  async checkReplaceContents (updates, identity) {
+    // Preflight the whole batch so an already-stale preview changes no files.
+    // The conditional writer repeats this check atomically for each write.
+    for (const update of updates) {
+      if (!this._isSearchContextCurrent(identity.identity, identity.epoch)) throw new Error('Workspace changed.')
+      try {
+        const provider = identity.identity.provider
+        const visible = await this.fileManager.readFile(update.path)
+        const saved = typeof provider?.get === 'function'
+          ? await new Promise((resolve, reject) => provider.get(update.path, (error, content) => error ? reject(error) : resolve(content)))
+          : visible
+        if (visible !== update.previousContent || saved !== update.previousContent) {
+          const error = new Error('The file changed after the replacement was previewed.')
+          error.code = 'AI_FILE_CHANGED'
+          throw error
+        }
+      } catch (error) {
+        error.replacePath = update.path
+        throw error
+      }
+    }
+  }
+
+  async captureReplaceContext (identity) {
+    const provider = identity.identity.provider
+    const context = provider?.type === 'localhost'
+      ? await provider.captureFormatContext()
+      : identity.identity.context
+    if (!this._isSearchContextCurrent(identity.identity, identity.epoch)) throw new Error('Workspace changed.')
+    return context
+  }
+
+  replaceFailureMessage (error, path, undo = false) {
+    if (error.code === 'AI_FILE_CHANGED' && undo) return uiMessage('{path} changed after replacement. Undo did not overwrite your later edits. Review the file before retrying Undo.', { path })
+    if (error.code === 'AI_FILE_CHANGED') return uiMessage('{path} changed. Save your edits and refresh the preview before trying again. No later edits were overwritten.', { path })
+    if (error.code === 'REPLACE_PROVIDER_UNSUPPORTED') return uiMessage('Safe replacement is unavailable for this file provider.')
+    if (error.code === 'FORMAT_PROVIDER_UNSUPPORTED') return uiMessage('Safe replacement requires an updated remixd. Update remixd and reconnect.')
+    return uiMessage('Could not write {path}: {error}', { path, error: error.message || String(error) })
   }
 
   async applyReplace () {
-    if (!this.replacePreview || !this.replacePreview.canApply) return
-    const updates = this.replacePreview.updates || []
-    const ok = window.confirm(`Replace ${this.replacePreview.totalMatches} matches in ${updates.length} files?`)
-    if (!ok) return
-    const undo = updates.map((update) => ({ path: update.path, content: update.previousContent }))
-    for (const update of updates) {
-      await this.fileManager.writeFile(update.path, update.content)
+    if (this.replacing || !this.replacePreview || !this.replacePreview.canApply) return
+    const replaceIdentity = this._replaceIdentity
+    if (!replaceIdentity || !this._isSearchContextCurrent(replaceIdentity.identity, replaceIdentity.epoch)) {
+      this.invalidateWorkspaceContext()
+      return
     }
-    this.lastReplaceUndo = undo
-    await this.runSearchNow()
+    const updates = this.replacePreview.updates || []
+    const ok = window.confirm(t('Replace {matches} matches in {files} files?', { matches: this.replacePreview.totalMatches, files: updates.length }))
+    if (!ok) return
+    this.replacing = true
+    this.replaceNotice = null
+    this.replacePreview = null
+    this.update()
+    const undo = []
+    let currentPath = ''
+    const recordWrite = (update) => {
+      undo.push({ path: update.path, content: update.previousContent, previousContent: update.content })
+      this.lastReplaceUndo = undo
+      this._lastReplaceIdentity = replaceIdentity
+    }
+    try {
+      const mutationContext = await this.captureReplaceContext(replaceIdentity)
+      await this.checkReplaceContents(updates, replaceIdentity)
+      for (const update of updates) {
+        currentPath = update.path
+        if (!this._isSearchContextCurrent(replaceIdentity.identity, replaceIdentity.epoch)) {
+          this.invalidateWorkspaceContext()
+          return
+        }
+        try {
+          await this.fileManager._writeFileIfUnchanged(update.path, update.content, update.previousContent, mutationContext)
+        } catch (error) {
+          if (error.fileWritten && this._isSearchContextCurrent(replaceIdentity.identity, replaceIdentity.epoch)) recordWrite(update)
+          throw error
+        }
+        if (!this._isSearchContextCurrent(replaceIdentity.identity, replaceIdentity.epoch)) {
+          this.invalidateWorkspaceContext()
+          return
+        }
+        recordWrite(update)
+      }
+      await this.runSearchNow()
+    } catch (error) {
+      if (!this._isSearchContextCurrent(replaceIdentity.identity, replaceIdentity.epoch)) {
+        this.invalidateWorkspaceContext()
+      } else {
+        this.replacePreview = null
+        this._replaceIdentity = null
+        this.replaceNotice = uiMessage('Replacement stopped. {count} files changed; Undo is available for those files. {reason}', {
+          count: undo.length, reason: this.replaceFailureMessage(error, error.replacePath || currentPath)
+        })
+        if (!undo.length) this.replaceNotice = uiMessage('Replacement stopped. No files changed. {reason}', { reason: this.replaceFailureMessage(error, error.replacePath || currentPath) })
+      }
+    } finally {
+      this.replacing = false
+      this.update()
+    }
   }
 
   async undoReplace () {
-    if (!this.lastReplaceUndo.length) return
-    const undo = this.lastReplaceUndo.slice()
-    for (const update of undo) {
-      await this.fileManager.writeFile(update.path, update.content)
+    if (this.replacing || !this.lastReplaceUndo.length) return
+    const undoIdentity = this._lastReplaceIdentity
+    if (!undoIdentity || !this._isSearchContextCurrent(undoIdentity.identity, undoIdentity.epoch)) {
+      this.invalidateWorkspaceContext()
+      return
     }
-    this.lastReplaceUndo = []
-    await this.runSearchNow()
+    const undo = this.lastReplaceUndo.slice()
+    this.replacing = true
+    this.replaceNotice = null
+    this.update()
+    let currentPath = ''
+    let restored = 0
+    try {
+      const mutationContext = await this.captureReplaceContext(undoIdentity)
+      await this.checkReplaceContents(undo, undoIdentity)
+      for (const update of undo) {
+        currentPath = update.path
+        if (!this._isSearchContextCurrent(undoIdentity.identity, undoIdentity.epoch)) {
+          this.invalidateWorkspaceContext()
+          return
+        }
+        try {
+          await this.fileManager._writeFileIfUnchanged(update.path, update.content, update.previousContent, mutationContext)
+        } catch (error) {
+          if (error.fileWritten && this._isSearchContextCurrent(undoIdentity.identity, undoIdentity.epoch)) {
+            this.lastReplaceUndo.shift()
+            restored++
+          }
+          throw error
+        }
+        if (!this._isSearchContextCurrent(undoIdentity.identity, undoIdentity.epoch)) {
+          this.invalidateWorkspaceContext()
+          return
+        }
+        this.lastReplaceUndo.shift()
+        restored++
+      }
+      this._lastReplaceIdentity = null
+      await this.runSearchNow()
+    } catch (error) {
+      if (!this._isSearchContextCurrent(undoIdentity.identity, undoIdentity.epoch)) {
+        this.invalidateWorkspaceContext()
+      } else {
+        this.replacePreview = null
+        this._replaceIdentity = null
+        this.replaceNotice = uiMessage('Undo stopped. {restored} files restored; {remaining} files remain in Undo. {reason}', {
+          restored, remaining: this.lastReplaceUndo.length, reason: this.replaceFailureMessage(error, error.replacePath || currentPath, true)
+        })
+      }
+    } finally {
+      this.replacing = false
+      this.update()
+    }
   }
 
   async openResult (result) {
-    await this.fileManager.open(result.path)
+    const identity = this._captureWorkspaceIdentity()
+    const epoch = this._workspaceEpoch
+    try {
+      const opened = await this.fileManager.open(result.path)
+      if (!this._isSearchContextCurrent(identity, epoch)) return
+      if (opened === false) throw new Error('The file could not be opened.')
+    } catch (error) {
+      if (!this._isSearchContextCurrent(identity, epoch)) return
+      // Results can outlive a file rename/delete. Keep this a recoverable
+      // search state instead of an unhandled rejection and silent click.
+      this.updateState({ error: { type: 'open', uiMessage: uiMessage('Could not open {path}. Refresh the search results and try again.', { path: result.path }) } })
+      return
+    }
     this.editor.gotoLine(result.line - 1, result.column)
     if (this.editor.focus) this.editor.focus()
     const key = `${result.path}:${result.line}:${result.column}`
@@ -738,13 +1055,23 @@ class GlobalSearchPanel {
   }
 
   saveHistory (query) {
+    this.history = this.loadHistory()
     this.history = [query].concat(this.history.filter((item) => item !== query)).slice(0, 5)
-    try { window.localStorage.setItem(HISTORY_KEY, JSON.stringify(this.history)) } catch (error) { logGlobalSearchStorageError('save', error) }
+    const key = this.historyKey()
+    if (key) try { window.localStorage.setItem(key, JSON.stringify(this.history)) } catch (error) { logGlobalSearchStorageError('save', error) }
+  }
+
+  historyKey () {
+    const { provider, context } = this._captureWorkspaceIdentity()
+    const workspace = (context && context.workspace) || (provider && provider.workspace)
+    // Do not mix unidentified/localhost sessions or inherit legacy global history.
+    return workspace ? `${HISTORY_KEY}.workspace.${encodeURIComponent(workspace)}` : null
   }
 
   loadHistory () {
     try {
-      const history = JSON.parse(window.localStorage.getItem(HISTORY_KEY) || '[]')
+      const key = this.historyKey()
+      const history = JSON.parse((key && window.localStorage.getItem(key)) || '[]')
       return Array.isArray(history) ? history.filter((item) => typeof item === 'string').slice(0, 5) : []
     } catch (error) {
       logGlobalSearchStorageError('load', error)
@@ -754,7 +1081,8 @@ class GlobalSearchPanel {
 
   clearHistory () {
     this.history = []
-    try { window.localStorage.removeItem(HISTORY_KEY) } catch (error) { logGlobalSearchStorageError('clear', error) }
+    const key = this.historyKey()
+    if (key) try { window.localStorage.removeItem(key) } catch (error) { logGlobalSearchStorageError('clear', error) }
     this.update()
   }
 }

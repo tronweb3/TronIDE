@@ -1,4 +1,4 @@
-import { getInjectedWalletStatus, normalizeWalletError, requestInjectedWalletAccounts, WALLET_STATUS, WalletStatus } from './walletProviderAdapter'
+import { getInjectedWalletProvider, getInjectedWalletStatus, normalizeWalletError, requestInjectedWalletAccounts, WALLET_STATUS, WalletStatus } from './walletProviderAdapter'
 
 export type WalletAdapterKind = 'tronlink' | 'okx' | 'walletconnect' | 'metamask-tron' | 'unknown'
 
@@ -44,8 +44,7 @@ function capability (overrides: Partial<WalletAdapterCapability>): WalletAdapter
 
 export function detectWalletAdapters (scope: any = typeof window !== 'undefined' ? window : undefined): WalletAdapterDescriptor[] {
   const tronStatus = getInjectedWalletStatus(scope)
-  const tronWeb = scope?.tronWeb
-  const tronLink = scope?.tronLink
+  const { tronLink, tronWeb } = getInjectedWalletProvider(scope)
   const okx = scope?.okxwallet?.tronLink || scope?.okxwallet?.tronWeb || scope?.okxWallet?.tronLink
   const ethereum = scope?.ethereum
 

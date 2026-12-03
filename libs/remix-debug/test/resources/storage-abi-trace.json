@@ -1,0 +1,2784 @@
+{
+  "description": "Storage.store(42), built-in Solidity 0.8.20, unoptimized JavaScript VM (Tron). Captured from an actual browser run; source locations are decoded from its source map. Only diagnostics unrelated to locals are omitted.",
+  "input": "0x6057361d000000000000000000000000000000000000000000000000000000000000002a",
+  "contracts": {
+    "contracts/1_Storage.sol": {
+      "Storage": {
+        "abi": [
+          {
+            "inputs": [
+              {
+                "internalType": "uint256",
+                "name": "num",
+                "type": "uint256"
+              }
+            ],
+            "name": "store",
+            "outputs": [],
+            "stateMutability": "nonpayable",
+            "type": "function"
+          },
+          {
+            "inputs": [],
+            "name": "retrieve",
+            "outputs": [
+              {
+                "internalType": "uint256",
+                "name": "",
+                "type": "uint256"
+              }
+            ],
+            "stateMutability": "view",
+            "type": "function"
+          }
+        ],
+        "evm": {
+          "bytecode": {
+            "object": "608060405234801561000f575f80fd5b506101438061001d5f395ff3fe608060405234801561000f575f80fd5b5060043610610034575f3560e01c80632e64cec1146100385780636057361d14610056575b5f80fd5b610040610072565b60405161004d919061009b565b60405180910390f35b610070600480360381019061006b91906100e2565b61007a565b005b5f8054905090565b805f8190555050565b5f819050919050565b61009581610083565b82525050565b5f6020820190506100ae5f83018461008c565b92915050565b5f80fd5b6100c181610083565b81146100cb575f80fd5b50565b5f813590506100dc816100b8565b92915050565b5f602082840312156100f7576100f66100b4565b5b5f610104848285016100ce565b9150509291505056fea2646970667358221220e1e86c0d77be0021d8766556c9c2be0accbdd3d618c4f7a3f69eb38a84601b4364736f6c63430008140033"
+          },
+          "deployedBytecode": {
+            "object": "608060405234801561000f575f80fd5b5060043610610034575f3560e01c80632e64cec1146100385780636057361d14610056575b5f80fd5b610040610072565b60405161004d919061009b565b60405180910390f35b610070600480360381019061006b91906100e2565b61007a565b005b5f8054905090565b805f8190555050565b5f819050919050565b61009581610083565b82525050565b5f6020820190506100ae5f83018461008c565b92915050565b5f80fd5b6100c181610083565b81146100cb575f80fd5b50565b5f813590506100dc816100b8565b92915050565b5f602082840312156100f7576100f66100b4565b5b5f610104848285016100ce565b9150509291505056fea2646970667358221220e1e86c0d77be0021d8766556c9c2be0accbdd3d618c4f7a3f69eb38a84601b4364736f6c63430008140033"
+          }
+        }
+      }
+    }
+  },
+  "sources": {
+    "contracts/1_Storage.sol": {
+      "ast": {
+        "absolutePath": "contracts/1_Storage.sol",
+        "exportedSymbols": {
+          "Storage": [
+            25
+          ]
+        },
+        "id": 26,
+        "license": "GPL-3.0",
+        "nodeType": "SourceUnit",
+        "nodes": [
+          {
+            "id": 1,
+            "literals": [
+              "solidity",
+              ">=",
+              "0.7",
+              ".0",
+              "<",
+              "0.9",
+              ".0"
+            ],
+            "nodeType": "PragmaDirective",
+            "src": "37:31:0"
+          },
+          {
+            "abstract": false,
+            "baseContracts": [],
+            "canonicalName": "Storage",
+            "contractDependencies": [],
+            "contractKind": "contract",
+            "documentation": {
+              "id": 2,
+              "nodeType": "StructuredDocumentation",
+              "src": "70:70:0",
+              "text": " @title Storage\n @dev Store & retrieve value in a variable"
+            },
+            "fullyImplemented": true,
+            "id": 25,
+            "linearizedBaseContracts": [
+              25
+            ],
+            "name": "Storage",
+            "nameLocation": "150:7:0",
+            "nodeType": "ContractDefinition",
+            "nodes": [
+              {
+                "constant": false,
+                "id": 4,
+                "mutability": "mutable",
+                "name": "number",
+                "nameLocation": "173:6:0",
+                "nodeType": "VariableDeclaration",
+                "scope": 25,
+                "src": "165:14:0",
+                "stateVariable": true,
+                "storageLocation": "default",
+                "typeDescriptions": {
+                  "typeIdentifier": "t_uint256",
+                  "typeString": "uint256"
+                },
+                "typeName": {
+                  "id": 3,
+                  "name": "uint256",
+                  "nodeType": "ElementaryTypeName",
+                  "src": "165:7:0",
+                  "typeDescriptions": {
+                    "typeIdentifier": "t_uint256",
+                    "typeString": "uint256"
+                  }
+                },
+                "visibility": "internal"
+              },
+              {
+                "body": {
+                  "id": 14,
+                  "nodeType": "Block",
+                  "src": "306:29:0",
+                  "statements": [
+                    {
+                      "expression": {
+                        "id": 12,
+                        "isConstant": false,
+                        "isLValue": false,
+                        "isPure": false,
+                        "lValueRequested": false,
+                        "leftHandSide": {
+                          "id": 10,
+                          "name": "number",
+                          "nodeType": "Identifier",
+                          "overloadedDeclarations": [],
+                          "referencedDeclaration": 4,
+                          "src": "316:6:0",
+                          "typeDescriptions": {
+                            "typeIdentifier": "t_uint256",
+                            "typeString": "uint256"
+                          }
+                        },
+                        "nodeType": "Assignment",
+                        "operator": "=",
+                        "rightHandSide": {
+                          "id": 11,
+                          "name": "num",
+                          "nodeType": "Identifier",
+                          "overloadedDeclarations": [],
+                          "referencedDeclaration": 7,
+                          "src": "325:3:0",
+                          "typeDescriptions": {
+                            "typeIdentifier": "t_uint256",
+                            "typeString": "uint256"
+                          }
+                        },
+                        "src": "316:12:0",
+                        "typeDescriptions": {
+                          "typeIdentifier": "t_uint256",
+                          "typeString": "uint256"
+                        }
+                      },
+                      "id": 13,
+                      "nodeType": "ExpressionStatement",
+                      "src": "316:12:0"
+                    }
+                  ]
+                },
+                "documentation": {
+                  "id": 5,
+                  "nodeType": "StructuredDocumentation",
+                  "src": "186:80:0",
+                  "text": " @dev Store value in variable\n @param num value to store"
+                },
+                "functionSelector": "6057361d",
+                "id": 15,
+                "implemented": true,
+                "kind": "function",
+                "modifiers": [],
+                "name": "store",
+                "nameLocation": "280:5:0",
+                "nodeType": "FunctionDefinition",
+                "parameters": {
+                  "id": 8,
+                  "nodeType": "ParameterList",
+                  "parameters": [
+                    {
+                      "constant": false,
+                      "id": 7,
+                      "mutability": "mutable",
+                      "name": "num",
+                      "nameLocation": "294:3:0",
+                      "nodeType": "VariableDeclaration",
+                      "scope": 15,
+                      "src": "286:11:0",
+                      "stateVariable": false,
+                      "storageLocation": "default",
+                      "typeDescriptions": {
+                        "typeIdentifier": "t_uint256",
+                        "typeString": "uint256"
+                      },
+                      "typeName": {
+                        "id": 6,
+                        "name": "uint256",
+                        "nodeType": "ElementaryTypeName",
+                        "src": "286:7:0",
+                        "typeDescriptions": {
+                          "typeIdentifier": "t_uint256",
+                          "typeString": "uint256"
+                        }
+                      },
+                      "visibility": "internal"
+                    }
+                  ],
+                  "src": "285:13:0"
+                },
+                "returnParameters": {
+                  "id": 9,
+                  "nodeType": "ParameterList",
+                  "parameters": [],
+                  "src": "306:0:0"
+                },
+                "scope": 25,
+                "src": "271:64:0",
+                "stateMutability": "nonpayable",
+                "virtual": false,
+                "visibility": "public"
+              },
+              {
+                "body": {
+                  "id": 23,
+                  "nodeType": "Block",
+                  "src": "465:30:0",
+                  "statements": [
+                    {
+                      "expression": {
+                        "id": 21,
+                        "name": "number",
+                        "nodeType": "Identifier",
+                        "overloadedDeclarations": [],
+                        "referencedDeclaration": 4,
+                        "src": "482:6:0",
+                        "typeDescriptions": {
+                          "typeIdentifier": "t_uint256",
+                          "typeString": "uint256"
+                        }
+                      },
+                      "functionReturnParameters": 20,
+                      "id": 22,
+                      "nodeType": "Return",
+                      "src": "475:13:0"
+                    }
+                  ]
+                },
+                "documentation": {
+                  "id": 16,
+                  "nodeType": "StructuredDocumentation",
+                  "src": "341:70:0",
+                  "text": " @dev Return value \n @return value of 'number'"
+                },
+                "functionSelector": "2e64cec1",
+                "id": 24,
+                "implemented": true,
+                "kind": "function",
+                "modifiers": [],
+                "name": "retrieve",
+                "nameLocation": "425:8:0",
+                "nodeType": "FunctionDefinition",
+                "parameters": {
+                  "id": 17,
+                  "nodeType": "ParameterList",
+                  "parameters": [],
+                  "src": "433:2:0"
+                },
+                "returnParameters": {
+                  "id": 20,
+                  "nodeType": "ParameterList",
+                  "parameters": [
+                    {
+                      "constant": false,
+                      "id": 19,
+                      "mutability": "mutable",
+                      "name": "",
+                      "nameLocation": "-1:-1:-1",
+                      "nodeType": "VariableDeclaration",
+                      "scope": 24,
+                      "src": "457:7:0",
+                      "stateVariable": false,
+                      "storageLocation": "default",
+                      "typeDescriptions": {
+                        "typeIdentifier": "t_uint256",
+                        "typeString": "uint256"
+                      },
+                      "typeName": {
+                        "id": 18,
+                        "name": "uint256",
+                        "nodeType": "ElementaryTypeName",
+                        "src": "457:7:0",
+                        "typeDescriptions": {
+                          "typeIdentifier": "t_uint256",
+                          "typeString": "uint256"
+                        }
+                      },
+                      "visibility": "internal"
+                    }
+                  ],
+                  "src": "456:9:0"
+                },
+                "scope": 25,
+                "src": "416:79:0",
+                "stateMutability": "view",
+                "virtual": false,
+                "visibility": "public"
+              }
+            ],
+            "scope": 26,
+            "src": "141:356:0",
+            "usedErrors": [],
+            "usedEvents": []
+          }
+        ],
+        "src": "37:460:0"
+      },
+      "id": 0
+    }
+  },
+  "trace": [
+    {
+      "op": "PUSH1",
+      "pc": 0,
+      "depth": 1,
+      "source": {
+        "start": 141,
+        "length": 356,
+        "file": 0,
+        "jump": "-"
+      },
+      "stack": []
+    },
+    {
+      "op": "PUSH1",
+      "pc": 2,
+      "depth": 1,
+      "source": {
+        "start": 141,
+        "length": 356,
+        "file": 0,
+        "jump": "-"
+      },
+      "stack": [
+        "0x80"
+      ]
+    },
+    {
+      "op": "MSTORE",
+      "pc": 4,
+      "depth": 1,
+      "source": {
+        "start": 141,
+        "length": 356,
+        "file": 0,
+        "jump": "-"
+      },
+      "stack": [
+        "0x80",
+        "0x40"
+      ]
+    },
+    {
+      "op": "CALLVALUE",
+      "pc": 5,
+      "depth": 1,
+      "source": {
+        "start": 141,
+        "length": 356,
+        "file": 0,
+        "jump": "-"
+      },
+      "stack": []
+    },
+    {
+      "op": "DUP1",
+      "pc": 6,
+      "depth": 1,
+      "source": {
+        "start": 141,
+        "length": 356,
+        "file": 0,
+        "jump": "-"
+      },
+      "stack": [
+        "0x0"
+      ]
+    },
+    {
+      "op": "ISZERO",
+      "pc": 7,
+      "depth": 1,
+      "source": {
+        "start": 141,
+        "length": 356,
+        "file": 0,
+        "jump": "-"
+      },
+      "stack": [
+        "0x0",
+        "0x0"
+      ]
+    },
+    {
+      "op": "PUSH2",
+      "pc": 8,
+      "depth": 1,
+      "source": {
+        "start": 141,
+        "length": 356,
+        "file": 0,
+        "jump": "-"
+      },
+      "stack": [
+        "0x0",
+        "0x1"
+      ]
+    },
+    {
+      "op": "JUMPI",
+      "pc": 11,
+      "depth": 1,
+      "source": {
+        "start": 141,
+        "length": 356,
+        "file": 0,
+        "jump": "-"
+      },
+      "stack": [
+        "0x0",
+        "0x1",
+        "0xf"
+      ]
+    },
+    {
+      "op": "JUMPDEST",
+      "pc": 15,
+      "depth": 1,
+      "source": {
+        "start": 141,
+        "length": 356,
+        "file": 0,
+        "jump": "-"
+      },
+      "stack": [
+        "0x0"
+      ]
+    },
+    {
+      "op": "POP",
+      "pc": 16,
+      "depth": 1,
+      "source": {
+        "start": 141,
+        "length": 356,
+        "file": 0,
+        "jump": "-"
+      },
+      "stack": [
+        "0x0"
+      ]
+    },
+    {
+      "op": "PUSH1",
+      "pc": 17,
+      "depth": 1,
+      "source": {
+        "start": 141,
+        "length": 356,
+        "file": 0,
+        "jump": "-"
+      },
+      "stack": []
+    },
+    {
+      "op": "CALLDATASIZE",
+      "pc": 19,
+      "depth": 1,
+      "source": {
+        "start": 141,
+        "length": 356,
+        "file": 0,
+        "jump": "-"
+      },
+      "stack": [
+        "0x4"
+      ]
+    },
+    {
+      "op": "LT",
+      "pc": 20,
+      "depth": 1,
+      "source": {
+        "start": 141,
+        "length": 356,
+        "file": 0,
+        "jump": "-"
+      },
+      "stack": [
+        "0x4",
+        "0x24"
+      ]
+    },
+    {
+      "op": "PUSH2",
+      "pc": 21,
+      "depth": 1,
+      "source": {
+        "start": 141,
+        "length": 356,
+        "file": 0,
+        "jump": "-"
+      },
+      "stack": [
+        "0x0"
+      ]
+    },
+    {
+      "op": "JUMPI",
+      "pc": 24,
+      "depth": 1,
+      "source": {
+        "start": 141,
+        "length": 356,
+        "file": 0,
+        "jump": "-"
+      },
+      "stack": [
+        "0x0",
+        "0x34"
+      ]
+    },
+    {
+      "op": "PUSH0",
+      "pc": 25,
+      "depth": 1,
+      "source": {
+        "start": 141,
+        "length": 356,
+        "file": 0,
+        "jump": "-"
+      },
+      "stack": []
+    },
+    {
+      "op": "CALLDATALOAD",
+      "pc": 26,
+      "depth": 1,
+      "source": {
+        "start": 141,
+        "length": 356,
+        "file": 0,
+        "jump": "-"
+      },
+      "stack": [
+        "0x0"
+      ]
+    },
+    {
+      "op": "PUSH1",
+      "pc": 27,
+      "depth": 1,
+      "source": {
+        "start": 141,
+        "length": 356,
+        "file": 0,
+        "jump": "-"
+      },
+      "stack": [
+        "0x6057361d00000000000000000000000000000000000000000000000000000000"
+      ]
+    },
+    {
+      "op": "SHR",
+      "pc": 29,
+      "depth": 1,
+      "source": {
+        "start": 141,
+        "length": 356,
+        "file": 0,
+        "jump": "-"
+      },
+      "stack": [
+        "0x6057361d00000000000000000000000000000000000000000000000000000000",
+        "0xe0"
+      ]
+    },
+    {
+      "op": "DUP1",
+      "pc": 30,
+      "depth": 1,
+      "source": {
+        "start": 141,
+        "length": 356,
+        "file": 0,
+        "jump": "-"
+      },
+      "stack": [
+        "0x6057361d"
+      ]
+    },
+    {
+      "op": "PUSH4",
+      "pc": 31,
+      "depth": 1,
+      "source": {
+        "start": 141,
+        "length": 356,
+        "file": 0,
+        "jump": "-"
+      },
+      "stack": [
+        "0x6057361d",
+        "0x6057361d"
+      ]
+    },
+    {
+      "op": "EQ",
+      "pc": 36,
+      "depth": 1,
+      "source": {
+        "start": 141,
+        "length": 356,
+        "file": 0,
+        "jump": "-"
+      },
+      "stack": [
+        "0x6057361d",
+        "0x6057361d",
+        "0x2e64cec1"
+      ]
+    },
+    {
+      "op": "PUSH2",
+      "pc": 37,
+      "depth": 1,
+      "source": {
+        "start": 141,
+        "length": 356,
+        "file": 0,
+        "jump": "-"
+      },
+      "stack": [
+        "0x6057361d",
+        "0x0"
+      ]
+    },
+    {
+      "op": "JUMPI",
+      "pc": 40,
+      "depth": 1,
+      "source": {
+        "start": 141,
+        "length": 356,
+        "file": 0,
+        "jump": "-"
+      },
+      "stack": [
+        "0x6057361d",
+        "0x0",
+        "0x38"
+      ]
+    },
+    {
+      "op": "DUP1",
+      "pc": 41,
+      "depth": 1,
+      "source": {
+        "start": 141,
+        "length": 356,
+        "file": 0,
+        "jump": "-"
+      },
+      "stack": [
+        "0x6057361d"
+      ]
+    },
+    {
+      "op": "PUSH4",
+      "pc": 42,
+      "depth": 1,
+      "source": {
+        "start": 141,
+        "length": 356,
+        "file": 0,
+        "jump": "-"
+      },
+      "stack": [
+        "0x6057361d",
+        "0x6057361d"
+      ]
+    },
+    {
+      "op": "EQ",
+      "pc": 47,
+      "depth": 1,
+      "source": {
+        "start": 141,
+        "length": 356,
+        "file": 0,
+        "jump": "-"
+      },
+      "stack": [
+        "0x6057361d",
+        "0x6057361d",
+        "0x6057361d"
+      ]
+    },
+    {
+      "op": "PUSH2",
+      "pc": 48,
+      "depth": 1,
+      "source": {
+        "start": 141,
+        "length": 356,
+        "file": 0,
+        "jump": "-"
+      },
+      "stack": [
+        "0x6057361d",
+        "0x1"
+      ]
+    },
+    {
+      "op": "JUMPI",
+      "pc": 51,
+      "depth": 1,
+      "source": {
+        "start": 141,
+        "length": 356,
+        "file": 0,
+        "jump": "-"
+      },
+      "stack": [
+        "0x6057361d",
+        "0x1",
+        "0x56"
+      ]
+    },
+    {
+      "op": "JUMPDEST",
+      "pc": 86,
+      "depth": 1,
+      "source": {
+        "start": 271,
+        "length": 64,
+        "jump": "-",
+        "file": 0
+      },
+      "stack": [
+        "0x6057361d"
+      ]
+    },
+    {
+      "op": "PUSH2",
+      "pc": 87,
+      "depth": 1,
+      "source": {
+        "start": 271,
+        "length": 64,
+        "jump": "-",
+        "file": 0
+      },
+      "stack": [
+        "0x6057361d"
+      ]
+    },
+    {
+      "op": "PUSH1",
+      "pc": 90,
+      "depth": 1,
+      "source": {
+        "start": 271,
+        "length": 64,
+        "jump": "-",
+        "file": 0
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70"
+      ]
+    },
+    {
+      "op": "DUP1",
+      "pc": 92,
+      "depth": 1,
+      "source": {
+        "start": 271,
+        "length": 64,
+        "jump": "-",
+        "file": 0
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x4"
+      ]
+    },
+    {
+      "op": "CALLDATASIZE",
+      "pc": 93,
+      "depth": 1,
+      "source": {
+        "start": 271,
+        "length": 64,
+        "jump": "-",
+        "file": 0
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x4",
+        "0x4"
+      ]
+    },
+    {
+      "op": "SUB",
+      "pc": 94,
+      "depth": 1,
+      "source": {
+        "start": 271,
+        "length": 64,
+        "jump": "-",
+        "file": 0
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x4",
+        "0x4",
+        "0x24"
+      ]
+    },
+    {
+      "op": "DUP2",
+      "pc": 95,
+      "depth": 1,
+      "source": {
+        "start": 271,
+        "length": 64,
+        "jump": "-",
+        "file": 0
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x4",
+        "0x20"
+      ]
+    },
+    {
+      "op": "ADD",
+      "pc": 96,
+      "depth": 1,
+      "source": {
+        "start": 271,
+        "length": 64,
+        "jump": "-",
+        "file": 0
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x4",
+        "0x20",
+        "0x4"
+      ]
+    },
+    {
+      "op": "SWAP1",
+      "pc": 97,
+      "depth": 1,
+      "source": {
+        "start": 271,
+        "length": 64,
+        "jump": "-",
+        "file": 0
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x4",
+        "0x24"
+      ]
+    },
+    {
+      "op": "PUSH2",
+      "pc": 98,
+      "depth": 1,
+      "source": {
+        "start": 271,
+        "length": 64,
+        "jump": "-",
+        "file": 0
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x24",
+        "0x4"
+      ]
+    },
+    {
+      "op": "SWAP2",
+      "pc": 101,
+      "depth": 1,
+      "source": {
+        "start": 271,
+        "length": 64,
+        "jump": "-",
+        "file": 0
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x24",
+        "0x4",
+        "0x6b"
+      ]
+    },
+    {
+      "op": "SWAP1",
+      "pc": 102,
+      "depth": 1,
+      "source": {
+        "start": 271,
+        "length": 64,
+        "jump": "-",
+        "file": 0
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x4",
+        "0x24"
+      ]
+    },
+    {
+      "op": "PUSH2",
+      "pc": 103,
+      "depth": 1,
+      "source": {
+        "start": 271,
+        "length": 64,
+        "jump": "-",
+        "file": 0
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4"
+      ]
+    },
+    {
+      "op": "JUMP",
+      "pc": 106,
+      "depth": 1,
+      "source": {
+        "jump": "i",
+        "start": 271,
+        "length": 64,
+        "file": 0
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0xe2"
+      ]
+    },
+    {
+      "op": "JUMPDEST",
+      "pc": 226,
+      "depth": 1,
+      "source": {
+        "start": 1042,
+        "length": 329,
+        "jump": "-",
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4"
+      ]
+    },
+    {
+      "op": "PUSH0",
+      "pc": 227,
+      "depth": 1,
+      "source": {
+        "start": 1101,
+        "length": 6,
+        "jump": "-",
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4"
+      ]
+    },
+    {
+      "op": "PUSH1",
+      "pc": 228,
+      "depth": 1,
+      "source": {
+        "start": 1150,
+        "length": 2,
+        "jump": "-",
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0"
+      ]
+    },
+    {
+      "op": "DUP3",
+      "pc": 230,
+      "depth": 1,
+      "source": {
+        "start": 1138,
+        "length": 9,
+        "jump": "-",
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x20"
+      ]
+    },
+    {
+      "op": "DUP5",
+      "pc": 231,
+      "depth": 1,
+      "source": {
+        "start": 1129,
+        "length": 7,
+        "jump": "-",
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x20",
+        "0x4"
+      ]
+    },
+    {
+      "op": "SUB",
+      "pc": 232,
+      "depth": 1,
+      "source": {
+        "start": 1125,
+        "length": 23,
+        "jump": "-",
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x20",
+        "0x4",
+        "0x24"
+      ]
+    },
+    {
+      "op": "SLT",
+      "pc": 233,
+      "depth": 1,
+      "source": {
+        "start": 1121,
+        "length": 32,
+        "jump": "-",
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x20",
+        "0x20"
+      ]
+    },
+    {
+      "op": "ISZERO",
+      "pc": 234,
+      "depth": 1,
+      "source": {
+        "start": 1118,
+        "length": 119,
+        "jump": "-",
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x0"
+      ]
+    },
+    {
+      "op": "PUSH2",
+      "pc": 235,
+      "depth": 1,
+      "source": {
+        "start": 1118,
+        "length": 119,
+        "jump": "-",
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x1"
+      ]
+    },
+    {
+      "op": "JUMPI",
+      "pc": 238,
+      "depth": 1,
+      "source": {
+        "start": 1118,
+        "length": 119,
+        "jump": "-",
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x1",
+        "0xf7"
+      ]
+    },
+    {
+      "op": "JUMPDEST",
+      "pc": 247,
+      "depth": 1,
+      "source": {
+        "start": 1118,
+        "length": 119,
+        "jump": "-",
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0"
+      ]
+    },
+    {
+      "op": "PUSH0",
+      "pc": 248,
+      "depth": 1,
+      "source": {
+        "start": 1276,
+        "length": 1,
+        "jump": "-",
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0"
+      ]
+    },
+    {
+      "op": "PUSH2",
+      "pc": 249,
+      "depth": 1,
+      "source": {
+        "start": 1301,
+        "length": 53,
+        "jump": "-",
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x0"
+      ]
+    },
+    {
+      "op": "DUP5",
+      "pc": 252,
+      "depth": 1,
+      "source": {
+        "start": 1346,
+        "length": 7,
+        "jump": "-",
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x0",
+        "0x104"
+      ]
+    },
+    {
+      "op": "DUP3",
+      "pc": 253,
+      "depth": 1,
+      "source": {
+        "start": 1337,
+        "length": 6,
+        "jump": "-",
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x0",
+        "0x104",
+        "0x24"
+      ]
+    },
+    {
+      "op": "DUP6",
+      "pc": 254,
+      "depth": 1,
+      "source": {
+        "start": 1326,
+        "length": 9,
+        "jump": "-",
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x0",
+        "0x104",
+        "0x24",
+        "0x0"
+      ]
+    },
+    {
+      "op": "ADD",
+      "pc": 255,
+      "depth": 1,
+      "source": {
+        "start": 1322,
+        "length": 22,
+        "jump": "-",
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x0",
+        "0x104",
+        "0x24",
+        "0x0",
+        "0x4"
+      ]
+    },
+    {
+      "op": "PUSH2",
+      "pc": 256,
+      "depth": 1,
+      "source": {
+        "start": 1301,
+        "length": 53,
+        "jump": "-",
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x0",
+        "0x104",
+        "0x24",
+        "0x4"
+      ]
+    },
+    {
+      "op": "JUMP",
+      "pc": 259,
+      "depth": 1,
+      "source": {
+        "jump": "i",
+        "start": 1301,
+        "length": 53,
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x0",
+        "0x104",
+        "0x24",
+        "0x4",
+        "0xce"
+      ]
+    },
+    {
+      "op": "JUMPDEST",
+      "pc": 206,
+      "depth": 1,
+      "source": {
+        "start": 897,
+        "length": 139,
+        "jump": "-",
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x0",
+        "0x104",
+        "0x24",
+        "0x4"
+      ]
+    },
+    {
+      "op": "PUSH0",
+      "pc": 207,
+      "depth": 1,
+      "source": {
+        "start": 943,
+        "length": 5,
+        "jump": "-",
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x0",
+        "0x104",
+        "0x24",
+        "0x4"
+      ]
+    },
+    {
+      "op": "DUP2",
+      "pc": 208,
+      "depth": 1,
+      "source": {
+        "start": 981,
+        "length": 6,
+        "jump": "-",
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x0",
+        "0x104",
+        "0x24",
+        "0x4",
+        "0x0"
+      ]
+    },
+    {
+      "op": "CALLDATALOAD",
+      "pc": 209,
+      "depth": 1,
+      "source": {
+        "start": 968,
+        "length": 20,
+        "jump": "-",
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x0",
+        "0x104",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x4"
+      ]
+    },
+    {
+      "op": "SWAP1",
+      "pc": 210,
+      "depth": 1,
+      "source": {
+        "start": 959,
+        "length": 29,
+        "jump": "-",
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x0",
+        "0x104",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x2a"
+      ]
+    },
+    {
+      "op": "POP",
+      "pc": 211,
+      "depth": 1,
+      "source": {
+        "start": 959,
+        "length": 29,
+        "jump": "-",
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x0",
+        "0x104",
+        "0x24",
+        "0x4",
+        "0x2a",
+        "0x0"
+      ]
+    },
+    {
+      "op": "PUSH2",
+      "pc": 212,
+      "depth": 1,
+      "source": {
+        "start": 997,
+        "length": 33,
+        "jump": "-",
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x0",
+        "0x104",
+        "0x24",
+        "0x4",
+        "0x2a"
+      ]
+    },
+    {
+      "op": "DUP2",
+      "pc": 215,
+      "depth": 1,
+      "source": {
+        "start": 1024,
+        "length": 5,
+        "jump": "-",
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x0",
+        "0x104",
+        "0x24",
+        "0x4",
+        "0x2a",
+        "0xdc"
+      ]
+    },
+    {
+      "op": "PUSH2",
+      "pc": 216,
+      "depth": 1,
+      "source": {
+        "start": 997,
+        "length": 33,
+        "jump": "-",
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x0",
+        "0x104",
+        "0x24",
+        "0x4",
+        "0x2a",
+        "0xdc",
+        "0x2a"
+      ]
+    },
+    {
+      "op": "JUMP",
+      "pc": 219,
+      "depth": 1,
+      "source": {
+        "jump": "i",
+        "start": 997,
+        "length": 33,
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x0",
+        "0x104",
+        "0x24",
+        "0x4",
+        "0x2a",
+        "0xdc",
+        "0x2a",
+        "0xb8"
+      ]
+    },
+    {
+      "op": "JUMPDEST",
+      "pc": 184,
+      "depth": 1,
+      "source": {
+        "start": 769,
+        "length": 122,
+        "jump": "-",
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x0",
+        "0x104",
+        "0x24",
+        "0x4",
+        "0x2a",
+        "0xdc",
+        "0x2a"
+      ]
+    },
+    {
+      "op": "PUSH2",
+      "pc": 185,
+      "depth": 1,
+      "source": {
+        "start": 842,
+        "length": 24,
+        "jump": "-",
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x0",
+        "0x104",
+        "0x24",
+        "0x4",
+        "0x2a",
+        "0xdc",
+        "0x2a"
+      ]
+    },
+    {
+      "op": "DUP2",
+      "pc": 188,
+      "depth": 1,
+      "source": {
+        "start": 860,
+        "length": 5,
+        "jump": "-",
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x0",
+        "0x104",
+        "0x24",
+        "0x4",
+        "0x2a",
+        "0xdc",
+        "0x2a",
+        "0xc1"
+      ]
+    },
+    {
+      "op": "PUSH2",
+      "pc": 189,
+      "depth": 1,
+      "source": {
+        "start": 842,
+        "length": 24,
+        "jump": "-",
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x0",
+        "0x104",
+        "0x24",
+        "0x4",
+        "0x2a",
+        "0xdc",
+        "0x2a",
+        "0xc1",
+        "0x2a"
+      ]
+    },
+    {
+      "op": "JUMP",
+      "pc": 192,
+      "depth": 1,
+      "source": {
+        "jump": "i",
+        "start": 842,
+        "length": 24,
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x0",
+        "0x104",
+        "0x24",
+        "0x4",
+        "0x2a",
+        "0xdc",
+        "0x2a",
+        "0xc1",
+        "0x2a",
+        "0x83"
+      ]
+    },
+    {
+      "op": "JUMPDEST",
+      "pc": 131,
+      "depth": 1,
+      "source": {
+        "start": 7,
+        "length": 77,
+        "file": 1,
+        "jump": "-"
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x0",
+        "0x104",
+        "0x24",
+        "0x4",
+        "0x2a",
+        "0xdc",
+        "0x2a",
+        "0xc1",
+        "0x2a"
+      ]
+    },
+    {
+      "op": "PUSH0",
+      "pc": 132,
+      "depth": 1,
+      "source": {
+        "start": 44,
+        "length": 7,
+        "file": 1,
+        "jump": "-"
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x0",
+        "0x104",
+        "0x24",
+        "0x4",
+        "0x2a",
+        "0xdc",
+        "0x2a",
+        "0xc1",
+        "0x2a"
+      ]
+    },
+    {
+      "op": "DUP2",
+      "pc": 133,
+      "depth": 1,
+      "source": {
+        "start": 73,
+        "length": 5,
+        "file": 1,
+        "jump": "-"
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x0",
+        "0x104",
+        "0x24",
+        "0x4",
+        "0x2a",
+        "0xdc",
+        "0x2a",
+        "0xc1",
+        "0x2a",
+        "0x0"
+      ]
+    },
+    {
+      "op": "SWAP1",
+      "pc": 134,
+      "depth": 1,
+      "source": {
+        "start": 62,
+        "length": 16,
+        "file": 1,
+        "jump": "-"
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x0",
+        "0x104",
+        "0x24",
+        "0x4",
+        "0x2a",
+        "0xdc",
+        "0x2a",
+        "0xc1",
+        "0x2a",
+        "0x0",
+        "0x2a"
+      ]
+    },
+    {
+      "op": "POP",
+      "pc": 135,
+      "depth": 1,
+      "source": {
+        "start": 62,
+        "length": 16,
+        "file": 1,
+        "jump": "-"
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x0",
+        "0x104",
+        "0x24",
+        "0x4",
+        "0x2a",
+        "0xdc",
+        "0x2a",
+        "0xc1",
+        "0x2a",
+        "0x2a",
+        "0x0"
+      ]
+    },
+    {
+      "op": "SWAP2",
+      "pc": 136,
+      "depth": 1,
+      "source": {
+        "start": 7,
+        "length": 77,
+        "file": 1,
+        "jump": "-"
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x0",
+        "0x104",
+        "0x24",
+        "0x4",
+        "0x2a",
+        "0xdc",
+        "0x2a",
+        "0xc1",
+        "0x2a",
+        "0x2a"
+      ]
+    },
+    {
+      "op": "SWAP1",
+      "pc": 137,
+      "depth": 1,
+      "source": {
+        "start": 7,
+        "length": 77,
+        "file": 1,
+        "jump": "-"
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x0",
+        "0x104",
+        "0x24",
+        "0x4",
+        "0x2a",
+        "0xdc",
+        "0x2a",
+        "0x2a",
+        "0x2a",
+        "0xc1"
+      ]
+    },
+    {
+      "op": "POP",
+      "pc": 138,
+      "depth": 1,
+      "source": {
+        "start": 7,
+        "length": 77,
+        "file": 1,
+        "jump": "-"
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x0",
+        "0x104",
+        "0x24",
+        "0x4",
+        "0x2a",
+        "0xdc",
+        "0x2a",
+        "0x2a",
+        "0xc1",
+        "0x2a"
+      ]
+    },
+    {
+      "op": "JUMP",
+      "pc": 139,
+      "depth": 1,
+      "source": {
+        "jump": "o",
+        "start": 7,
+        "length": 77,
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x0",
+        "0x104",
+        "0x24",
+        "0x4",
+        "0x2a",
+        "0xdc",
+        "0x2a",
+        "0x2a",
+        "0xc1"
+      ]
+    },
+    {
+      "op": "JUMPDEST",
+      "pc": 193,
+      "depth": 1,
+      "source": {
+        "jump": "-",
+        "start": 842,
+        "length": 24,
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x0",
+        "0x104",
+        "0x24",
+        "0x4",
+        "0x2a",
+        "0xdc",
+        "0x2a",
+        "0x2a"
+      ]
+    },
+    {
+      "op": "DUP2",
+      "pc": 194,
+      "depth": 1,
+      "source": {
+        "start": 835,
+        "length": 5,
+        "jump": "-",
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x0",
+        "0x104",
+        "0x24",
+        "0x4",
+        "0x2a",
+        "0xdc",
+        "0x2a",
+        "0x2a"
+      ]
+    },
+    {
+      "op": "EQ",
+      "pc": 195,
+      "depth": 1,
+      "source": {
+        "start": 832,
+        "length": 35,
+        "jump": "-",
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x0",
+        "0x104",
+        "0x24",
+        "0x4",
+        "0x2a",
+        "0xdc",
+        "0x2a",
+        "0x2a",
+        "0x2a"
+      ]
+    },
+    {
+      "op": "PUSH2",
+      "pc": 196,
+      "depth": 1,
+      "source": {
+        "start": 822,
+        "length": 63,
+        "jump": "-",
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x0",
+        "0x104",
+        "0x24",
+        "0x4",
+        "0x2a",
+        "0xdc",
+        "0x2a",
+        "0x1"
+      ]
+    },
+    {
+      "op": "JUMPI",
+      "pc": 199,
+      "depth": 1,
+      "source": {
+        "start": 822,
+        "length": 63,
+        "jump": "-",
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x0",
+        "0x104",
+        "0x24",
+        "0x4",
+        "0x2a",
+        "0xdc",
+        "0x2a",
+        "0x1",
+        "0xcb"
+      ]
+    },
+    {
+      "op": "JUMPDEST",
+      "pc": 203,
+      "depth": 1,
+      "source": {
+        "start": 822,
+        "length": 63,
+        "jump": "-",
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x0",
+        "0x104",
+        "0x24",
+        "0x4",
+        "0x2a",
+        "0xdc",
+        "0x2a"
+      ]
+    },
+    {
+      "op": "POP",
+      "pc": 204,
+      "depth": 1,
+      "source": {
+        "start": 769,
+        "length": 122,
+        "jump": "-",
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x0",
+        "0x104",
+        "0x24",
+        "0x4",
+        "0x2a",
+        "0xdc",
+        "0x2a"
+      ]
+    },
+    {
+      "op": "JUMP",
+      "pc": 205,
+      "depth": 1,
+      "source": {
+        "jump": "o",
+        "start": 769,
+        "length": 122,
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x0",
+        "0x104",
+        "0x24",
+        "0x4",
+        "0x2a",
+        "0xdc"
+      ]
+    },
+    {
+      "op": "JUMPDEST",
+      "pc": 220,
+      "depth": 1,
+      "source": {
+        "jump": "-",
+        "start": 997,
+        "length": 33,
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x0",
+        "0x104",
+        "0x24",
+        "0x4",
+        "0x2a"
+      ]
+    },
+    {
+      "op": "SWAP3",
+      "pc": 221,
+      "depth": 1,
+      "source": {
+        "start": 897,
+        "length": 139,
+        "jump": "-",
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x0",
+        "0x104",
+        "0x24",
+        "0x4",
+        "0x2a"
+      ]
+    },
+    {
+      "op": "SWAP2",
+      "pc": 222,
+      "depth": 1,
+      "source": {
+        "start": 897,
+        "length": 139,
+        "jump": "-",
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x0",
+        "0x2a",
+        "0x24",
+        "0x4",
+        "0x104"
+      ]
+    },
+    {
+      "op": "POP",
+      "pc": 223,
+      "depth": 1,
+      "source": {
+        "start": 897,
+        "length": 139,
+        "jump": "-",
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x0",
+        "0x2a",
+        "0x104",
+        "0x4",
+        "0x24"
+      ]
+    },
+    {
+      "op": "POP",
+      "pc": 224,
+      "depth": 1,
+      "source": {
+        "start": 897,
+        "length": 139,
+        "jump": "-",
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x0",
+        "0x2a",
+        "0x104",
+        "0x4"
+      ]
+    },
+    {
+      "op": "JUMP",
+      "pc": 225,
+      "depth": 1,
+      "source": {
+        "jump": "o",
+        "start": 897,
+        "length": 139,
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x0",
+        "0x2a",
+        "0x104"
+      ]
+    },
+    {
+      "op": "JUMPDEST",
+      "pc": 260,
+      "depth": 1,
+      "source": {
+        "jump": "-",
+        "start": 1301,
+        "length": 53,
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x0",
+        "0x2a"
+      ]
+    },
+    {
+      "op": "SWAP2",
+      "pc": 261,
+      "depth": 1,
+      "source": {
+        "start": 1291,
+        "length": 63,
+        "jump": "-",
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x0",
+        "0x0",
+        "0x2a"
+      ]
+    },
+    {
+      "op": "POP",
+      "pc": 262,
+      "depth": 1,
+      "source": {
+        "start": 1291,
+        "length": 63,
+        "jump": "-",
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x2a",
+        "0x0",
+        "0x0"
+      ]
+    },
+    {
+      "op": "POP",
+      "pc": 263,
+      "depth": 1,
+      "source": {
+        "start": 1247,
+        "length": 117,
+        "jump": "-",
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x2a",
+        "0x0"
+      ]
+    },
+    {
+      "op": "SWAP3",
+      "pc": 264,
+      "depth": 1,
+      "source": {
+        "start": 1042,
+        "length": 329,
+        "jump": "-",
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x6b",
+        "0x24",
+        "0x4",
+        "0x2a"
+      ]
+    },
+    {
+      "op": "SWAP2",
+      "pc": 265,
+      "depth": 1,
+      "source": {
+        "start": 1042,
+        "length": 329,
+        "jump": "-",
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x2a",
+        "0x24",
+        "0x4",
+        "0x6b"
+      ]
+    },
+    {
+      "op": "POP",
+      "pc": 266,
+      "depth": 1,
+      "source": {
+        "start": 1042,
+        "length": 329,
+        "jump": "-",
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x2a",
+        "0x6b",
+        "0x4",
+        "0x24"
+      ]
+    },
+    {
+      "op": "POP",
+      "pc": 267,
+      "depth": 1,
+      "source": {
+        "start": 1042,
+        "length": 329,
+        "jump": "-",
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x2a",
+        "0x6b",
+        "0x4"
+      ]
+    },
+    {
+      "op": "JUMP",
+      "pc": 268,
+      "depth": 1,
+      "source": {
+        "jump": "o",
+        "start": 1042,
+        "length": 329,
+        "file": 1
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x2a",
+        "0x6b"
+      ]
+    },
+    {
+      "op": "JUMPDEST",
+      "pc": 107,
+      "depth": 1,
+      "source": {
+        "jump": "-",
+        "start": 271,
+        "length": 64,
+        "file": 0
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x2a"
+      ]
+    },
+    {
+      "op": "PUSH2",
+      "pc": 108,
+      "depth": 1,
+      "source": {
+        "jump": "-",
+        "start": 271,
+        "length": 64,
+        "file": 0
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x2a"
+      ]
+    },
+    {
+      "op": "JUMP",
+      "pc": 111,
+      "depth": 1,
+      "source": {
+        "jump": "i",
+        "start": 271,
+        "length": 64,
+        "file": 0
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x2a",
+        "0x7a"
+      ]
+    },
+    {
+      "op": "JUMPDEST",
+      "pc": 122,
+      "depth": 1,
+      "source": {
+        "start": 271,
+        "length": 64,
+        "jump": "-",
+        "file": 0
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x2a"
+      ]
+    },
+    {
+      "op": "DUP1",
+      "pc": 123,
+      "depth": 1,
+      "source": {
+        "start": 325,
+        "length": 3,
+        "jump": "-",
+        "file": 0
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x2a"
+      ]
+    },
+    {
+      "op": "PUSH0",
+      "pc": 124,
+      "depth": 1,
+      "source": {
+        "start": 316,
+        "length": 6,
+        "jump": "-",
+        "file": 0
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x2a",
+        "0x2a"
+      ]
+    },
+    {
+      "op": "DUP2",
+      "pc": 125,
+      "depth": 1,
+      "source": {
+        "length": 12,
+        "start": 316,
+        "jump": "-",
+        "file": 0
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x2a",
+        "0x2a",
+        "0x0"
+      ]
+    },
+    {
+      "op": "SWAP1",
+      "pc": 126,
+      "depth": 1,
+      "source": {
+        "length": 12,
+        "start": 316,
+        "jump": "-",
+        "file": 0
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x2a",
+        "0x2a",
+        "0x0",
+        "0x2a"
+      ]
+    },
+    {
+      "op": "SSTORE",
+      "pc": 127,
+      "depth": 1,
+      "source": {
+        "length": 12,
+        "start": 316,
+        "jump": "-",
+        "file": 0
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x2a",
+        "0x2a",
+        "0x2a",
+        "0x0"
+      ]
+    },
+    {
+      "op": "POP",
+      "pc": 128,
+      "depth": 1,
+      "source": {
+        "length": 12,
+        "start": 316,
+        "jump": "-",
+        "file": 0
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x2a",
+        "0x2a"
+      ]
+    },
+    {
+      "op": "POP",
+      "pc": 129,
+      "depth": 1,
+      "source": {
+        "start": 271,
+        "length": 64,
+        "jump": "-",
+        "file": 0
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70",
+        "0x2a"
+      ]
+    },
+    {
+      "op": "JUMP",
+      "pc": 130,
+      "depth": 1,
+      "source": {
+        "jump": "o",
+        "start": 271,
+        "length": 64,
+        "file": 0
+      },
+      "stack": [
+        "0x6057361d",
+        "0x70"
+      ]
+    },
+    {
+      "op": "JUMPDEST",
+      "pc": 112,
+      "depth": 1,
+      "source": {
+        "jump": "-",
+        "start": 271,
+        "length": 64,
+        "file": 0
+      },
+      "stack": [
+        "0x6057361d"
+      ]
+    },
+    {
+      "op": "STOP",
+      "pc": 113,
+      "depth": 1,
+      "source": {
+        "jump": "-",
+        "start": 271,
+        "length": 64,
+        "file": 0
+      },
+      "stack": [
+        "0x6057361d"
+      ]
+    }
+  ]
+}

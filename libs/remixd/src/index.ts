@@ -22,6 +22,7 @@ import { RemixdClient as sharedFolder } from './services/remixdClient'
 import { GitClient } from './services/gitClient'
 import { HardhatClient } from './services/hardhatClient'
 import { SlitherClient } from './services/slitherClient'
+import { TronBoxHelperServer } from './services/tronboxHelperServer'
 import Websocket from './websocket'
 import * as utils from './utils'
 
@@ -32,6 +33,7 @@ module.exports = {
     sharedFolder,
     GitClient,
     HardhatClient,
-    SlitherClient
+    SlitherClient,
+    TronBoxHelperServer
   }
 }

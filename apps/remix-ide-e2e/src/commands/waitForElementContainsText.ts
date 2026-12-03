@@ -22,22 +22,35 @@ import EventEmitter from 'events'
 
 class WaitForElementContainsText extends EventEmitter {
   command (this: NightwatchBrowser, id: string, value: string, timeout = 10000): NightwatchBrowser {
-    let waitId // eslint-disable-line
+    let waitId: ReturnType<typeof setTimeout>
+    let pending = false
+    let finished = false
+    const finish = (matched: boolean) => {
+      if (finished) return
+      finished = true
+      clearInterval(runid)
+      clearTimeout(waitId)
+      try {
+        if (matched) this.api.assert.ok(true, `WaitForElementContainsText ${id} contains ${value}`)
+        else this.api.assert.fail(`TimeoutError: An error occurred while running .waitForElementContainsText() command on ${id} after ${timeout} milliseconds`)
+      } finally {
+        this.emit('complete')
+      }
+    }
     const runid = setInterval(() => {
+      // A slow WebDriver response must not accumulate overlapping reads.
+      if (finished || pending) return
+      pending = true
       this.api.getText(id, (result) => {
+        pending = false
+        if (finished) return
         if (typeof result.value === 'string' && result.value.indexOf(value) !== -1) {
-          clearInterval(runid)
-          clearTimeout(waitId)
-          this.api.assert.ok(true, `WaitForElementContainsText ${id} contains ${value}`)
-          this.emit('complete')
+          finish(true)
         }
       })
     }, 200)
 
-    waitId = setTimeout(() => {
-      clearInterval(runid)
-      this.api.assert.fail(`TimeoutError: An error occurred while running .waitForElementContainsText() command on ${id} after ${timeout} milliseconds`)
-    }, timeout)
+    waitId = setTimeout(() => finish(false), timeout)
     return this
   }
 }

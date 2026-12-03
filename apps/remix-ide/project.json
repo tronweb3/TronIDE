@@ -4,11 +4,15 @@
   "sourceRoot": "apps/remix-ide/src",
   "projectType": "application",
   "generators": {},
-  "implicitDependencies": ["debugger"],
+  "implicitDependencies": [
+    "debugger"
+  ],
   "targets": {
     "build": {
-      "executor": "@nrwl/webpack:webpack",
-      "outputs": ["{options.outputPath}"],
+      "executor": "@nx/webpack:webpack",
+      "outputs": [
+        "{options.outputPath}"
+      ],
       "defaultConfiguration": "development",
       "options": {
         "compiler": "babel",
@@ -16,18 +20,32 @@
         "index": "apps/remix-ide/src/index.html",
         "baseHref": "/",
         "main": "apps/remix-ide/src/main.js",
+        "additionalEntryPoints": [
+          {
+            "entryName": "release-notes",
+            "entryPath": "apps/remix-ide/src/release-notes-entry.js"
+          },
+          {
+            "entryName": "backup-restore",
+            "entryPath": "apps/remix-ide/src/backup-restore-entry.js"
+          }
+        ],
         "sourceMap": false,
-        "polyfills": "apps/remix-ide/src/polyfills.ts",
         "tsConfig": "apps/remix-ide/tsconfig.app.json",
         "assets": [
           "apps/remix-ide/src/assets",
           "apps/remix-ide/src/index.html",
+          "apps/remix-ide/src/release-notes.html",
           "apps/remix-ide/src/404.html",
           "apps/remix-ide/src/favicon.ico"
         ],
         "styles": [],
         "scripts": [],
-        "webpackConfig": "apps/remix-ide/webpack.config.js"
+        "webpackConfig": "apps/remix-ide/webpack.config.js",
+        "babelUpwardRootMode": true,
+        "runtimeChunk": true,
+        "commonChunk": true,
+        "postcssConfig": "apps/remix-ide/postcss.config.js"
       },
       "configurations": {
         "development": {
@@ -39,7 +57,7 @@
           "optimization": true,
           "generateIndexHtml": true,
           "extractCss": false,
-          "vendorChunk": false,
+          "vendorChunk": true,
           "baseHref": "./"
         },
         "desktop": {
@@ -52,7 +70,7 @@
       }
     },
     "serve": {
-      "executor": "@nrwl/webpack:dev-server",
+      "executor": "@nx/webpack:dev-server",
       "options": {
         "buildTarget": "remix-ide:build",
         "port": 8080,
@@ -82,10 +100,15 @@
       }
     },
     "lint": {
-      "executor": "@nrwl/linter:eslint",
-      "outputs": ["{options.outputFile}"],
+      "executor": "@nx/eslint:lint",
       "options": {
-        "lintFilePatterns": ["apps/remix-ide/src/app/**/*.{ts,tsx,js,jsx}","apps/remix-ide/src/blockchain/**/*.{ts,tsx,js,jsx}","apps/remix-ide/src/lib/**/*.{ts,tsx,js,jsx}","apps/remix-ide/src/global/**/*.{ts,tsx,js,jsx}","apps/remix-ide/src/*.js"],
+        "lintFilePatterns": [
+          "apps/remix-ide/src/app/**/*.{ts,tsx,js,jsx}",
+          "apps/remix-ide/src/blockchain/**/*.{ts,tsx,js,jsx}",
+          "apps/remix-ide/src/lib/**/*.{ts,tsx,js,jsx}",
+          "apps/remix-ide/src/global/**/*.{ts,tsx,js,jsx}",
+          "apps/remix-ide/src/*.js"
+        ],
         "eslintConfig": "apps/remix-ide/.eslintrc",
         "exclude": [
           "**/node_modules/**",

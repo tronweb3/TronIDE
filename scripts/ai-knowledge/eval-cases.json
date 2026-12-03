@@ -1,0 +1,17 @@
+{
+  "datasetVersion": "tron-docs-retrieval-2026-09-07.1",
+  "cases": [
+    { "query": "triggerSmartContract", "expected": "trigger-smart-contract" },
+    { "query": "TronWeb 6.1.0 triggerSmartContract 是否已经广播？", "expected": "trigger-smart-contract" },
+    { "query": "triggerConstantContract constant_result 只读模拟", "expected": "trigger-constant-contract" },
+    { "query": "如何初始化TronWeb 浏览器私钥", "expected": "tronweb-init" },
+    { "query": "getTransactionInfo receipt fee blockNumber", "expected": "transaction-info" },
+    { "query": "getUnconfirmedTransactionInfo", "expected": "unconfirmed-transaction-info" },
+    { "query": "createSmartContract bytecode abi 部署构造函数", "expected": "create-smart-contract" },
+    { "query": "合约源码验证编译器优化 runs", "expected": "contract-verification" },
+    { "query": "带宽和能量区别", "expected": "bandwidth-energy" },
+    { "query": "火星量子自动套利", "expected": null },
+    { "query": "triggerSmartContract", "version": "5.3.2", "expected": null },
+    { "query": "TronWeb v5.3.2 triggerSmartContract", "expected": null }
+  ]
+}

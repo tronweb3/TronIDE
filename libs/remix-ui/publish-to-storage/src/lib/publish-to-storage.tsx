@@ -17,6 +17,7 @@
  * limitations under the License.
  */
 
+import { I18nText } from '../../../i18n/react'
 import React, { useEffect, useState } from 'react' // eslint-disable-line
 import { ModalDialog } from '@remix-ui/modal-dialog' // eslint-disable-line
 import { RemixUiPublishToStorageProps } from './types' // eslint-disable-line
@@ -76,7 +77,7 @@ export const PublishToStorage = (props: RemixUiPublishToStorageProps) => {
   }, [storage])
 
   const publishMessage = (uploaded) => (
-    <span> Metadata of "{contract.name.toLowerCase()}" was published successfully. <br />
+    <span> <I18nText message={'Metadata of "'} />{contract.name.toLowerCase()}<I18nText message={'" was published successfully.'} /> <br />
       <pre>
         <div>
           { uploaded.map((value, index) => <div key={index}><b>{ value.filename }</b> : <pre>{ value.output.url }</pre></div>) }
@@ -86,7 +87,7 @@ export const PublishToStorage = (props: RemixUiPublishToStorageProps) => {
   )
 
   const publishMessageFailed = (storage, err) => (
-    <span>Failed to publish metadata file to { storage }, please check the { storage } gateways is available. <br />
+    <span><I18nText message={'Failed to publish metadata file to'} /> { storage }<I18nText message={', please check the'} /> { storage } <I18nText message={'gateways is available.'} /> <br />
       {err}
     </span>
   )

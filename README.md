@@ -26,8 +26,8 @@ It is a platform for development tools that uses a plugin architecture, dedicate
 ### Core Features
 
 - **Full Contract Lifecycle Management**: Write, compile, deploy, debug, and test Solidity smart contracts on a JavaScript VM (Tron), Injected TronWeb (TronLink), and TRON-focused examples.
-- **AI Assistant**: An in-panel assistant with a real IDE tool belt — it can compile and set the compiler version, deploy, read/write contracts, run tests and static analysis, search the workspace, show diffs and make precise edits, drive local Git (clone / commit / push / pull), record–replay–export a deploy flow as a runnable TronBox project, and save a compiler-settings reference for the manual TronScan verification workflow. Every file/state write asks for your confirmation first, and API keys are kept in browser memory only.
-- **TRON Network Integration**: Optimized workflows for TRON — connect TronLink, deploy and transact on Nile or Mainnet with clear wallet feedback, and TronScan-oriented contract verification.
+- **AI Assistant**: An in-panel assistant with a real IDE tool belt — it can compile and set the compiler version, deploy, read/write contracts, run tests and static analysis, search the workspace, show diffs and make precise edits, drive local Git (clone / commit / push / pull), record–replay–export a deploy flow as a runnable TronBox project, and prepare a local bytecode-verification package. Every file/state write asks for your confirmation first, and API keys are kept in browser memory only.
+- **TRON Network Integration**: Optimized workflows for TRON — connect TronLink, deploy and transact on Nile or Mainnet with clear wallet feedback, and compare compiled contracts with read-only TRON FullNode runtime bytecode.
 - **Local Git & GitHub**: A per-workspace Git panel (init, stage, commit, branches, history) plus in-browser clone / fetch / pull / push, with GitHub connected via an OAuth popup and tokens held in memory only.
 - **Rich Plugin Ecosystem**: A plugin architecture with intuitive GUIs to extend the IDE's capabilities on demand.
 
@@ -38,7 +38,7 @@ It is a platform for development tools that uses a plugin architecture, dedicate
 Getting TronIDE running on your local machine is straightforward.
 
 1.  **Prerequisites**
-    * Recommended: **Node.js 24.22.1** (use `nvm` for version management).
+    * Ensure you have **Node.js v24.22.1** installed (we highly recommend using `nvm` for version management).
         ```bash
         nvm install 24.22.1
         nvm use 24.22.1
@@ -76,17 +76,31 @@ Getting TronIDE running on your local machine is straightforward.
     * Use Nile/testnet for validation; do not treat mainnet deployment as a release pass criterion.
     * Compile a sample Solidity contract, open Deploy & Run, connect TronLink on Nile, deploy, call a view method, send one state-changing transaction, and open the transaction on Tronscan.
 
-### v2.3.2 scope notes
+### Current scope
 
-TronIDE is TRON-oriented and does not claim full Ethereum Remix parity. Highlights of the current 2.3.x line:
+TronIDE is TRON-oriented and does not claim full Ethereum Remix parity. Highlights of the current v2.4.0 line:
 
 - **AI assistant** with a real IDE tool belt (compile / deploy / read–write, workspace search, diff and precise edits, tests, static analysis, local Git, Recorder → TronBox export, and verification), gated by per-write confirmation.
 - **Local Git panel** (init / stage / commit / branches / history) plus in-browser clone / fetch / pull / push.
-- **GitHub connect via an OAuth popup**, with tokens held in browser memory only — no GitHub secret is persisted to disk (the earlier Settings-tab gist token has been retired).
-- **Contract Verification** selects the deployable main contract and downloads a flattened `.sol` file for TronScan; the exported metadata JSON is a reference checklist only, and the final source upload stays manual.
+- **GitHub connect via an OAuth popup**, with OAuth credentials kept behind the server proxy and organization repository access checks (the earlier Settings-tab gist token has been retired).
+- **Contract Verification** selects the deployable main contract, compares its compiled runtime bytecode with the selected TRON FullNode, and exports a flattened `.sol` file plus a reproducible local evidence package. This does not publish source to an explorer.
 - **In-app Release Notes** (open them from the version badge or the Release Notes button in the header) and a **Feedback** entry that links straight to the project's GitHub issues.
 
-TronLink is the wallet path for real networks. Automated TronScan source submission/receipts and EVM-only verification services are unavailable or not applicable to TRON rather than marked as done.
+TronLink is the wallet path for real networks. Public explorer source publication and receipts remain outside the local verifier; the local bytecode match is an independently reproducible result, not an explorer publication record.
+
+### v2.4.0 AI task workflow
+
+v2.4.0 includes the unreleased v2.3.3 AI workflows alongside IndexedDB workspace storage, project handoff, VM snapshots, local contract verification, and the DApp workbench. Individual AI tool calls form visible, recoverable development tasks:
+
+1. Start from one of the four TRON AI task cards on Home, or open the AI panel and describe the outcome you want.
+2. Bank of AI is selected by default; enter a dedicated low-limit Bank of AI API key, load its live model list if needed, and enable **Workspace Actions**. You can still switch to Anthropic, Google Gemini, or another OpenAI-compatible provider. API keys remain in browser memory and disappear after a reload or panel close.
+3. Review the generated plan and task timeline. Read-only steps run directly; file, Git remote, and on-chain writes show their target, risk, and approval snapshot before execution. Mainnet writes require an additional confirmation and are never retried automatically.
+4. If a step fails or is stopped, use its error code and suggested recovery action. Task history, safe artifacts, and recovery state are kept locally so the task can be reopened without pretending that an already-broadcast transaction was cancelled.
+5. After a successful deployment, use the next-step card to verify, interact, save a Recorder scenario, or export a TronBox project. The public version supports TronBox export and read-only FullNode diagnostics, not a local helper connection or controlled local compile/test/deploy. Run exported projects in your own terminal; TronBox is not embedded as a browser runtime.
+
+For release validation, use an unlocked TronLink account on Nile with test funds. Confirm the network, account, contract, method, arguments, and value shown on every approval card. A missing wallet injection, unknown network, uncertain transaction, or unsupported model capability is a blocking state rather than a silent fallback.
+
+Task diagnostics can be exported as privacy-safe Markdown or JSON. Raw prompts, source code, transaction arguments, credentials, provider payloads, and raw errors are excluded. The AI settings also expose a separate local aggregate of workflow outcomes, duration buckets, canonical error codes, and approval decisions; it is never uploaded and can be cleared or disabled at any time.
 
 ------
 
@@ -146,9 +160,15 @@ The master branch always has the latest stable build. It also contains a ZIP fil
 
 ## 5. Analytics & Privacy
 
-The hosted TronIDE application includes **Google Analytics (gtag.js, property `G-PPGK4JW2YY`)** to collect anonymous usage statistics (page views, feature interactions). No personally identifiable information is collected.
+The approved HTTPS TronIDE sites use **Google Analytics 4 only after the visitor explicitly allows usage analytics**. Production (`tronide.io`, `www.tronide.io`) sends only to `G-45XZELW00F`; the test site (`test.tronide.allsandlab.com`) sends only to the separate test property `G-NF8T08EX0R`. Consent and host-only cookies are independent between environments. A first-visit banner and a separate “Share anonymous usage with Google Analytics” switch in AI settings control this choice. No GA script, cookies or events are sent before consent; self-hosted, localhost, unlisted domains, HTTP and embedded copies do not upload. Neither URL parameters nor local settings can override the destination. The old measurement ID and legacy `gtag` click calls are not used.
 
-If you self-host or build from source, you can remove the `<script>` block referencing `googletagmanager.com` in `apps/remix-ide/src/index.html` to disable analytics entirely.
+Shared measurements are a fixed, sanitized page view and AI usage events: provider, approved model ID (unknown/custom IDs become `other`), mode, completion result and request duration. Provider selection and model are captured when the request starts; custom gateway URLs are never sent. No API keys, prompts, source code, tool inputs/results, task IDs, wallet addresses or transaction data are sent to GA. The IDE URL/query/hash, document title and referrer are not forwarded. GA still receives ordinary browser/device/network information and uses pseudonymous first-party cookies; this is not an account-level identity system. See [how Google uses data](https://policies.google.com/technologies/partner-sites).
+
+`ai_prompt` counts one submitted question once its first model request settles; `ai_request` counts each completed logical SDK model request (including failure/cancellation), after the full stream ends. A tool task may generate multiple requests. SDK-internal HTTP retries are part of that logical request, not separate counted requests; actual model execution/billing cannot be proven by a browser. Code completion emits only `ai_request` with mode `completion`. Invalid forms, missing keys, blocked configuration, and model-catalog refreshes are not usage requests. Requests still pending when the page closes may be missing. Daily/weekly/monthly user counts must use distinct **Total users** filtered to these AI events, not sums of daily counts. These represent consenting browsers, not unique people or accounts; blocking, cookie clearing and device changes affect coverage.
+
+Turning sharing off stops future uploads and removes this integration's cookies, but does not erase historical reports already sent to Google. It also prevents in-flight activity from being uploaded after a later opt-in. Enhanced measurement, Google signals and advertising personalization are disabled.
+
+The local AI task aggregate remains **separate and on-device only**, including Bank of AI product-health counters. Its existing switch defaults on; disabling it clears the local aggregate and stops local counting but does not change the separate online-sharing preference. Clearing local stats does not delete GA reports. Existing local-stat preferences never opt users into online sharing.
 
 ---
 

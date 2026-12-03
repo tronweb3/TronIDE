@@ -3,7 +3,7 @@ Importing Source Files in Solidity
 
 There are multiple techniques for importing files into Remix.
 
-For a tutorial about importing files click [here](https://github.com/ethereum/remix-workshops/tree/master/LoadingContent).  You can also find this tutorial in the Remix Workshops plugin.
+For importing examples and tutorials, visit the [Remix Workshops repository](https://github.com/remix-project-org/remix-workshops). You can also find these tutorials in the Remix Workshops plugin.
 
 For a detailed explanation of the `import` keyword see the
 [Solidity documentation](https://solidity.readthedocs.io/en/develop/layout-of-source-files.html?highlight=import#importing-other-source-files)

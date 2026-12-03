@@ -8,7 +8,7 @@ By participating, you agree to abide by the [Code of Conduct](./CODE_OF_CONDUCT.
 
 - **Report a bug**: [open an issue](https://github.com/tronweb3/TronIDE/issues/new/choose) using the Bug Report template.
 - **Request a feature**: [open an issue](https://github.com/tronweb3/TronIDE/issues/new/choose) using the Feature Request template.
-- **Ask or discuss**: use [GitHub Discussions](https://github.com/tronweb3/TronIDE/discussions) for questions, ideas, and general conversation.
+- **Ask a question or suggest an idea**: open a [GitHub issue](https://github.com/tronweb3/TronIDE/issues). Include the relevant context so maintainers can help.
 - **Fix a bug or build a feature**: comment on an existing issue first so a maintainer can assign it, then open a pull request.
 
 Issues labeled **`good first issue`** or **`help wanted`** are good starting points.
@@ -17,7 +17,7 @@ Issues labeled **`good first issue`** or **`help wanted`** are good starting poi
 
 ### Prerequisites
 
-- Recommended: Node.js **24.22.1** (use `nvm install 24.22.1 && nvm use 24.22.1`)
+- Node.js `24.22.1` (use `nvm install 24.22.1 && nvm use 24.22.1`)
 - `pnpm` `10.12.4` (`npm i -g pnpm@10.12.4` or `corepack enable`)
 
 ### Install & build
@@ -26,14 +26,14 @@ Issues labeled **`good first issue`** or **`help wanted`** are good starting poi
 git clone https://github.com/tronweb3/TronIDE.git
 cd TronIDE
 pnpm install --frozen-lockfile
-pnpm build:libs
+pnpm setup-workspace
 ```
 
 ### Git hooks
 
 To maintain high code quality and prevent accidental credential leaks, this repository uses Git hooks for pre-commit checks (including fast local secret scans, API key checks, eval checks, and optional Claude Code AI review).
 
-These hooks are set up automatically when you run `pnpm install` via the `setup-hooks` script. If you need to manually install or reset them, run:
+Install hooks explicitly after dependency installation. If you need to install or reset them, run:
 ```bash
 pnpm run setup-hooks
 ```
@@ -92,4 +92,4 @@ By submitting a contribution, you agree that it will be licensed under the [Apac
 
 ## Questions
 
-If anything is unclear, open a [GitHub Discussion](https://github.com/tronweb3/TronIDE/discussions). We would rather answer a question than have someone struggle in silence.
+If anything is unclear, open a [GitHub issue](https://github.com/tronweb3/TronIDE/issues). We would rather answer a question than have someone struggle in silence.

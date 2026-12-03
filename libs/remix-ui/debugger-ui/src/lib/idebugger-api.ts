@@ -80,6 +80,7 @@ export interface IDebuggerApi {
     highlight: (lineColumnPos: LineColumnLocation, path: string) => Promise<void>
     fetchContractAndCompile: (address: string, currentReceipt: TransactionReceipt) => Promise<CompilationOutput>
     getFile: (path: string) => Promise<string>
+    getEditorBreakpoints?: () => Promise<Array<{ fileName: string; row: number }>>
     setFile: (path: string, content: string) => Promise<void>
     getDebugWeb3: () => any // returns an instance of web3.js
     getDebugTraceCapability?: () => Promise<DebugTraceCapability>

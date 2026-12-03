@@ -1,22 +1,51 @@
 /* eslint-env node */
 'use strict'
 
-require('ts-node/register')
-require('../../../libs/remix-lib/node_modules/tsconfig-paths/register')
-
 const test = require('tape')
+const { utils } = require('ethers')
+const { createUUPSProxyHelpers } = require('../src/app/tabs/runTab/model/uups-proxy-core')
+const { createProxyContract } = require('../src/app/tabs/runTab/model/uups-proxy-contract')
+
+// The required CI gate intentionally installs only the small runtime surface
+// used by these tests. Bind the pure proxy helper factory to an ABI-compatible
+// adapter instead of booting the entire TypeScript remix-lib dependency graph.
+const remixLib = {
+  execution: {
+    txFormat: {
+      parseFunctionParams: (value) => JSON.parse(`[${value}]`),
+      decodeResponse: (returnValue, abi) => utils.defaultAbiCoder.decode(abi.outputs.map((output) => output.type), returnValue)
+    },
+    txHelper: {
+      encodeParams: (abi, args) => utils.defaultAbiCoder.encode((abi.inputs || []).map((input) => input.type), args),
+      encodeFunctionId: (abi) => utils.id(`${abi.name}(${(abi.inputs || []).map((input) => input.type).join(',')})`).slice(0, 10),
+      getConstructorInterface: (abi) => abi.find((entry) => entry.type === 'constructor') || { inputs: [], type: 'constructor' },
+      inputParametersDeclarationToString: (inputs) => (inputs || []).map((input) => `${input.type} ${input.name || ''}`.trim()).join(', ')
+    }
+  },
+  util: {
+    addressToHex: (address) => {
+      const value = String(address || '').toLowerCase()
+      if (/^0x[0-9a-f]{40}$/.test(value)) return value
+      if (/^41[0-9a-f]{40}$/.test(value)) return `0x${value.slice(2)}`
+      throw new Error('Invalid address')
+    }
+  }
+}
+
 const {
   abiSignature,
-  createProxyContract,
+  createUpgradeCall,
+  createVersionCall,
   encodeInitializerCall,
   getInitializers,
   isEnabledURLFlag,
+  isModernUpgradeResponse,
   isUUPSContract,
   normalizeContractAddress,
   proxyConstructorArguments,
   usesModernProxy,
   validateConstructorArguments
-} = require('../src/app/tabs/runTab/model/uups-proxy')
+} = createUUPSProxyHelpers(remixLib)
 
 const initializer = {
   inputs: [{ internalType: 'uint256', name: 'initialValue', type: 'uint256' }],
@@ -76,9 +105,9 @@ test('initializer arguments are encoded before deployment', (t) => {
 })
 
 test('proxy artifacts select the matching OpenZeppelin generation', (t) => {
-  const legacy = createProxyContract(selectedContract())
+  const legacy = createProxyContract(selectedContract(), remixLib.execution.txHelper)
   const modernABI = [initializer, { inputs: [], name: 'UPGRADE_INTERFACE_VERSION', outputs: [{ type: 'string' }], stateMutability: 'view', type: 'function' }]
-  const modern = createProxyContract(selectedContract('Token', modernABI))
+  const modern = createProxyContract(selectedContract('Token', modernABI), remixLib.execution.txHelper)
 
   t.equal(usesModernProxy(modernABI), true, 'UPGRADE_INTERFACE_VERSION selects OpenZeppelin 5.x')
   t.equal(legacy.proxyVersion, '4.x', 'legacy implementations use the 4.x proxy')
@@ -94,5 +123,27 @@ test('TRON address forms are normalized for proxy constructor encoding', (t) => 
   t.equal(normalizeContractAddress('41' + address.slice(2)), address, 'TRON 41-prefixed addresses are normalized')
   t.equal(proxyConstructorArguments(address, '0x1234'), `"${address}","0x1234"`, 'proxy constructor arguments remain exact strings')
   t.throws(() => normalizeContractAddress('not-an-address'), /invalid|address/i, 'invalid deployment addresses are rejected')
+  t.end()
+})
+
+test('proxy upgrades select OpenZeppelin 4.x and 5.x calls safely', (t) => {
+  const address = '0x1111111111111111111111111111111111111111'
+  const legacy = createUpgradeCall(address, false)
+  const modern = createUpgradeCall(address, true)
+  const version = createVersionCall()
+
+  t.equal(version.dataHex, '0xad3cb1cc', 'version probe uses UPGRADE_INTERFACE_VERSION()')
+  t.equal(legacy.dataHex.slice(0, 10), '0x3659cfe6', 'OpenZeppelin 4.x uses upgradeTo(address)')
+  t.equal(modern.dataHex.slice(0, 10), '0x4f1ef286', 'OpenZeppelin 5.x uses upgradeToAndCall(address,bytes)')
+  t.deepEqual(modern.args, [address, '0x'], 'modern upgrade carries empty migration calldata')
+
+  const encodedVersion = Buffer.from(
+    '0000000000000000000000000000000000000000000000000000000000000020' +
+    '0000000000000000000000000000000000000000000000000000000000000005' +
+    '352e302e3000000000000000000000000000000000000000000000000000000000',
+    'hex'
+  )
+  t.equal(isModernUpgradeResponse(encodedVersion), true, '5.0.0 response selects the modern call')
+  t.equal(isModernUpgradeResponse(Buffer.alloc(0)), false, 'missing responses fall back to the legacy call')
   t.end()
 })

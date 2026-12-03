@@ -35,13 +35,17 @@ class OpenFile extends EventEmitter {
 // click on fileExplorer can toggle it. We go through settings to be sure FE is open
 function openFile (browser: NightwatchBrowser, name: string, done: VoidFunction) {
   const itemSelector = 'li[data-id="treeViewLitreeViewItem' + name + '"]'
+  const activeTabSelector = 'remix-tabs remix-tab.active[id$="/' + name + '"]'
 
   browser.clickLaunchIcon('settings').clickLaunchIcon('filePanel')
     .waitForElementVisible(itemSelector, 60000)
     .execute(function (selector) {
       (document.querySelector(selector) as HTMLElement).click()
     }, [itemSelector])
-    .waitForElementPresent('remix-tabs remix-tab.active', 60000)
+    // The existing active tab can still be present while the clicked file is
+    // loading. Wait for the tab whose workspace path matches the requested
+    // file before consumers read the editor value.
+    .waitForElementPresent(activeTabSelector, 60000)
     .pause(2000)
     .perform(() => {
       done()

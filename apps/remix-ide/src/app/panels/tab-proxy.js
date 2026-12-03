@@ -18,12 +18,18 @@
  */
 
 import { Plugin } from '@remixproject/engine'
-const yo = require('yo-yo')
+const { html: yo, i18nText, bindAttribute } = require('../../../../../libs/remix-ui/i18n/dom')
 const $ = require('jquery')
 const EventEmitter = require('events')
 const globalRegistry = require('../../global/registry')
 const csjs = require('csjs-inject')
 const helper = require('../../lib/helper')
+const tooltip = require('../ui/tooltip')
+const modalDialogCustom = require('../ui/modal-dialog-custom')
+const { isBuiltinPanel } = require('../../../../../libs/remix-ui/i18n/builtin-panels')
+const { uiMessage, t } = require('../../../../../libs/remix-ui/i18n')
+const { uiError, uiErrorMessage } = require('../../../../../libs/remix-ui/i18n/messages')
+const localizedTabTitles = new WeakMap()
 require('remix-tabs')
 
 const css = csjs`
@@ -112,8 +118,8 @@ export class TabProxy extends Plugin {
     this.data = {}
     this._view = {}
     this._handlers = {}
+    this._pendingTabCloses = new Set()
     this.loadedTabs = []
-    this.activeFile = ''
     this.injectTabStyles()
 
     globalRegistry.get('themeModule').api.events.on('themeChanged', (theme) => {
@@ -122,8 +128,11 @@ export class TabProxy extends Plugin {
     })
 
     fileManager.events.on('filesAllClosed', () => {
+      const active = this._view.filetabs.active
+      if (active && this.appManager.profiles[active] && active !== 'home') return
       this.call('manager', 'activatePlugin', 'home')
       this._view.filetabs.active = 'home'
+      this.updateCompileButtonState()
     })
 
     fileManager.events.on('fileRemoved', (name) => {
@@ -134,19 +143,20 @@ export class TabProxy extends Plugin {
     fileManager.events.on('fileClosed', (name) => {
       const workspace = this.fileManager.currentWorkspace()
 
-      workspace ? this.removeTab(workspace + '/' + name) : this.removeTab(this.fileManager.mode + '/' + name)
+      const tab = workspace ? workspace + '/' + name : this.fileManager.mode + '/' + name
+      this.removeTab(tab, { preserveInactiveEditor: true })
     })
 
     fileManager.events.on('currentFileChanged', (file) => {
       const workspace = this.fileManager.currentWorkspace()
-      this.activeFile = file
-      this.updateCompileButtonState()
 
       if (workspace) {
         const workspacePath = workspace + '/' + file
 
         if (this._handlers[workspacePath]) {
           this._view.filetabs.activateTab(workspacePath)
+          // Programmatic restoration does not emit the tabActivated UI event.
+          this.updateCompileButtonState()
           return
         }
         this.addTab(workspacePath, '', () => {
@@ -162,6 +172,7 @@ export class TabProxy extends Plugin {
 
         if (this._handlers[path]) {
           this._view.filetabs.activateTab(path)
+          this.updateCompileButtonState()
           return
         }
         this.addTab(path, '', () => {
@@ -177,32 +188,22 @@ export class TabProxy extends Plugin {
 
     fileManager.events.on('fileRenamed', (oldName, newName, isFolder) => {
       const workspace = this.fileManager.currentWorkspace()
+      const root = workspace || this.fileManager.mode
+      const oldPrefix = root + '/' + oldName
+      const newPrefix = root + '/' + newName
 
-      if (workspace) {
-        if (isFolder) {
-          for (const tab of this.loadedTabs) {
-            if (tab.name.indexOf(workspace + '/' + oldName + '/') === 0) {
-              const newTabName = workspace + '/' + newName + tab.name.slice(workspace + '/' + oldName.length, tab.name.length)
-              this.renameTab(tab.name, newTabName)
-            }
+      if (isFolder) {
+        for (const tab of [...this.loadedTabs]) {
+          if (tab.name.indexOf(oldPrefix + '/') === 0) {
+            const newTabName = newPrefix + tab.name.slice(oldPrefix.length)
+            this.renameTab(tab.name, newTabName)
           }
-          return
         }
-        // should change the tab title too
-        this.renameTab(workspace + '/' + oldName, workspace + '/' + newName)
-      } else {
-        if (isFolder) {
-          for (const tab of this.loadedTabs) {
-            if (tab.name.indexOf(this.fileManager.mode + '/' + oldName + '/') === 0) {
-              const newTabName = this.fileManager.mode + '/' + newName + tab.name.slice(this.fileManager.mode + '/' + oldName.length, tab.name.length)
-              this.renameTab(tab.name, newTabName)
-            }
-          }
-          return
-        }
-        // should change the tab title too
-        this.renameTab(this.fileManager.mode + '/' + oldName, workspace + '/' + newName)
+        return
       }
+
+      // should change the tab title too
+      this.renameTab(oldPrefix, newPrefix)
     })
 
     appManager.event.on('activate', ({ name, location, displayName, icon }) => {
@@ -267,6 +268,22 @@ export class TabProxy extends Plugin {
         display: inline-flex !important;
         height: 32px !important;
       }
+      .${css.remix_tabs} remix-tab.nav-link .title {
+        color: var(--ai-title, inherit);
+      }
+      .${css.remix_tabs} remix-tab.nav-link.active,
+      .${css.remix_tabs} remix-tab.nav-link.active:hover,
+      .${css.remix_tabs} remix-tab.nav-link.active:focus {
+        background: var(--ai-top-bg);
+        box-shadow: inset 0 2px 0 var(--ai-title);
+      }
+      .${css.remix_tabs} .dropdownCaret {
+        background: var(--ai-top-bg);
+        color: var(--ai-title, inherit);
+      }
+      .${css.remix_tabs} .dropdownCaret .text-dark {
+        color: inherit !important;
+      }
       .${css.remix_tabs} .dropdown {
         align-items: center !important;
         display: flex !important;
@@ -297,10 +314,12 @@ export class TabProxy extends Plugin {
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
+        color: var(--ai-title, inherit);
       }
       .${css.remix_tabs} #dropdownMenu .listItems.active {
-        background: var(--info);
-        color: var(--light);
+        background: var(--ai-top-bg);
+        box-shadow: inset 3px 0 0 var(--ai-title);
+        font-weight: 600;
       }
     `
 
@@ -318,7 +337,8 @@ export class TabProxy extends Plugin {
   applyTabAlignmentStyles () {
     const styleId = 'custom-remix-tabs-alignment-styles'
     const filetabs = this._view.filetabs
-    if (!filetabs || !filetabs.shadowRoot) return false
+    if (!filetabs) return false
+    const root = filetabs.shadowRoot || filetabs
 
     const customCss = `
       .header { align-items: flex-end !important; }
@@ -332,35 +352,149 @@ export class TabProxy extends Plugin {
       }
     `
 
-    if (!filetabs.shadowRoot.getElementById(styleId)) {
+    if (!root.querySelector(`#${styleId}`)) {
       const styleElement = document.createElement('style')
       styleElement.id = styleId
       styleElement.type = 'text/css'
       styleElement.appendChild(document.createTextNode(customCss))
-      filetabs.shadowRoot.appendChild(styleElement)
+      root.appendChild(styleElement)
     }
 
-    for (const tab of filetabs.shadowRoot.querySelectorAll('remix-tab.nav-link')) {
+    const tabList = root.querySelector('.header')
+    if (tabList) {
+      // remix-tabs renders a close control beside every file selector and a
+      // dropdown in the same header. That structure is not a conforming ARIA
+      // tablist (a role=tab also makes its interactive descendants
+      // presentational). Expose the real interaction model as a toolbar of
+      // independent Open/Close buttons instead of advertising invalid tabs.
+      tabList.setAttribute('role', 'toolbar')
+      bindAttribute(tabList, 'aria-label', 'Open editor tabs')
+    }
+
+    for (const tab of root.querySelectorAll('remix-tab.nav-link')) {
       const content = tab.querySelector('div[title]')
       const title = tab.querySelector('.title')
       const close = tab.querySelector('.close')
       const icon = tab.querySelector('i, img.iconImage')
+      const active = tab.hasAttribute('active') || tab.classList.contains('active')
+      const profile = isBuiltinPanel(tab.id) && this.appManager.profiles[tab.id]
+      const displayName = profile && (profile.displayName || profile.name)
+      const label = profile ? uiMessage(displayName) : (title && title.textContent ? title.textContent : tab.id || 'editor tab').trim()
+      const tabName = t(label)
+      const binding = title && localizedTabTitles.get(title)
+      if (profile) {
+        // English text can already match the label without being subscribed.
+        // Keep the bound node stable across alignment passes and locale changes.
+        if (title && (!binding || binding.key !== displayName || binding.node.parentNode !== title || title.textContent !== tabName)) {
+          const node = i18nText(label)
+          localizedTabTitles.set(title, { key: displayName, node })
+          title.replaceChildren(node)
+        }
+      } else if (binding) {
+        localizedTabTitles.delete(title)
+        title.replaceChildren(label)
+      }
+      if (content) bindAttribute(content, 'title', uiMessage('{name}', { name: label }))
       Object.assign(tab.style, { alignItems: 'center', display: 'inline-flex', minHeight: '38px', paddingBottom: '0', paddingTop: '0' })
       if (content) Object.assign(content.style, { alignItems: 'center', display: 'inline-flex', height: '100%', minHeight: '38px' })
-      if (title) Object.assign(title.style, { alignItems: 'center', display: 'inline-flex', lineHeight: '1', marginBottom: '0', marginTop: '0', paddingBottom: '0', paddingTop: '0', transform: 'translateY(-2px)' })
-      if (close) Object.assign(close.style, { alignItems: 'center', display: 'inline-flex', lineHeight: '1', marginBottom: '0', marginTop: '0', paddingTop: '0', transform: 'translateY(-2px)' })
+      tab.setAttribute('role', 'presentation')
+      tab.removeAttribute('tabindex')
+      if (title) {
+        Object.assign(title.style, { alignItems: 'center', display: 'inline-flex', lineHeight: '1', marginBottom: '0', marginTop: '0', paddingBottom: '0', paddingTop: '0', transform: 'translateY(-2px)' })
+        title.setAttribute('role', 'button')
+        title.setAttribute('aria-pressed', active ? 'true' : 'false')
+        title.removeAttribute('aria-selected')
+        bindAttribute(title, 'aria-label', uiMessage('{name}', { name: label }))
+        title.setAttribute('tabindex', active ? '0' : '-1')
+        if (!title.dataset.tronideKeyboardBound) {
+          title.dataset.tronideKeyboardBound = 'true'
+          title.addEventListener('keydown', (event) => this.onEditorTabKeydown(event, tab))
+        }
+      }
+      if (close) {
+        Object.assign(close.style, { alignItems: 'center', display: 'inline-flex', lineHeight: '1', marginBottom: '0', marginTop: '0', paddingTop: '0', transform: 'translateY(-2px)' })
+        close.setAttribute('role', 'button')
+        close.setAttribute('tabindex', '0')
+        bindAttribute(close, 'aria-label', uiMessage('Close {name}', { name: label }))
+        bindAttribute(close, 'title', uiMessage('Close {name}', { name: label }))
+        if (!close.dataset.tronideKeyboardBound) {
+          close.dataset.tronideKeyboardBound = 'true'
+          close.addEventListener('keydown', (event) => {
+            if (event.key !== 'Enter' && event.key !== ' ') return
+            event.preventDefault()
+            event.stopPropagation()
+            close.click()
+          })
+        }
+      }
+      if (icon && icon.tagName === 'IMG') {
+        icon.setAttribute('alt', '')
+        icon.setAttribute('aria-hidden', 'true')
+      }
       if (icon) Object.assign(icon.style, { alignItems: 'center', display: 'inline-flex', lineHeight: '1', marginBottom: '0', marginTop: '0', transform: 'translateY(-1px)' })
     }
 
     this.observeTabAlignment()
+    this.keepActiveTabVisible()
     return true
+  }
+
+  keepActiveTabVisible () {
+    const tabs = this._view.filetabs
+    const root = tabs && (tabs.shadowRoot || tabs)
+    const header = root && root.querySelector('.header')
+    const active = header && [...header.querySelectorAll('remix-tab')].find(tab => tab.id === tabs.active)
+    if (!active || !header.clientWidth) return
+    const bounds = header.getBoundingClientRect()
+    const rect = active.getBoundingClientRect()
+    // Scroll only the clipped header, never the editor/page or keyboard focus.
+    header.scrollTop += rect.top - bounds.top
+    if (rect.left < bounds.left) header.scrollLeft += rect.left - bounds.left
+    else if (rect.right > bounds.right) header.scrollLeft += rect.right - bounds.right
   }
 
   observeTabAlignment () {
     const filetabs = this._view.filetabs
-    if (!filetabs || !filetabs.shadowRoot || this._tabAlignmentObserver) return
+    if (!filetabs || this._tabAlignmentObserver) return
+    const root = filetabs.shadowRoot || filetabs
     this._tabAlignmentObserver = new MutationObserver(() => this.scheduleTabAlignmentStyles())
-    this._tabAlignmentObserver.observe(filetabs.shadowRoot, { childList: true, subtree: true })
+    this._tabAlignmentObserver.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['active', 'class'] })
+    if (typeof ResizeObserver !== 'undefined') {
+      this._tabResizeObserver = new ResizeObserver(() => this.keepActiveTabVisible())
+      this._tabResizeObserver.observe(filetabs)
+    }
+  }
+
+  onEditorTabKeydown (event, tab) {
+    if (!event || !tab) return
+    const filetabs = this._view.filetabs
+    const root = filetabs && (filetabs.shadowRoot || filetabs)
+    if (!root) return
+    const tabs = Array.from(root.querySelectorAll('remix-tab.nav-link'))
+    const index = tabs.indexOf(tab)
+    if (index < 0) return
+    let next = null
+    if (event.key === 'ArrowLeft') next = tabs[(index - 1 + tabs.length) % tabs.length]
+    else if (event.key === 'ArrowRight') next = tabs[(index + 1) % tabs.length]
+    else if (event.key === 'Home') next = tabs[0]
+    else if (event.key === 'End') next = tabs[tabs.length - 1]
+    else if (event.key === 'Enter' || event.key === ' ') next = tab
+    if (!next) return
+    event.preventDefault()
+    this.notifyCurrentTab(next)
+    filetabs.sendActivateEvent(next.id)
+    this.scheduleTabAlignmentStyles()
+    window.requestAnimationFrame(() => {
+      const nextTitle = next.querySelector('.title')
+      if (nextTitle) nextTitle.focus()
+    })
+  }
+
+  notifyCurrentTab (tab) {
+    const title = tab && tab.querySelector('.title')
+    if (title && (tab.hasAttribute('active') || tab.classList.contains('active'))) {
+      tooltip(uiMessage('Already viewing {tab}.', { tab: title.textContent.trim() }))
+    }
   }
 
   scheduleTabAlignmentStyles (attempt = 0) {
@@ -426,14 +560,33 @@ export class TabProxy extends Plugin {
   }
 
   renameTab (oldName, newName) {
+    // Renaming a tree item must not create a tab for an unopened file.
+    if (!this._handlers[oldName]) return
+    const active = this._view.filetabs.active
+    // Tab IDs include the workspace; fileManager paths do not. Passing the
+    // tab ID back to open() emits a second, workspace-prefixed tab on rename.
+    const root = this.fileManager.currentWorkspace() || this.fileManager.mode
+    const file = newName.startsWith(root + '/') ? newName.slice(root.length + 1) : newName
     this.addTab(newName, '', () => {
-      this.fileManager.open(newName)
-      this.event.emit('openFile', newName)
+      this.fileManager.open(file)
+      this.event.emit('openFile', file)
     },
     () => {
-      this.fileManager.closeFile(newName)
-      this.event.emit('closeFile', newName)
+      this.fileManager.closeFile(file)
+      this.event.emit('closeFile', file)
     })
+    if (active && active !== oldName) {
+      // remix-tabs.addTab selects its new tab. Restore only the tab highlight
+      // before removing the old one; reopening the unrelated active editor
+      // would unnecessarily replace its in-progress session.
+      this._view.filetabs.activateTab(active)
+      this._view.filetabs.removeTab(oldName)
+      delete this._handlers[oldName]
+      this.loadedTabs = this.loadedTabs.filter(tab => tab.name !== oldName)
+      this.updateImgStyles()
+      this.updateTabsEmptyState()
+      return
+    }
     this.removeTab(oldName)
   }
 
@@ -501,10 +654,11 @@ export class TabProxy extends Plugin {
     this._handlers[name] = { switchTo, close }
   }
 
-  removeTab (name) {
+  removeTab (name, { preserveInactiveEditor = false } = {}) {
+    const wasActive = this._view.filetabs.active === name
     this._view.filetabs.removeTab(name)
     delete this._handlers[name]
-    this.switchToActiveTab()
+    if (!preserveInactiveEditor || wasActive) this.switchToActiveTab()
     this.loadedTabs = this.loadedTabs.filter(tab => tab.name !== name)
     this.updateImgStyles()
     this.updateTabsEmptyState()
@@ -529,7 +683,7 @@ export class TabProxy extends Plugin {
       for (const child of [...dropdownCaret.childNodes]) {
         if (child.nodeType === window.Node.TEXT_NODE) dropdownCaret.removeChild(child)
       }
-      dropdownCaret.insertBefore(document.createTextNode(`${count} ${count === 1 ? 'tab' : 'tabs'} `), dropdownCaret.firstChild)
+      dropdownCaret.insertBefore(i18nText(uiMessage(count === 1 ? '{count} tab ' : '{count} tabs ', { count })), dropdownCaret.firstChild)
     })
   }
 
@@ -547,38 +701,122 @@ export class TabProxy extends Plugin {
 
   getActiveSolidityFile () {
     const activeTab = this._view.filetabs && this._view.filetabs.active
-    const workspace = this.fileManager.currentWorkspace()
-    let file = this.activeFile
-
-    if (activeTab && activeTab !== 'home') {
-      if (workspace && activeTab.indexOf(workspace + '/') === 0) file = activeTab.slice(workspace.length + 1)
-      else if (this.fileManager.mode && activeTab.indexOf(this.fileManager.mode + '/') === 0) file = activeTab.slice(this.fileManager.mode.length + 1)
-      else file = activeTab
-    }
-
-    return file && /\.sol$/i.test(file) ? file : ''
+    const prefix = this.fileManager.currentWorkspace() || this.fileManager.mode
+    if (!prefix || !activeTab || !activeTab.startsWith(prefix + '/')) return ''
+    const file = activeTab.slice(prefix.length + 1)
+    return file && /\.(sol|yul)$/i.test(file) ? file : ''
   }
 
   updateCompileButtonState () {
     if (!this._view.compileButton) return
     const file = this.getActiveSolidityFile()
     this._view.compileButton.classList.toggle('disabled', !file)
+    this._view.compileButton.disabled = !file
     this._view.compileButton.setAttribute('aria-disabled', file ? 'false' : 'true')
-    this._view.compileButton.setAttribute('title', file ? `Compile ${file}` : 'Open a .sol tab to compile')
-    this._view.compileButton.setAttribute('data-title', file ? `Compile ${file}` : 'Open a .sol tab to compile')
+    const label = file ? uiMessage('Compile {file}', { file }) : uiMessage('Open a .sol or .yul tab to compile')
+    bindAttribute(this._view.compileButton, 'title', label)
+    bindAttribute(this._view.compileButton, 'aria-label', label)
+    this._view.compileButton.setAttribute('data-title', file ? `Compile ${file}` : 'Open a .sol or .yul tab to compile')
   }
 
   async onCompileCurrentFile () {
     const file = this.getActiveSolidityFile()
     if (!file) return
+    const workspace = this.fileManager.currentWorkspace()
+    const mode = this.fileManager.mode
+    const ensureCurrent = () => {
+      if (workspace !== this.fileManager.currentWorkspace() || mode !== this.fileManager.mode || file !== this.getActiveSolidityFile()) {
+        throw uiError('Compilation or workspace changed. Try again with the current contract.')
+      }
+    }
     await this.appManager.activatePlugin(['solidity'])
+    ensureCurrent()
+    // The compiler reads persisted files. Wait for the explicit save, including
+    // provider failures, rather than racing the editor's debounced autosave.
+    await this.fileManager.saveCurrentFileChecked()
+    ensureCurrent()
     await this.call('solidity', 'compile', file)
   }
 
+  fileForTab (name) {
+    const root = this.fileManager.currentWorkspace() || this.fileManager.mode
+    return root && typeof name === 'string' && name.startsWith(root + '/') ? name.slice(root.length + 1) : ''
+  }
+
+  async closeTab (name) {
+    const handler = this._handlers[name]
+    if (!handler || this._pendingTabCloses.has(name)) return false
+    this._pendingTabCloses.add(name)
+    try {
+      const file = this.fileForTab(name)
+      if (file) {
+        const wasCurrent = file === this.fileManager.currentFile()
+        const workspace = this.fileManager.currentWorkspace()
+        const mode = this.fileManager.mode
+        const provider = this.fileManager.fileProviderOf(file)
+        const context = provider?.captureMutationContext?.()
+        const content = this.editor.get(file)
+        const ensureCurrent = () => {
+          const currentContext = provider?.captureMutationContext?.()
+          if (this._handlers[name] !== handler || workspace !== this.fileManager.currentWorkspace() || mode !== this.fileManager.mode ||
+            provider !== this.fileManager.fileProviderOf(file) || (wasCurrent && (file !== this.fileManager.currentFile() || file !== this.editor.current())) ||
+            content !== this.editor.get(file) || (context && (context.workspace !== currentContext?.workspace || context.generation !== currentContext?.generation))) {
+            throw uiError('The file or editor changed while saving. Retry closing the tab.')
+          }
+        }
+        // This is a native user action, not a plugin request. Do not inherit
+        // an unrelated engine currentRequest while inspecting Review state.
+        const review = this.fileManager._getReviewModeState()
+        ensureCurrent()
+        if (wasCurrent && !review.enabled && !provider?.isReadOnly(file)) {
+          await this.fileManager.saveCurrentFileChecked()
+        } else if (content !== undefined && content !== null) {
+          // Entering Review does not flush existing typing. Clean protected
+          // or inactive tabs may close, but never discard a retained buffer
+          // or write it through a read-only provider to make closure succeed.
+          const saved = await new Promise((resolve, reject) => {
+            provider.get(file, (error, value) => error ? reject(error) : resolve(value))
+          })
+          if (saved !== content) throw uiError('This file has unsaved changes. Save or copy your edits before closing it.')
+        }
+        // A durable ACK can arrive after more typing or a workspace switch.
+        // Keep that newer session instead of closing it with the older save.
+        ensureCurrent()
+        // A checked close has no remaining draft. Path-only Ace sessions must
+        // not outlive their tab and later masquerade as another workspace's
+        // same-named file (notably after edit/undo followed by Review).
+        this.editor.discard(file)
+      }
+      handler.close()
+      this.event.emit('tabCountChanged', this._view.filetabs.tabs.length)
+      this.updateTabsEmptyState()
+      return true
+    } catch (error) {
+      modalDialogCustom.alert(uiMessage('File kept open'), yo`<div>
+        <p>${i18nText(uiErrorMessage(error))}</p>
+        <p>${i18nText('Save or retry, then close the tab again.')}</p>
+      </div>`)
+      return false
+    } finally {
+      this._pendingTabCloses.delete(name)
+    }
+  }
+
   renderTabsbar () {
+    this._tabAlignmentObserver?.disconnect()
+    this._tabAlignmentObserver = null
+    this._tabResizeObserver?.disconnect()
     this._view.filetabs = yo`<remix-tabs class=${css.remix_tabs}></remix-tabs>`
     this.scheduleTabAlignmentStyles()
     this.updateTabsEmptyState()
+    // remix-tabs removes the element before emitting tabClosed. Capture its
+    // child's non-bubbling closed event before the component's target listener
+    // so pointer and keyboard closes share the same pre-removal save barrier.
+    this._view.filetabs.addEventListener('closed', (event) => {
+      if (!this.fileForTab(event.detail) || !this._handlers[event.detail]) return
+      event.stopPropagation()
+      this.closeTab(event.detail)
+    }, true)
     this._view.filetabs.addEventListener('tabClosed', (event) => {
       if (this._handlers[event.detail]) this._handlers[event.detail].close()
       this.event.emit('tabCountChanged', this._view.filetabs.tabs.length)
@@ -590,6 +828,11 @@ export class TabProxy extends Plugin {
       this.updateTabsEmptyState()
     })
     this._view.filetabs.addEventListener('click', (event) => {
+      // Capture the selection before remix-tabs activates the clicked tab.
+      // Keep its normal focus/navigation behavior, but acknowledge a no-op.
+      const title = event.target.closest('.title')
+      const tab = title && title.closest('remix-tab')
+      this.notifyCurrentTab(tab)
       const dropdownToggle = event.target.closest('.dropdown')
       if (dropdownToggle) this.alignTabsDropdown(dropdownToggle)
     }, true)
@@ -597,22 +840,21 @@ export class TabProxy extends Plugin {
     this._view.filetabs.canAdd = false
 
     this._view.compileButton = yo`
-      <span
+      <button type="button" disabled
         data-id="tabProxyCompileCurrent"
         class="btn btn-sm px-1 fas fa-play text-dark disabled"
-        role="button"
         aria-disabled="true"
-        onclick=${() => this.onCompileCurrentFile()}
-        data-title="Open a .sol tab to compile"
-        title="Open a .sol tab to compile">
-      </span>
+        onclick=${() => this.onCompileCurrentFile().catch(error => modalDialogCustom.alert(uiMessage('Compilation failed...'), uiErrorMessage(error)))}
+        data-i18n-data-title="Open a .sol or .yul tab to compile" data-title="Open a .sol or .yul tab to compile"
+        title="Open a .sol or .yul tab to compile">
+      </button>
     `
 
     const zoomBtns = yo`
       <div class="d-flex flex-row justify-content-center align-items-center">
         ${this._view.compileButton}
-        <span data-id="tabProxyZoomOut" class="btn btn-sm px-1 fas fa-search-minus text-dark" onclick=${() => this.onZoomOut()} data-title="Zoom out"></span>
-        <span data-id="tabProxyZoomIn" class="btn btn-sm px-1 fas fa-search-plus text-dark" onclick=${() => this.onZoomIn()} data-title="Zoom in"></span>
+        <button type="button" data-id="tabProxyZoomOut" class="btn btn-sm px-1 fas fa-search-minus text-dark" onclick=${() => this.onZoomOut()} data-i18n-data-title="Zoom out" data-title="Zoom out" data-i18n-aria-label="Zoom out" aria-label="Zoom out"></button>
+        <button type="button" data-id="tabProxyZoomIn" class="btn btn-sm px-1 fas fa-search-plus text-dark" onclick=${() => this.onZoomIn()} data-i18n-data-title="Zoom in" data-title="Zoom in" data-i18n-aria-label="Zoom in" aria-label="Zoom in"></button>
       </div>
     `
 
@@ -642,7 +884,7 @@ export class TabProxy extends Plugin {
     $filesEl.on('click', '.file .remove', function (ev) {
       ev.preventDefault()
       var name = $(this).parent().find('.name').text()
-      self._handlers[name].close()
+      self.closeTab(name)
       return false
     })
 

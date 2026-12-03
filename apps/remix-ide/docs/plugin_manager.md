@@ -18,5 +18,22 @@ To load your local plugin, you'd click on the "Connect to a Local Plugin" link a
 
 ![](images/a-plugin-man-local.png)
 
+## TronIDE v2.4.0 connection policy
+
+TronIDE 2.4.0 supports **local plugins only**. A custom plugin URL must use a
+loopback host: `localhost` or `127.0.0.1`. IPv6 local plugin URLs are not supported
+by the current browser security policy.
+
+- iframe plugins use `http(s)://` and WebSocket plugins use `ws(s)://`;
+- when TronIDE is opened over HTTPS, use a secure local endpoint where the
+  browser requires it;
+- remote HTTP, HTTPS, WS, and WSS plugin URLs are rejected; the old remote
+  plugin directory/URL entries are not active in this release;
+- connect through **Plugin Manager → Connect to a Local Plugin**, then review
+  the requested plugin methods before activating it.
+
+Only connect plugins you trust. A local plugin can interact with the
+workspace through the methods listed in its profile.
+
 To learn more about how to create your own plugin, go to
 [the README of remix-plugin repo](https://github.com/ethereum/remix-plugin).

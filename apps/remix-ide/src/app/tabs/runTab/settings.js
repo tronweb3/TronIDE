@@ -19,9 +19,23 @@
 
 import { BN } from 'ethereumjs-util'
 const $ = require('jquery')
-const yo = require('yo-yo')
+const { html: yo, i18nText, bindAttribute } = require('../../../../../../libs/remix-ui/i18n/dom')
+const { uiMessage, t, registerMessages, isUiMessage } = require('../../../../../../libs/remix-ui/i18n/runtime')
+registerMessages({
+  'zh-CN': {
+    'Insufficient TRC10 balance.': 'TRC10 代币余额不足。',
+    'Enter a positive Token value, or clear the Token ID.': '请输入大于 0 的 Token value，或清空 Token ID。',
+    'Unable to verify the TRC10 balance. Check the network and try again.': '无法核验 TRC10 代币余额，请检查网络后重试。'
+  },
+  'zh-TW': {
+    'Insufficient TRC10 balance.': 'TRC10 代幣餘額不足。',
+    'Enter a positive Token value, or clear the Token ID.': '請輸入大於 0 的 Token value，或清空 Token ID。',
+    'Unable to verify the TRC10 balance. Check the network and try again.': '無法核驗 TRC10 代幣餘額，請檢查網路後重試。'
+  }
+})
 const remixLib = require('@remix-project/remix-lib')
 const txIntegerUtils = remixLib.execution.txIntegerUtils
+const walletProviderAdapter = remixLib.execution.walletProviderAdapter
 const EventManager = remixLib.EventManager
 const css = require('../styles/run-tab-styles')
 const copyToClipboard = require('../../ui/copy-to-clipboard')
@@ -31,6 +45,8 @@ const addTooltip = require('../../ui/tooltip')
 const helper = require('../../../lib/helper.js')
 const { hashPersonalMessage } = require('../../../lib/helper')
 const globalRegistry = require('../../../global/registry')
+
+const { accountResourceSummary, accountPermissionSummary, isEmptyNodeReply } = require('../../lib/wallet-account-summary')
 
 const ZERO = new BN('0', 10)
 const SAFE_INTEGER_MAX = new BN(Number.MAX_SAFE_INTEGER.toString(), 10)
@@ -50,21 +66,18 @@ class SettingsUI {
     this._blockchainEventHandlers = []
     this._selectExEnvChangeHandler = null
     this._destroyed = false
+    this._transactionDrafts = new WeakMap()
+    this._registerBlockchainEvent('initiatingTransaction', (_timestamp, tx) => {
+      if (tx && !tx.useCall && this.el) this._transactionDrafts.set(tx, { values: this.transactionValueDraft(), context: this.accountContext() })
+    })
 
-    this._onTransactionExecuted = (error, from, to, data, lookupOnly, txResult) => {
+    this._onTransactionExecuted = (error, from, to, data, lookupOnly, txResult, timestamp, payload, tx) => {
       if (this._destroyed) return
       // Failures now reach this event too (the recorder needs them to stamp
       // reverted steps). Keep the pre-existing behavior for this panel: a
       // failed/rejected tx leaves the value fields as the user typed them.
-      if (error) return
-      if (!lookupOnly && this.el) {
-        this.el.querySelector('#value').value = 0
-        this.el.querySelector('#tokenId').value = 0
-        this.el.querySelector('#tokenValue').value = 0
-        this.setFieldValidationError('value')
-        this.setFieldValidationError('tokenId')
-        this.setFieldValidationError('tokenValue')
-      }
+      if (error) { this._transactionDrafts.delete(tx); return }
+      if (!lookupOnly && this.el) this.resetSubmittedValueDraft(tx)
       this.updateAccountBalances()
     }
     this._registerBlockchainEvent('transactionExecuted', this._onTransactionExecuted)
@@ -91,11 +104,28 @@ class SettingsUI {
     this.loadedAccountsProvider = null
     this.pendingAccountsProvider = null
     this.lastAccountListError = null
+    this._balanceEpoch = 0
+    this._balanceRequest = 0
   }
 
   _registerBlockchainEvent (eventName, handler) {
     this._blockchainEventHandlers.push({ eventName, handler })
     this.blockchain.event.register(eventName, handler)
+  }
+
+  transactionValueDraft () {
+    return JSON.stringify(['value', 'tokenId', 'tokenValue', 'unit', 'txorigin'].map(id => this.el?.querySelector(`#${id}`)?.value))
+  }
+
+  resetSubmittedValueDraft (tx) {
+    const submitted = this._transactionDrafts.get(tx)
+    this._transactionDrafts.delete(tx)
+    // A receipt belongs to its submitted form, not to a later draft or account.
+    if (!submitted || submitted.values !== this.transactionValueDraft() || !this.sameAccountContext(submitted.context)) return
+    for (const id of ['value', 'tokenId', 'tokenValue']) {
+      this.el.querySelector(`#${id}`).value = 0
+      this.setFieldValidationError(id)
+    }
   }
 
   _isDestroyed () {
@@ -109,25 +139,91 @@ class SettingsUI {
     return status === 429 || message.includes('429') || message.includes('too many requests') || message.includes('rate limit')
   }
 
+  accountContext () {
+    let web3
+    try { web3 = this.blockchain.web3() } catch (e) { /* disconnected */ }
+    return { provider: this.blockchain.getProvider(), web3, host: web3?.fullNode?.host || '', network: this.netUI?.textContent || '' }
+  }
+
+  sameAccountContext (left, right = this.accountContext()) {
+    return left && left.provider === right.provider && left.web3 === right.web3 && left.host === right.host && left.network === right.network
+  }
+
+  invalidateAccountData () {
+    this._balanceEpoch++
+    this._lastBalanceRateLimitAt = 0
+    this._balanceContext = this.accountContext()
+    const accounts = this.el?.querySelectorAll('#txorigin option') || []
+    accounts.forEach(account => { account.textContent = helper.shortenAddress(account.value) + ' (— TRX)' })
+    this.renderAccountSummary(null, null, true)
+  }
+
   updateAccountBalances () {
-    if (this._destroyed) return
-    if (!this.el) return
+    if (this._destroyed || !this.el) return
+    if (!this.sameAccountContext(this._balanceContext)) this.invalidateAccountData()
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
     if (Date.now() - this._lastBalanceRateLimitAt < BALANCE_RATE_LIMIT_BACKOFF) return
-    var accounts = $(this.el.querySelector('#txorigin')).children('option')
-    accounts.each((index, account) => {
+    const context = this.accountContext()
+    const epoch = this._balanceEpoch
+    const request = ++this._balanceRequest
+    this.updateAccountSummary()
+    this.el.querySelectorAll('#txorigin option').forEach(account => {
       this.blockchain.getBalanceInEther(account.value, (err, balance) => {
-        if (this._destroyed) return
+        if (this._destroyed || epoch !== this._balanceEpoch || request !== this._balanceRequest || !this.sameAccountContext(context) || !account.isConnected) return
         if (err) {
           if (this._isRateLimitError(err)) this._lastBalanceRateLimitAt = Date.now()
+          account.textContent = helper.shortenAddress(account.value) + ' (— TRX)'
           return
         }
-        const updated = helper.shortenAddress(account.value, balance)
-        if (updated !== account.innerText) { // check if the balance has been updated and update UI accordingly.
-          account.innerText = updated
-        }
+        account.textContent = helper.shortenAddress(account.value, String(balance))
       })
     })
+  }
+
+  renderAccountSummary (resources, account, loading = false) {
+    const root = this.el?.querySelector('#accountSummary')
+    if (!root) return
+    root.hidden = this.blockchain.getProvider() !== 'injected'
+    const resource = accountResourceSummary(resources)
+    const permission = accountPermissionSummary(account)
+    const permissionsOpen = Boolean(root.querySelector('details')?.open)
+    yo.update(root, yo`<div id="accountSummary" class="small text-muted" hidden=${this.blockchain.getProvider() !== 'injected'}>
+      <div data-id="walletResources">${loading ? i18nText('Loading account details…') : i18nText('Available: {energy} Energy · {bandwidth} Bandwidth', resource)}</div>
+      ${!loading && isEmptyNodeReply(resources) && isEmptyNodeReply(account) ? yo`<div data-id="walletAccountInactive">${i18nText('Account not activated.')}</div>` : ''}
+      <details open=${permissionsOpen}>
+        <summary>${i18nText('Account permissions')}</summary>
+        <div>${loading ? i18nText('Loading…') : permission ? i18nText('Owner threshold: {ownerThreshold} · Active permissions: {activeCount}', permission) : i18nText('Account permissions unavailable.')}</div>
+        <div>${i18nText('Review signing permissions in TronLink. This is not a multisig transaction builder.')}</div>
+      </details>
+    </div>`)
+  }
+
+  async updateAccountSummary () {
+    const account = this.el?.querySelector('#txorigin')?.value
+    const context = this.accountContext()
+    const epoch = this._balanceEpoch
+    const request = this._summaryRequest = (this._summaryRequest || 0) + 1
+    if (!account || context.provider !== 'injected') return this.renderAccountSummary(null, null)
+    const read = async (method) => {
+      try {
+        const trx = context.web3?.trx
+        if (typeof trx?.[method] !== 'function') return null
+        return await walletProviderAdapter.withWalletTimeout(Promise.resolve(trx[method](account)), walletProviderAdapter.WALLET_NODE_TIMEOUT_MS, walletProviderAdapter.WALLET_ERROR_CODES.WALLET_REQUEST_TIMEOUT)
+      } catch (e) { return null }
+    }
+    const [resources, details] = await Promise.all([read('getAccountResources'), read('getAccount')])
+    if (this._destroyed || epoch !== this._balanceEpoch || request !== this._summaryRequest || !this.sameAccountContext(context) || account !== this.el?.querySelector('#txorigin')?.value) return
+    this.renderAccountSummary(resources, details)
+  }
+
+  updateFeeHint () {
+    const input = this.el?.querySelector('#gasLimit')
+    const hint = this.el?.querySelector('#gasLimitHint')
+    if (!input || !hint) return
+    const valid = !this.getFieldValidationError('gasLimit')
+    const sun = valid ? BigInt(input.value || '0') : null
+    const trx = sun === null ? '—' : `${sun / 1000000n}${sun % 1000000n ? '.' + String(sun % 1000000n).padStart(6, '0').replace(/0+$/, '') : ''}`
+    hint.replaceChildren(i18nText('Energy fee cap: {trx} TRX; bandwidth is extra.', { trx }))
   }
 
   isZeroOnlyValue (value = '') {
@@ -141,19 +237,12 @@ class SettingsUI {
       return ZERO
     }
 
-    try {
-      const value = new BN(valueEl.value, 10)
-      if (value.lt(ZERO)) {
-        valueEl.value = 0
-        return ZERO
-      }
-
-      valueEl.value = value.toString(10)
-      return value
-    } catch (e) {
-      valueEl.value = 0
-      return ZERO
-    }
+    // Validation must run before normalization: never turn an invalid amount
+    // into a valid zero and send a different transaction than the user entered.
+    if (this.getFieldValidationError(id)) return null
+    const value = new BN(valueEl.value, 10)
+    valueEl.value = value.toString(10)
+    return value
   }
 
   // Chromium's native spinner auto-repeats on press-and-hold and keeps firing
@@ -204,13 +293,19 @@ class SettingsUI {
 
   getValueInSunBN () {
     const valueEl = this.el.querySelector('#value')
-    const value = new BN(valueEl.value || '0', 10)
-    return value.mul(this.getValueUnitMultiplier())
+    return new BN(txIntegerUtils.parseTransactionValueToSun(valueEl.value || '0', this.getValueUnitMultiplier().eq(TRX_TO_SUN) ? 'trx' : 'sun'), 10)
   }
 
   getFieldValidationError (id) {
     const valueEl = this.el.querySelector(`#${id}`)
-    if (!valueEl || valueEl.value === '') return ''
+    if (!valueEl) return ''
+    if (id === 'value' && !valueEl.validity?.badInput) {
+      try { this.getValueInSunBN(); return '' } catch (error) { return error.message }
+    }
+    if (valueEl.validity?.badInput || (valueEl.value !== '' && !/^\d+$/.test(valueEl.value))) {
+      return `${this.getFieldLabel(id)} must be a non-negative integer.`
+    }
+    if (valueEl.value === '') return ''
 
     let value
     try {
@@ -227,7 +322,11 @@ class SettingsUI {
       value = value.mul(this.getValueUnitMultiplier())
     }
 
-    if (['value', 'gasLimit', 'tokenId', 'tokenValue'].includes(id) && value.gt(SAFE_INTEGER_MAX)) {
+    // Transaction value is a 256-bit SUN quantity and can exceed the
+    // JavaScript safe-integer limit; the execution runners preserve it as a
+    // decimal string/BigInt. Fee and TRC10 fields still use the legacy
+    // number-based APIs and must remain within the safe range.
+    if (['gasLimit', 'tokenId', 'tokenValue'].includes(id) && value.gt(SAFE_INTEGER_MAX)) {
       return txIntegerUtils.formatSafeIntegerRangeError(this.getFieldLabel(id))
     }
 
@@ -239,11 +338,16 @@ class SettingsUI {
   }
 
   async validateTrxBalance () {
+    const request = this._valueValidationId = (this._valueValidationId || 0) + 1
     const rangeError = this.validateValue()
     if (rangeError) return rangeError
 
     const value = this.getValueInSunBN()
     if (value.isZero()) return ''
+
+    const draft = this.transactionValueDraft()
+    const context = this.accountContext()
+    const current = () => !this._destroyed && request === this._valueValidationId && draft === this.transactionValueDraft() && this.sameAccountContext(context)
 
     try {
       const account = this.getSelectedAccount()
@@ -255,9 +359,11 @@ class SettingsUI {
       })
       const balanceInSun = new BN(this.blockchain.toWei(String(balance), 'mwei'), 10)
       const message = value.gt(balanceInSun) ? INSUFFICIENT_TRX_ERROR : ''
+      if (!current()) return t('Transaction inputs changed. Check the current values and try again.')
       this.setFieldValidationError('value', message)
       return message
     } catch (e) {
+      if (!current()) return t('Transaction inputs changed. Check the current values and try again.')
       console.warn(`Unable to validate TRX balance: ${e.message || e}`)
       return ''
     }
@@ -272,7 +378,9 @@ class SettingsUI {
       inputEl.style.backgroundImage = message ? 'none' : ''
       inputEl.style.paddingRight = message ? '0.75rem' : ''
     }
-    if (errorEl) errorEl.innerText = message
+    if (inputEl) inputEl.setAttribute('aria-invalid', String(Boolean(message)))
+    if (errorEl) errorEl.replaceChildren(i18nText(message))
+    if (id === 'gasLimit') this.updateFeeHint()
   }
 
   validateInputRange (id) {
@@ -282,6 +390,7 @@ class SettingsUI {
   }
 
   validateInputKey (e) {
+    if (e.key === '.' && this.getValueUnitMultiplier().eq(TRX_TO_SUN)) return
     // preventing not numeric keys
     // preventing 000 case
     if (!helper.isNumeric(e.key) ||
@@ -292,8 +401,11 @@ class SettingsUI {
   }
 
   validateValue () {
-    this.normalizeIntegerInput('value')
-    return this.validateInputRange('value')
+    const error = this.validateInputRange('value')
+    if (error) return error
+    const input = this.el.querySelector('#value')
+    if (!input.value) input.value = '0'
+    return ''
   }
 
   validateInputKeyExtend (e, id) {
@@ -309,6 +421,8 @@ class SettingsUI {
 
   validateValueExtend (id) {
     const valueEl = this.el.querySelector(`#${id}`)
+    const error = this.validateInputRange(id)
+    if (error) return error
     const v = this.normalizeIntegerInput(id)
 
     if (id === 'userFeePer') {
@@ -322,6 +436,7 @@ class SettingsUI {
   }
 
   async validateTrc10Fields () {
+    const request = this._tokenValidationId = (this._tokenValidationId || 0) + 1
     let validationError = this.validateValueExtend('tokenId')
     if (validationError) {
       this.setFieldValidationError('tokenValue')
@@ -333,25 +448,31 @@ class SettingsUI {
 
     const tokenId = new BN(String(this.el.querySelector('#tokenId').value || '0'), 10)
     const tokenValue = new BN(String(this.el.querySelector('#tokenValue').value || '0'), 10)
+    const draft = this.transactionValueDraft()
+    const context = this.accountContext()
     validationError = await this.validateTrc10Transfer(tokenId, tokenValue)
+    if (this._destroyed || request !== this._tokenValidationId || draft !== this.transactionValueDraft() || !this.sameAccountContext(context)) return t('Transaction inputs changed. Check the current values and try again.')
     this.setFieldValidationError('tokenValue', validationError)
-    return validationError
+    // The active UI field keeps its source descriptor for language changes;
+    // transaction callbacks are a string-only boundary.
+    return isUiMessage(validationError) ? t(validationError) : validationError
   }
 
   async validateTrc10Transfer (tokenId, tokenValue) {
     const validationError = txIntegerUtils.validateTrc10Inputs(tokenId, tokenValue)
-    if (validationError) return validationError
+    // This diagnostic is authored by our integer validator, not provider data.
+    if (validationError) return validationError === 'No asset' ? uiMessage('Enter a positive Token value, or clear the Token ID.') : validationError
 
     if (tokenValue.lten(0)) return ''
 
     try {
       const tokenBalance = await this.blockchain.getTokenBalance(this.getSelectedAccount(), tokenId.toString(10))
-      if (tokenBalance.lt(tokenValue)) return 'No asset'
+      if (tokenBalance.lt(tokenValue)) return uiMessage('Insufficient TRC10 balance.')
     } catch (e) {
       const provider = this.blockchain.getProvider()
       const shouldBlockTransfer = provider === 'vm' || provider === 'injected'
       console.warn(`Unable to validate TRC10 balance for token ${tokenId.toString(10)} on ${provider}: ${e.message || e}`)
-      if (shouldBlockTransfer) return 'No asset'
+      if (shouldBlockTransfer) return uiMessage('Unable to verify the TRC10 balance. Check the network and try again.')
     }
 
     return ''
@@ -362,24 +483,30 @@ class SettingsUI {
     return remixLib.util.addressToBase58(address)
   }
 
+  activateIconButtonFromKeyboard (event, action) {
+    if (!event || (event.key !== 'Enter' && event.key !== ' ')) return
+    event.preventDefault()
+    if (event.currentTarget && event.currentTarget.getAttribute('aria-disabled') === 'true') return
+    action()
+  }
+
   render () {
     this.netUI = yo`<span class="${css.network} badge badge-secondary"></span>`
 
     var environmentEl = yo`
       <div class="${css.crow}">
-        <label id="selectExEnv" class="${css.settingsLabel}">
-          Environment
-        </label>
+        <label id="selectExEnv" for="selectExEnvOptions" class="${css.settingsLabel}"> ${i18nText('Environment')} </label>
         <div class="${css.environment}">
           <select id="selectExEnvOptions" data-id="settingsSelectEnvOptions" class="form-control ${css.select} custom-select">
             <option id="vm-mode-tron" data-id="settingsVMLondonMode"
-              title="Execution environment does not connect to any node, everything is local and in memory only."
-              value="vm-tron" name="executionContext" fork="tron"> JavaScript VM (Tron)
-            </option>
+              data-i18n-title="Execution environment does not connect to any node, everything is local and in memory only." title="Execution environment does not connect to any node, everything is local and in memory only."
+              value="vm-tron" name="executionContext" fork="tron"> ${i18nText('JavaScript VM (Tron)')} </option>
+            <option id="vm-mode-tron-node-constraints" data-id="settingsVMNodeConstraintsMode"
+              data-i18n-title="Local TVM mode with a contract-size constraint; node activation and resource rules still require a real FullNode." title="Local TVM mode with a contract-size constraint; node activation and resource rules still require a real FullNode."
+              value="vm-tron-node" name="executionContext" fork="tron" profile="node-constraints"> ${i18nText('JavaScript VM (Tron · node constraints)')} </option>
             <option id="injected-mode" data-id="settingsInjectedMode"
-              title="Execution environment has been provided by TronLink or similar provider."
-              value="injected" name="executionContext"> Injected TronWeb
-            </option>
+              data-i18n-title="Execution environment has been provided by TronLink or similar provider." title="Execution environment has been provided by TronLink or similar provider."
+              value="injected" name="executionContext"> ${i18nText('Injected TronWeb')} </option>
           </select>
         </div>
       </div>
@@ -395,23 +522,24 @@ class SettingsUI {
     `
     const accountEl = yo`
       <div class="${css.crow}">
-        <label class="${css.settingsLabel}">
-          Account
+        <div>
+          <label class="${css.settingsLabel}" for="txorigin">${i18nText('Account')}</label>
           <span id="remixRunPlusWrapper" onload=${this.updatePlusButton.bind(this)}>
-            <i id="remixRunPlus" class="fas fa-plus-circle ${css.icon} tooltip-above ta-add" aria-hidden="true" onclick=${this.newAccount.bind(this)}" data-title="Create a new account"></i>
+            <i id="remixRunPlus" class="fas fa-plus-circle ${css.icon} tooltip-above ta-add" role="button" tabindex="0" data-i18n-aria-label="Create a new account" aria-label="Create a new account" aria-disabled="false" onclick=${this.newAccount.bind(this)} onkeydown=${(event) => this.activateIconButtonFromKeyboard(event, () => this.newAccount())}  data-i18n-title="Create a new account" title="Create a new account"></i>
           </span>
-        </label>
-        <div class="${css.account}">
-          <select data-id="runTabSelectAccount" name="txorigin" class="form-control ${css.select} custom-select pr-4" id="txorigin" onchange=${() => { this.validateTrxBalance(); this.validateTrc10Fields() }}></select>
-          <div style="margin-left: -5px;">${copyToClipboard(this.getAddress)}</div>
-          <i id="remixRunSignMsg" data-id="settingsRemixRunSignMsg" class="mx-1 fas fa-edit ${css.icon} tooltip-above ta-right" aria-hidden="true" onclick=${this.signMessage.bind(this)} data-title="Sign using this account"></i>
         </div>
+        <div class="${css.account}">
+          <select data-id="runTabSelectAccount" name="txorigin" class="form-control ${css.select} custom-select pr-4" id="txorigin" onchange=${() => { this.validateTrxBalance(); this.validateTrc10Fields(); this.renderAccountSummary(null, null, true); this.updateAccountSummary() }}></select>
+          <div>${copyToClipboard(this.getAddress)}</div>
+          <i id="remixRunSignMsg" data-id="settingsRemixRunSignMsg" class="mx-1 fas fa-edit ${css.icon} tooltip-above ta-right" role="button" tabindex="0" data-i18n-aria-label="Sign using this account" aria-label="Sign using this account" onclick=${this.signMessage.bind(this)} onkeydown=${(event) => this.activateIconButtonFromKeyboard(event, () => this.signMessage())} data-i18n-data-title="Sign using this account" data-title="Sign using this account" data-i18n-title="Sign using this account" title="Sign using this account"></i>
+        </div>
+        <div id="accountSummary" class="small text-muted" hidden></div>
       </div>
     `
 
     const gasPriceEl = yo`
       <div class="${css.crow}">
-        <label class="${css.settingsLabel}">Fee limit</label>
+        <label class="${css.settingsLabel}" for="gasLimit">${i18nText('Fee limit')} (SUN)</label>
         <input
           type="number"
           min="0"
@@ -419,20 +547,23 @@ class SettingsUI {
           step="1"
           class="form-control ${css.gasNval} ${css.col2}"
           id="gasLimit"
+          aria-describedby="gasLimitHint gasLimitError"
+          data-i18n-aria-label="Fee limit" aria-label="Fee limit"
           value="400000000"
-          title="Enter the fee limit"
+          data-i18n-title="Enter the fee limit" title="Enter the fee limit"
           onmousedown=${(e) => this.handleSpinnerMousedown(e)}
           onkeypress=${(e) => this.validateInputKeyExtend(e, 'gasLimit')}
           oninput=${() => this.validateInputRange('gasLimit')}
           onchange=${() => this.validateValueExtend('gasLimit')}
         >
         <div id="gasLimitError" class="${css.inputError}"></div>
+        <div id="gasLimitHint" class="small text-muted">${i18nText('Energy fee cap: {trx} TRX; bandwidth is extra.', { trx: '400' })}</div>
       </div>
     `
 
     const valueEl = yo`
       <div class="${css.crow}">
-        <label class="${css.settingsLabel}" data-id="remixDRValueLabel">Value</label>
+        <label class="${css.settingsLabel}" data-id="remixDRValueLabel" for="value">${i18nText('Value')}</label>
         <div class="${css.gasValueContainer}">
           <input
             type="number"
@@ -442,14 +573,15 @@ class SettingsUI {
             class="form-control ${css.gasNval} ${css.col2}"
             id="value"
             data-id="dandrValue"
+            data-i18n-aria-label="Value" aria-label="Value"
             value="0"
-            title="Enter the value and choose the unit"
+            data-i18n-title="Enter the value and choose the unit" title="Enter the value and choose the unit"
             onmousedown=${(e) => this.handleSpinnerMousedown(e)}
             onkeypress=${(e) => this.validateInputKey(e)}
             oninput=${() => this.validateInputRange('value')}
             onchange=${() => this.validateTrxBalance()}
           >
-          <select name="unit" class="form-control ${css.gasNvalUnit} ${css.col2_2} custom-select" id="unit" onchange=${() => this.validateTrxBalance()}>
+          <select name="unit" data-i18n-aria-label="Value unit" aria-label="Value unit" class="form-control ${css.gasNvalUnit} ${css.col2_2} custom-select" id="unit" onchange=${() => { this.el.querySelector('#value').step = this.getValueUnitMultiplier().eq(TRX_TO_SUN) ? '0.000001' : '1'; this.validateTrxBalance() }}>
             <option data-unit="wei">sun</option>
             <option data-unit="mwei">trx</option>
           </select>
@@ -462,12 +594,12 @@ class SettingsUI {
       <div class="${css.crow}">
         <div class="${css.gasValueContainer}">
           <div class="${css.gasNTid}">
-            <label class="${css.settingsLabel}" data-id="remixDRTokenIdLabel">
-            Token ID
-            <span id="remixTokenPlusWrapper" title="Add a trc10 token" onload=${this.updateTokenPlusButton.bind(this)}>
-              <i id="remixTokenPlus" class="fas fa-plus-circle ${css.icon}" aria-hidden="true" onclick=${this.newToken.bind(this)}"></i>
-            </span>
-          </label>
+            <div>
+              <label class="${css.settingsLabel}" data-id="remixDRTokenIdLabel" for="tokenId">${i18nText('Token ID')}</label>
+              <span id="remixTokenPlusWrapper" data-i18n-title="Add a trc10 token" title="Add a trc10 token" onload=${this.updateTokenPlusButton.bind(this)}>
+                <i id="remixTokenPlus" class="fas fa-plus-circle ${css.icon}" role="button" tabindex="0" data-i18n-aria-label="Add a TRC10 token" aria-label="Add a TRC10 token" aria-disabled="false" onclick=${this.newToken.bind(this)} onkeydown=${(event) => this.activateIconButtonFromKeyboard(event, () => this.newToken())}></i>
+              </span>
+            </div>
             <input
               type="number"
               min="1000001"
@@ -476,8 +608,9 @@ class SettingsUI {
               class="form-control ${css.col2}"
               id="tokenId"
               data-id="dandrTokenId"
+              data-i18n-aria-label="Token ID" aria-label="Token ID"
               value="0"
-              title="Enter the trc10 id"
+              data-i18n-title="Enter the trc10 id" title="Enter the trc10 id"
               onmousedown=${(e) => this.handleSpinnerMousedown(e)}
               onkeypress=${(e) => this.validateInputKeyExtend(e, 'tokenId')}
               oninput=${() => this.validateInputRange('tokenId')}
@@ -486,7 +619,7 @@ class SettingsUI {
             <div id="tokenIdError" class="${css.inputError}"></div>
           </div>
           <div class="${css.gasNTval}">
-            <label class="${css.settingsLabel}" data-id="remixDRTokenValueLabel">Token value</label>
+            <label class="${css.settingsLabel}" data-id="remixDRTokenValueLabel" for="tokenValue">${i18nText('Token value')}</label>
             <input
               type="number"
               min="0"
@@ -495,8 +628,9 @@ class SettingsUI {
               class="form-control ${css.col2}"
               id="tokenValue"
               data-id="dandrTokenValue"
+              data-i18n-aria-label="Token value" aria-label="Token value"
               value="0"
-              title="Enter the trc10 value"
+              data-i18n-title="Enter the trc10 value" title="Enter the trc10 value"
               onmousedown=${(e) => this.handleSpinnerMousedown(e)}
               onkeypress=${(e) => this.validateInputKeyExtend(e, 'tokenValue')}
               oninput=${() => this.validateInputRange('tokenValue')}
@@ -507,7 +641,7 @@ class SettingsUI {
         </div>
       </div>
       <div id="userFeePerWrapper" class="${css.crow}">
-        <label class="${css.settingsLabel}" data-id="remixDRFeePerLabel">User Fee Percentage</label>
+        <label class="${css.settingsLabel}" data-id="remixDRFeePerLabel" for="userFeePer">${i18nText('User Fee Percentage')}</label>
         <div class="${css.gasValueContainer}">
           <input
             type="number"
@@ -517,15 +651,18 @@ class SettingsUI {
             class="form-control ${css.gasNval} ${css.col2}"
             id="userFeePer"
             data-id="dandrFeePerValue"
+            data-i18n-aria-label="User Fee Percentage" aria-label="User Fee Percentage"
             value="100"
-            title="Enter the user fee percentage"
+            data-i18n-title="Enter the user fee percentage" title="Enter the user fee percentage"
             onkeypress=${(e) => this.validateInputKeyExtend(e, 'userFeePer')}
+            oninput=${() => this.validateInputRange('userFeePer')}
             onchange=${() => this.validateValueExtend('userFeePer')}
           >
         </div>
+        <div id="userFeePerError" class="${css.inputError}"></div>
       </div>
       <div id="originEnergyWrapper" class="${css.crow}">
-        <label class="${css.settingsLabel}" data-id="remixDROriginEnergyLabel">Origin Energy Limit</label>
+        <label class="${css.settingsLabel}" data-id="remixDROriginEnergyLabel" for="originEnergy">${i18nText('Origin Energy Limit')}</label>
         <div class="${css.gasValueContainer}">
           <input
             type="number"
@@ -535,12 +672,15 @@ class SettingsUI {
             class="form-control ${css.gasNval} ${css.col2}"
             id="originEnergy"
             data-id="dandrOriginEnergyValue"
+            data-i18n-aria-label="Origin Energy Limit" aria-label="Origin Energy Limit"
             value="10000000"
-            title="Enter the origin energy limit"
+            data-i18n-title="Enter the origin energy limit" title="Enter the origin energy limit"
             onkeypress=${(e) => this.validateInputKeyExtend(e, 'originEnergy')}
+            oninput=${() => this.validateInputRange('originEnergy')}
             onchange=${() => this.validateValueExtend('originEnergy')}
           >
         </div>
+        <div id="originEnergyError" class="${css.inputError}"></div>
       </div>
     `
 
@@ -549,9 +689,9 @@ class SettingsUI {
         <div id="extendwrapper" class="${css.extendWrapper}">
           ${extendEl}
         </div>
-        <p class="${css.extendBtn}" onclick="${() => showExtend()}">
-          <i id="extendbtn" class="fas fa-angle-down"></i>
-        </p>
+        <button type="button" id="extendbtn" class="btn btn-link btn-sm ${css.extendBtn}" aria-expanded="false" aria-controls="extendwrapper" onclick=${() => showExtend()}>
+          ${i18nText('Advanced settings')} <i class="fas fa-angle-down" aria-hidden="true"></i>
+        </button>
       </div>
     `
 
@@ -570,12 +710,10 @@ class SettingsUI {
       var extendBtn = extendWrapperEl.querySelector('#extendbtn')
       var extendWrapper = extendWrapperEl.querySelector('#extendwrapper')
 
-      if (extendBtn.classList) {
-        extendBtn.classList.toggle('fa-angle-up')
-        var down = extendBtn.classList.toggle('fa-angle-down')
-        if (down) $(extendWrapper).hide()
-        else $(extendWrapper).show()
-      }
+      const expanded = extendBtn.getAttribute('aria-expanded') !== 'true'
+      extendBtn.setAttribute('aria-expanded', String(expanded))
+      extendBtn.querySelector('i').className = expanded ? 'fas fa-angle-up' : 'fas fa-angle-down'
+      extendWrapper.style.display = expanded ? 'block' : 'none'
     }
 
     var selectExEnv = environmentEl.querySelector('#selectExEnvOptions')
@@ -583,18 +721,27 @@ class SettingsUI {
 
     this._onContextChanged = (context, silent) => {
       if (this._isDestroyed()) return
+      this.invalidateAccountData()
       this.setFinalContext()
+      this.updateAccountBalances()
     }
     this._registerBlockchainEvent('contextChanged', this._onContextChanged)
 
     this._onNetworkStatus = ({ error, network }) => {
       if (this._isDestroyed()) return
       if (error) {
-        this.netUI.textContent = 'can\'t detect network '
+        this.netUI.replaceChildren(i18nText('Unknown network'))
+        this.invalidateAccountData()
+        this.renderAccountSummary(null, null)
         return
       }
       const networkProvider = this._components.networkModule.getNetworkProvider.bind(this._components.networkModule)
-      this.netUI.textContent = (networkProvider() === 'vm') ? network.name : `${network.name} (${network.id || '-'}) network`
+      const label = (networkProvider() === 'vm') ? network.name : `${network.name} (${network.id || '-'}) network`
+      if (this.netUI.textContent !== label) {
+        this.netUI.textContent = label
+        this.invalidateAccountData()
+        this.updateAccountBalances()
+      }
     }
     this._registerBlockchainEvent('networkStatus', this._onNetworkStatus)
 
@@ -622,7 +769,7 @@ class SettingsUI {
       >
         ${network.name}
       </option>`)
-      addTooltip(yo`<span><b>${network.name}</b> provider added</span>`)
+      addTooltip(yo`<span><b>${network.name}</b> ${i18nText('provider added')}</span>`)
     }
 
     const removeProvider = (name) => {
@@ -630,7 +777,7 @@ class SettingsUI {
       var env = selectExEnv.querySelector(`option[value="${name}"]`)
       if (env) {
         selectExEnv.removeChild(env)
-        addTooltip(yo`<span><b>${name}</b> provider removed</span>`)
+        addTooltip(yo`<span><b>${name}</b> ${i18nText('provider removed')}</span>`)
       }
     }
     this._onProviderAdded = provider => addProvider(provider)
@@ -642,6 +789,7 @@ class SettingsUI {
       if (this._destroyed || !this.el) return
       const provider = selectExEnv.options[selectExEnv.selectedIndex]
       const fork = provider.getAttribute('fork') // can be undefined if connected to an external source (web3 provider / injected)
+      const profile = provider.getAttribute('profile') || 'fast'
       let context = provider.value
       context = context.startsWith('vm') ? 'vm' : context // context has to be 'vm', 'web3' or 'injected'
       if (this.loadedAccountsProvider && this.loadedAccountsProvider !== context) {
@@ -649,7 +797,7 @@ class SettingsUI {
       }
       this.pendingAccountsProvider = context
       this.loadedAccountsProvider = context
-      this.setExecutionContext({ context, fork })
+      this.setExecutionContext({ context, fork, profile })
     }
     selectExEnv.addEventListener('change', this._selectExEnvChangeHandler)
 
@@ -695,21 +843,17 @@ class SettingsUI {
     const thePath = '<path/to/local/folder/for/test/chain>'
 
     return yo`
-      <div class="">
-        Note: To use Geth & https://remix.ethereum.org, configure it to allow requests from Remix:(see <a href="https://geth.ethereum.org/docs/rpc/server" target="_blank" rel="noopener noreferrer">Geth Docs on rpc server</a>)
+      <div class=""> ${i18nText('Note: To use Geth & https://remix.ethereum.org, configure it to allow requests from Remix:(see')} <a href="https://geth.ethereum.org/docs/rpc/server" target="_blank" rel="noopener noreferrer">${i18nText('Geth Docs on rpc server')}</a>)
         <div class="border p-1">geth --http --http.corsdomain https://remix.ethereum.org</div>
-        <br>
-        To run Remix & a local Geth test node, use this command: (see <a href="https://geth.ethereum.org/getting-started/dev-mode" target="_blank" rel="noopener noreferrer">Geth Docs on Dev mode</a>)
+        <br> ${i18nText('To run Remix & a local Geth test node, use this command: (see')} <a href="https://geth.ethereum.org/getting-started/dev-mode" target="_blank" rel="noopener noreferrer">${i18nText('Geth Docs on Dev mode')}</a>)
         <div class="border p-1">geth --http --http.corsdomain="${window.origin}" --http.api web3,eth,debug,personal,net --vmdebug --datadir ${thePath} --dev console</div>
         <br>
         <br>
-        <b>WARNING:</b> It is not safe to use the --http.corsdomain flag with a wildcard: <b>--http.corsdomain *</b>
+        <b>${i18nText('WARNING:')}</b> ${i18nText('It is not safe to use the --http.corsdomain flag with a wildcard:')} <b>--http.corsdomain *</b>
         <br>
-        <br>For more info: <a href="https://remix-ide.readthedocs.io/en/latest/run.html#more-about-web3-provider" target="_blank" rel="noopener noreferrer">Remix Docs on Web3 Provider</a>
+        <br>${i18nText('For more info:')} <a href="https://remix-ide.readthedocs.io/en/latest/run.html#more-about-web3-provider" target="_blank" rel="noopener noreferrer">${i18nText('Remix Docs on Web3 Provider')}</a>
         <br>
-        <br>
-        Web3 Provider Endpoint
-      </div>
+        <br> ${i18nText('Web3 Provider Endpoint')} </div>
     `
   }
 
@@ -720,7 +864,9 @@ class SettingsUI {
   _getProviderDropdownValue () {
     const provider = this.blockchain.getProvider()
     const fork = this.blockchain.getCurrentFork()
-    return provider === 'vm' ? provider + '-' + fork : provider
+    if (provider !== 'vm') return provider
+    const profile = this.blockchain.getCurrentVMProfile ? this.blockchain.getCurrentVMProfile() : 'fast'
+    return profile === 'node-constraints' ? `${provider}-${fork}-node` : provider + '-' + fork
   }
 
   setFinalContext () {
@@ -800,6 +946,7 @@ class SettingsUI {
 
   clearAccountsList () {
     const txOrigin = this.el && this.el.querySelector('#txorigin')
+    this.invalidateAccountData()
     if (txOrigin) txOrigin.innerHTML = ''
     this.loadedAccounts = {}
   }
@@ -813,12 +960,16 @@ class SettingsUI {
     switch (value) {
       case 'injected':
         plusBtn.classList.add(css.disableMouseEvents)
-        plusTitle.title = "Unfortunately it's not possible to create an account using injected TronWeb. Please create the account directly from your provider (i.e TronLink or other of the same type)."
+        plusBtn.setAttribute('aria-disabled', 'true')
+        plusBtn.setAttribute('tabindex', '-1')
+        bindAttribute(plusTitle, 'title', "Unfortunately it's not possible to create an account using injected TronWeb. Please create the account directly from your provider (i.e TronLink or other of the same type).")
 
         break
       case 'vm':
         plusBtn.classList.remove(css.disableMouseEvents)
-        plusTitle.title = 'Create a new account'
+        plusBtn.setAttribute('aria-disabled', 'false')
+        plusBtn.setAttribute('tabindex', '0')
+        bindAttribute(plusTitle, 'title', 'Create a new account')
 
         break
       case 'web3':
@@ -827,7 +978,9 @@ class SettingsUI {
         break
       default: {
         plusBtn.classList.add(css.disableMouseEvents)
-        plusTitle.title = `Unfortunately it's not possible to create an account using an external wallet (${this.selectExEnv.value}).`
+        plusBtn.setAttribute('aria-disabled', 'true')
+        plusBtn.setAttribute('tabindex', '-1')
+        bindAttribute(plusTitle, 'title', uiMessage("Unfortunately it's not possible to create an account using an external wallet ({wallet}).", { wallet: this.selectExEnv.value }))
       }
     }
   }
@@ -844,7 +997,9 @@ class SettingsUI {
     switch (value) {
       case 'injected':
         plusBtn.classList.add(css.disableMouseEvents)
-        plusTitle.title = 'Do not support adding a trc10 token'
+        plusBtn.setAttribute('aria-disabled', 'true')
+        plusBtn.setAttribute('tabindex', '-1')
+        bindAttribute(plusTitle, 'title', 'Do not support adding a trc10 token')
 
         userFeeEl.style.display = 'block'
         originEnergyEl.style.display = 'block'
@@ -852,7 +1007,9 @@ class SettingsUI {
         break
       case 'vm':
         plusBtn.classList.remove(css.disableMouseEvents)
-        plusTitle.title = 'Add a trc10 token'
+        plusBtn.setAttribute('aria-disabled', 'false')
+        plusBtn.setAttribute('tabindex', '0')
+        bindAttribute(plusTitle, 'title', 'Add a trc10 token')
 
         userFeeEl.style.display = 'none'
         originEnergyEl.style.display = 'none'
@@ -860,7 +1017,9 @@ class SettingsUI {
         break
       default: {
         plusBtn.classList.add(css.disableMouseEvents)
-        plusTitle.title = `Unfortunately it's not possible to set TRC10 balance using an external wallet (${this.selectExEnv.value}).`
+        plusBtn.setAttribute('aria-disabled', 'true')
+        plusBtn.setAttribute('tabindex', '-1')
+        bindAttribute(plusTitle, 'title', uiMessage("Unfortunately it's not possible to set TRC10 balance using an external wallet ({wallet}).", { wallet: this.selectExEnv.value }))
 
         userFeeEl.style.display = 'block'
         originEnergyEl.style.display = 'block'
@@ -874,10 +1033,14 @@ class SettingsUI {
     const plusTitle = document.getElementById('remixRunPlusWrapper')
     if (!this._deps.config.get('settings/personal-mode')) {
       plusBtn.classList.add(css.disableMouseEvents)
-      plusTitle.title = 'Creating an account is possible only in Personal mode. Please go to Settings to enable it.'
+      plusBtn.setAttribute('aria-disabled', 'true')
+      plusBtn.setAttribute('tabindex', '-1')
+      bindAttribute(plusTitle, 'title', 'Creating an account is possible only in Personal mode. Please go to Settings to enable it.')
     } else {
       plusBtn.classList.remove(css.disableMouseEvents)
-      plusTitle.title = 'Create a new account'
+      plusBtn.setAttribute('aria-disabled', 'false')
+      plusBtn.setAttribute('tabindex', '0')
+      bindAttribute(plusTitle, 'title', 'Create a new account')
     }
   }
 
@@ -894,9 +1057,9 @@ class SettingsUI {
       },
       (error, address) => {
         if (error) {
-          return addTooltip('Cannot create an account: ' + error)
+          return addTooltip(uiMessage('Cannot create an account: {error}', { error: String(error) }))
         }
-        addTooltip(`account ${remixLib.util.addressToBase58(address)} created`)
+        addTooltip(uiMessage('Account {address} created.', { address: remixLib.util.addressToBase58(address) }))
       }
     )
   }
@@ -931,7 +1094,8 @@ class SettingsUI {
     return {
       provider: this.blockchain.getProvider(),
       network: this.netUI ? this.netUI.innerText : '',
-      account
+      account,
+      walletProvider: this.blockchain.getProvider() === 'injected' ? this.blockchain.web3() : null
     }
   }
 
@@ -939,19 +1103,27 @@ class SettingsUI {
     const txOrigin = this.el.querySelector('#txorigin')
     const currentAccount = txOrigin && txOrigin.selectedOptions[0] ? txOrigin.selectedOptions[0].value : ''
     const currentContext = this.getSignMessageContext(currentAccount)
+    const injected = currentContext.provider === 'injected' && typeof window !== 'undefined'
+      ? walletProviderAdapter.getInjectedWalletProvider(window)
+      : { tronWeb: null }
+    const liveWalletAccount = currentContext.provider === 'injected'
+      ? injected.tronWeb?.defaultAddress?.base58 || ''
+      : currentAccount
     return currentContext.provider === expectedContext.provider &&
       currentContext.network === expectedContext.network &&
-      currentContext.account === expectedContext.account
+      currentContext.account === expectedContext.account &&
+      liveWalletAccount === expectedContext.account &&
+      currentContext.walletProvider === expectedContext.walletProvider
   }
 
   showSignMessageConfirmation (context, message, messageHash, okCb, cancelCb) {
     return modalDialog('Confirm message signature', yo`
       <div>
-        <div><b>Provider</b>: <span>${context.provider}</span></div>
-        <div><b>Network</b>: <span>${context.network || 'Unknown'}</span></div>
-        <div><b>Account</b>: <span>${context.account}</span></div>
-        <div><b>Message</b>: <pre style="white-space: pre-wrap; word-break: break-word;">${message}</pre></div>
-        <div><b>Message hash</b>: <span>${messageHash}</span></div>
+        <div><b>${i18nText('Provider')}</b>: <span>${context.provider}</span></div>
+        <div><b>${i18nText('Network')}</b>: <span>${context.network || i18nText('Unknown')}</span></div>
+        <div><b>${i18nText('Account')}</b>: <span>${context.account}</span></div>
+        <div><b>${i18nText('Message')}</b>: <pre style="white-space: pre-wrap; word-break: break-word;">${message}</pre></div>
+        <div><b>${i18nText('Message hash')}</b>: <span>${messageHash}</span></div>
       </div>
     `, { label: 'Sign', fn: okCb }, { label: 'Cancel', fn: cancelCb })
   }
@@ -959,13 +1131,13 @@ class SettingsUI {
   signMessage () {
     this.blockchain.getAccounts((err, accounts) => {
       if (err) {
-        return addTooltip(`Cannot get account list: ${err}`)
+        return addTooltip(uiMessage('Cannot get account list: {error}', { error: String(err) }))
       }
 
       var signMessageDialog = { title: 'Sign a message', text: 'Enter a message to sign', inputvalue: 'Message to sign' }
       var $txOrigin = this.el.querySelector('#txorigin')
       if (!$txOrigin.selectedOptions[0] && (this.blockchain.isInjectedWeb3() || this.blockchain.isWeb3Provider())) {
-        return addTooltip('Account list is empty, please make sure the current provider is properly connected to remix')
+        return addTooltip(uiMessage('Account list is empty, please make sure the current provider is properly connected to remix'))
       }
 
       var account = $txOrigin.selectedOptions[0].value
@@ -976,19 +1148,25 @@ class SettingsUI {
           const expectedHash = '0x' + hashPersonalMessage(Buffer.from(message)).toString('hex')
           this.showSignMessageConfirmation(context, message, expectedHash, () => {
             if (!this.assertSignMessageContextUnchanged(context)) {
-              return addTooltip('Account, provider, or network changed before signing. Please retry.')
+              return addTooltip(uiMessage('Account, provider, or network changed before signing. Please retry.'))
             }
             this.blockchain.signMessage(message, account, passphrase, (err, msgHash, signedData) => {
               if (err) {
                 return addTooltip(err)
               }
               modal.hide()
-              modalDialogCustom.alert(yo`
-                <div>
-                  <b>hash:</b><br>
+              const result = { algorithm: 'TRON signMessageV2', message, account, network: context.network, hash: msgHash, signature: signedData }
+              modalDialogCustom.alert('Message signed', yo`
+                <div style="overflow-wrap: anywhere;">
+                  <div>TRON signMessageV2</div>
+                  <div><b>${i18nText('Account')}</b>: ${account}</div>
+                  <div><b>${i18nText('Network')}</b>: ${context.network}</div>
+                  <div><b>${i18nText('Message')}</b>: <pre style="white-space: pre-wrap; word-break: break-word;">${message}</pre></div>
+                  <b>${i18nText('hash:')}</b><br>
                   <span id="remixRunSignMsgHash" data-id="settingsRemixRunSignMsgHash">${msgHash}</span>
-                  <br><b>signature:</b><br>
+                  <br><b>${i18nText('signature:')}</b><br>
                   <span id="remixRunSignMsgSignature" data-id="settingsRemixRunSignMsgSignature">${signedData}</span>
+                  <div>${copyToClipboard(() => result, 'Copy signing result (JSON)')}${i18nText('Copy signing result (JSON)')}</div>
                 </div>
               `)
             })
@@ -1031,18 +1209,20 @@ class SettingsUI {
     const callid = this.accountListCallId
     const txOrigin = this.el.querySelector('#txorigin')
     if (!txOrigin) return
-    const provider = this.blockchain.getProvider()
+    const context = this.accountContext()
+    const provider = context.provider
     if (this.pendingAccountsProvider && provider !== this.pendingAccountsProvider) return
     this.pendingAccountsProvider = null
     let accounts = []
     try {
       accounts = await this.blockchain.getAccounts()
-      if (this._isDestroyed()) return
+      if (this._isDestroyed() || !this.sameAccountContext(context)) return
       this.lastAccountListError = null
     } catch (e) {
+      if (this._isDestroyed() || !this.sameAccountContext(context) || this.accountListCallId > callid) return
       const message = `Cannot get account list: ${e}`
       if (message !== this.lastAccountListError) {
-        addTooltip(message)
+        addTooltip(uiMessage('Cannot get account list: {error}', { error: String(e) }))
         this.lastAccountListError = message
       }
       if (provider !== 'vm') {
@@ -1069,12 +1249,14 @@ class SettingsUI {
       this.loadedAccountsProvider = provider
       return
     }
+    let changed = !this.sameAccountContext(this._balanceContext)
     for (const loadedaddress in this.loadedAccounts) {
       if (accounts.indexOf(loadedaddress) === -1) {
         const optionToRemove = txOrigin.querySelector('option[value="' + loadedaddress + '"]')
         if (optionToRemove) {
           txOrigin.removeChild(optionToRemove)
           delete this.loadedAccounts[loadedaddress]
+          changed = true
         }
       }
     }
@@ -1084,9 +1266,14 @@ class SettingsUI {
       if (!this.loadedAccounts[address]) {
         txOrigin.appendChild(yo`<option value="${address}" >${addressBase58}</option>`)
         this.loadedAccounts[address] = 1
+        changed = true
       }
     }
     txOrigin.setAttribute('value', accounts[0])
+    if (changed) {
+      this.invalidateAccountData()
+      this.updateAccountBalances()
+    }
   }
 }
 

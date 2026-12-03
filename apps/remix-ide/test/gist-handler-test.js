@@ -19,7 +19,10 @@
 
 'use strict'
 
+require('@babel/register')({ cache: false, babelrc: false, configFile: false, plugins: ['@babel/plugin-transform-modules-commonjs'], ignore: [/node_modules/], extensions: ['.js'] })
+
 var test = require('tape')
+process.env.TRONIDE_GITHUB_BFF_ORIGIN = 'https://tronide-github-bff.test'
 var GistHandler = require('../src/lib/gist-handler')
 var githubAuth = require('../src/lib/github-auth')
 
@@ -136,7 +139,7 @@ test('GistHandler.loadFromGist writes content, backfills truncated files, and sk
       t.equal(inlineKey && obj[inlineKey].content, INLINE, 'inline file written with its content')
       t.equal(bigKey && obj[bigKey].content, BIG, 'truncated Big.sol backfilled from raw_url')
       t.equal(keyOf('Lost.sol'), undefined, 'unrecoverable Lost.sol is NOT written (no blank file)')
-      t.equal(/Lost\.sol/.test(String(alertMsg)), true, 'an alert names the file that could not be loaded')
+      t.equal(/Lost\.sol/.test(require('../../../libs/remix-ui/i18n/messages').englishMessage(alertMsg)), true, 'an alert names the file that could not be loaded')
       delete global.window
       if (cb) cb()
     }
@@ -191,33 +194,35 @@ test('GistHandler.loadFromGist strips .deps/ files baked into a gist', function 
   handler.loadFromGist({ gist: GID }, fileManager)
 })
 
-// Regression for "all raw gist files fail with a CORS error even with a token configured":
+// Regression for "all raw gist files fail with a CORS error even when connected":
 // gist.githubusercontent.com only allows CORS-simple GETs, so the raw_url backfill must NOT
-// send an Authorization header (that forces an unanswered preflight). The token still goes to
-// api.github.com to lift the rate limit. We stub a configured token via the registry and assert
-// the raw request is sent header-less while the API request carries the token.
+// send the BFF session header (that forces an unanswered preflight). Authenticated gist metadata
+// goes through the BFF, while the raw request remains header-less.
 test('GistHandler.loadFromGist does not send Authorization on raw_url fetches (CORS-simple)', function (t) {
   t.plan(3)
   var GID = 'b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7'
   var BIG = 'contract Big { uint256 b = 2; }'
 
-  githubAuth.setToken('ghp_testtoken1234567890')
+  githubAuth.setSession('opaque_test_session', 'tron-user')
 
-  var apiAuth = 'MISSING'
+  var apiSession = 'MISSING'
   var rawAuth = 'MISSING'
   global.window = {
     fetch: function (url, opts) {
       var u = String(url)
       var headers = (opts && opts.headers) || {}
-      if (u.indexOf('api.github.com/gists/') !== -1) {
-        apiAuth = headers.Authorization
+      var readHeader = function (name) {
+        return headers && typeof headers.get === 'function' ? headers.get(name) : headers[name]
+      }
+      if (u.indexOf('tronide-github-bff.test/api/gists/') !== -1) {
+        apiSession = readHeader('X-TronIDE-Session')
         var payload = JSON.stringify({
           id: GID,
           files: { 'Big.sol': { truncated: true, content: '', raw_url: 'https://gist.githubusercontent.com/raw/' + GID + '/Big.sol' } }
         })
         return Promise.resolve({ ok: true, status: 200, text: function () { return Promise.resolve(payload) } })
       }
-      rawAuth = headers.Authorization
+      rawAuth = readHeader('Authorization')
       return Promise.resolve({ ok: true, status: 200, text: function () { return Promise.resolve(BIG) } })
     }
   }
@@ -226,13 +231,119 @@ test('GistHandler.loadFromGist does not send Authorization on raw_url fetches (C
     captureWorkspaceMutationContext: function () { return { workspace: 'gist-sample', generation: 1 } },
     getProvider: function () { return { lastLoadedGistId: null } },
     setBatchFiles: function (_obj, _ws, _override, cb) {
-      t.equal(apiAuth, 'token ghp_testtoken1234567890', 'api.github.com request carries the token')
+      t.equal(apiSession, 'opaque_test_session', 'BFF gist request carries only the opaque session')
       t.equal(rawAuth, undefined, 'raw_url request sends NO Authorization header (stays CORS-simple)')
       t.equal(_obj && Object.keys(_obj).length, 1, 'truncated file still backfilled from raw_url')
       delete global.window
-      githubAuth.clearToken()
+      githubAuth.clearSession()
       if (cb) cb()
     }
   }
   handler.loadFromGist({ gist: GID }, fileManager)
+})
+
+test('QA233 cancelling a Gist import does not mark it loaded and permits a real retry', function (t) {
+  t.plan(4)
+  t.timeoutAfter(3000)
+  githubAuth.clearSession()
+  const previousWindow = global.window
+  const gist = 'c'.repeat(32)
+  const provider = { lastLoadedGistId: 'previous-gist' }
+  let attempts = 0
+  global.window = { fetch: async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ id: gist, files: { 'A.sol': { content: 'contract A {}' } } }) }) }
+  const handler = new GistHandler({ prompt () {}, alert (_title, message) { t.fail(String(message)) } })
+  const manager = {
+    captureWorkspaceMutationContext: () => ({ workspace: 'fixture', generation: 1 }),
+    getProvider: () => provider,
+    setBatchFiles (files, target, override, callback) {
+      attempts++
+      t.equal(target, 'workspace', 'the real workspace import branch is used')
+      callback(null, attempts > 1)
+      if (attempts === 1) {
+        t.equal(provider.lastLoadedGistId, 'previous-gist', 'Cancel leaves the loaded identity unchanged')
+        handler.loadFromGist({ gist }, manager)
+      } else {
+        t.equal(provider.lastLoadedGistId, gist, 'a later accepted import records the Gist identity')
+        global.window = previousWindow
+      }
+    }
+  }
+  handler.loadFromGist({ gist }, manager)
+})
+
+for (const [status, code, expected] of [
+  [503, 'github_control_overloaded', /temporarily busy.*7 seconds/],
+  [429, 'rate_limited', /limit reached.*7 seconds/],
+  [403, 'github_api_operation_not_allowed', /not supported.*Git panel/]
+]) {
+  test('QA251 actual Gist import retains typed ' + status + ' feedback and permits a fresh retry', async function (t) {
+    t.timeoutAfter(3000)
+    const previousWindow = global.window
+    const gist = 'e'.repeat(32); const alerts = []; let requests = 0; let writes = 0; let recover = false
+    githubAuth.clearSession()
+    global.window = {
+      fetch: async () => {
+        requests++
+        return recover ? Response.json({ files: { 'A.sol': { content: 'contract A {}' } } }) : Response.json({ error: code }, { status, headers: { 'Retry-After': '7' } })
+      }
+    }
+    const handler = new GistHandler({ alert: (_title, message) => alerts.push(message) })
+    const manager = {
+      captureWorkspaceMutationContext: () => ({ workspace: 'qa251', generation: 1 }),
+      getProvider: () => ({}),
+      setBatchFiles (files, _provider, _override, callback) {
+        writes++
+        t.equal(files['/gist-' + gist + '/A.sol'].content, 'contract A {}')
+        callback(null, true)
+      }
+    }
+    try {
+      handler.loadFromGist({ gist }, manager); await handler.pendingLoad
+      t.equal(alerts.length, 1)
+      t.ok(expected.test(require('../../../libs/remix-ui/i18n/messages').englishMessage(alerts[0])), 'authored guidance preserves the specific cause and retry interval')
+      t.equal(requests, 1, 'the failed read is not silently replayed')
+      t.equal(writes, 0, 'a failed Gist response cannot write files')
+      recover = true
+      handler.loadFromGist({ gist }, manager); await handler.pendingLoad
+      t.equal(requests, 2); t.equal(writes, 1); t.equal(alerts.length, 1)
+    } catch (error) { t.error(error) } finally { global.window = previousWindow; t.end() }
+  })
+}
+
+for (const mode of ['expired-public', 'valid-denied', 'reconnected']) test('QA207 real Gist/BFF read path: ' + mode, function (t) {
+  t.timeoutAfter(3000)
+  const previousWindow = global.window
+  const calls = []
+  const gist = 'd'.repeat(32)
+  const finish = () => { githubAuth.clearSession(); global.window = previousWindow; t.end() }
+  githubAuth.setSession('synthetic-expired', 'fixture')
+  global.window = {
+    fetch: async (url, options) => {
+      calls.push({ url, options })
+      if (url.includes('tronide-github-bff.test')) {
+        if (mode === 'reconnected') githubAuth.setSession('synthetic-replacement', 'other')
+        return Response.json({ error: mode === 'valid-denied' ? 'forbidden' : 'invalid_session' }, { status: mode === 'valid-denied' ? 403 : 401 })
+      }
+      return Response.json({ files: { 'Public.sol': { content: 'contract Public {}' } } })
+    }
+  }
+  const handler = new GistHandler({ prompt () {}, alert (_title, message) {
+    t.notEqual(mode, 'expired-public', 'public expiry recovers in one user action: ' + message)
+    t.equal(calls.length, 1, 'denial or replacement never sends an anonymous request')
+    t.equal(githubAuth.getSession(), mode === 'reconnected' ? 'synthetic-replacement' : 'synthetic-expired')
+    finish()
+  } })
+  handler.loadFromGist({ gist }, {
+    captureWorkspaceMutationContext: () => ({ workspace: 'qa207', generation: 1 }),
+    getProvider: () => ({}),
+    setBatchFiles (files, _provider, _override, callback) {
+      t.equal(mode, 'expired-public')
+      t.equal(calls.length, 2, 'one BFF GET and exactly one anonymous GET')
+      t.ok(calls[1].url.startsWith('https://api.github.com/gists/'))
+      t.deepEqual(calls[1].options.headers, { Accept: 'application/vnd.github+json' })
+      t.equal(githubAuth.getSession(), '')
+      t.equal(files['/gist-' + gist + '/Public.sol'].content, 'contract Public {}')
+      callback(null, true); finish()
+    }
+  })
 })

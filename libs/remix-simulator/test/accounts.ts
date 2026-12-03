@@ -62,6 +62,25 @@ describe('Accounts', () => {
   })
 
   describe('setTRC10Balance', () => {
+    it('uses one canonical numeric token key for a zero-padded token id', async () => {
+      const accounts: string[] = await web3.eth.getAccounts()
+      for (const [id, balance] of [['1000009', '0'], ['01000009', '5']]) {
+        await new Promise<void>((resolve, reject) => {
+          provider.Accounts.setTRC10Balance(accounts[0], id, balance, error => error ? reject(error) : resolve())
+        })
+      }
+      const account: any = await new Promise((resolve, reject) => provider.Accounts.getAccount(accounts[0], (error, value) => error ? reject(error) : resolve(value)))
+      assert.equal(account.asset['1000009'].toString(10), '5')
+      assert.equal(Object.hasOwn(account.asset, '01000009'), false)
+      const receipt = await web3.eth.sendTransaction({ from: accounts[0], to: accounts[1], data: '0x', value: '0', gas: 3000000, tokenId: '1000009', tokenValue: '1' } as any)
+      assert.ok(receipt.status)
+    })
+
+    it('explains a positive token value without a token id before executing', async () => {
+      const accounts: string[] = await web3.eth.getAccounts()
+      await assert.rejects(web3.eth.sendTransaction({ from: accounts[0], to: accounts[1], data: '0x', value: '0', gas: 3000000, tokenId: '0', tokenValue: '1' } as any), /Enter a valid Token ID when Token value is greater than 0/)
+    })
+
     it('should reject token ids below the TRC10 minimum', async () => {
       const accounts: string[] = await web3.eth.getAccounts()
 

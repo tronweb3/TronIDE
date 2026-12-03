@@ -1,0 +1,289 @@
+[
+  {
+    "id": "reset_password",
+    "ticket": "294",
+    "path": "reset_password.json",
+    "content": "{\"reset_password\": \"重置密码\"}",
+    "expected": "allow"
+  },
+  {
+    "id": "new_password",
+    "ticket": "294",
+    "path": "new_password.json",
+    "content": "{\"new_password\": \"新密码\"}",
+    "expected": "allow"
+  },
+  {
+    "id": "confirm_password",
+    "ticket": "294",
+    "path": "confirm_password.json",
+    "content": "{\"confirm_password\": \"确认密码\"}",
+    "expected": "allow"
+  },
+  {
+    "id": "MYSQL_RANDOM_ROOT_PASSWORD",
+    "ticket": "294",
+    "path": "mysql_random_root_password.yml",
+    "content": "services:\n  db:\n    environment:\n      MYSQL_RANDOM_ROOT_PASSWORD: \"yes\"",
+    "expected": "allow"
+  },
+  {
+    "id": "MARIADB_ALLOW_EMPTY_ROOT_PASSWORD",
+    "ticket": "294",
+    "path": "mariadb_allow_empty_root_password.yml",
+    "content": "services:\n  db:\n    environment:\n      MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: \"yes\"",
+    "expected": "allow"
+  },
+  {
+    "id": "REQUIRE_PASSWORD",
+    "ticket": "294",
+    "path": "require_password.yml",
+    "content": "services:\n  db:\n    environment:\n      REQUIRE_PASSWORD: true",
+    "expected": "allow"
+  },
+  {
+    "id": "changePassword",
+    "ticket": "294",
+    "path": "routes.js",
+    "content": "const routes = { changePassword: '/account/password' };",
+    "expected": "allow"
+  },
+  {
+    "id": "DB_PASSWORD_PROD-bare",
+    "ticket": "298",
+    "path": "db_password_prod-bare.yml",
+    "content": "DB_PASSWORD_PROD: QaLiteral2026",
+    "expected": "block"
+  },
+  {
+    "id": "DB_PASSWORD_PROD-quoted",
+    "ticket": "298",
+    "path": "db_password_prod-quoted.yml",
+    "content": "DB_PASSWORD_PROD: \"QaLiteral2026\"",
+    "expected": "block"
+  },
+  {
+    "id": "DB_PASSWORD_PROD-list",
+    "ticket": "298",
+    "path": "db_password_prod-list.yml",
+    "content": "- DB_PASSWORD_PROD=QaLiteral2026",
+    "expected": "block"
+  },
+  {
+    "id": "DB_PASSWORD_PROD-reference",
+    "ticket": "298",
+    "path": "db_password_prod-reference.yml",
+    "content": "DB_PASSWORD_PROD: ${DB_PASSWORD_PROD}",
+    "expected": "allow"
+  },
+  {
+    "id": "DB_PASSWORD_STAGING-bare",
+    "ticket": "298",
+    "path": "db_password_staging-bare.yml",
+    "content": "DB_PASSWORD_STAGING: QaLiteral2026",
+    "expected": "block"
+  },
+  {
+    "id": "DB_PASSWORD_STAGING-quoted",
+    "ticket": "298",
+    "path": "db_password_staging-quoted.yml",
+    "content": "DB_PASSWORD_STAGING: \"QaLiteral2026\"",
+    "expected": "block"
+  },
+  {
+    "id": "DB_PASSWORD_STAGING-list",
+    "ticket": "298",
+    "path": "db_password_staging-list.yml",
+    "content": "- DB_PASSWORD_STAGING=QaLiteral2026",
+    "expected": "block"
+  },
+  {
+    "id": "DB_PASSWORD_STAGING-reference",
+    "ticket": "298",
+    "path": "db_password_staging-reference.yml",
+    "content": "DB_PASSWORD_STAGING: ${DB_PASSWORD_STAGING}",
+    "expected": "allow"
+  },
+  {
+    "id": "ADMIN_PASSWORD_DEV-bare",
+    "ticket": "298",
+    "path": "admin_password_dev-bare.yml",
+    "content": "ADMIN_PASSWORD_DEV: QaLiteral2026",
+    "expected": "block"
+  },
+  {
+    "id": "ADMIN_PASSWORD_DEV-quoted",
+    "ticket": "298",
+    "path": "admin_password_dev-quoted.yml",
+    "content": "ADMIN_PASSWORD_DEV: \"QaLiteral2026\"",
+    "expected": "block"
+  },
+  {
+    "id": "ADMIN_PASSWORD_DEV-list",
+    "ticket": "298",
+    "path": "admin_password_dev-list.yml",
+    "content": "- ADMIN_PASSWORD_DEV=QaLiteral2026",
+    "expected": "block"
+  },
+  {
+    "id": "ADMIN_PASSWORD_DEV-reference",
+    "ticket": "298",
+    "path": "admin_password_dev-reference.yml",
+    "content": "ADMIN_PASSWORD_DEV: ${ADMIN_PASSWORD_DEV}",
+    "expected": "allow"
+  },
+  {
+    "id": "POSTGRES_PASSWORD_TEST-bare",
+    "ticket": "298",
+    "path": "postgres_password_test-bare.yml",
+    "content": "POSTGRES_PASSWORD_TEST: QaLiteral2026",
+    "expected": "block"
+  },
+  {
+    "id": "POSTGRES_PASSWORD_TEST-quoted",
+    "ticket": "298",
+    "path": "postgres_password_test-quoted.yml",
+    "content": "POSTGRES_PASSWORD_TEST: \"QaLiteral2026\"",
+    "expected": "block"
+  },
+  {
+    "id": "POSTGRES_PASSWORD_TEST-list",
+    "ticket": "298",
+    "path": "postgres_password_test-list.yml",
+    "content": "- POSTGRES_PASSWORD_TEST=QaLiteral2026",
+    "expected": "block"
+  },
+  {
+    "id": "POSTGRES_PASSWORD_TEST-reference",
+    "ticket": "298",
+    "path": "postgres_password_test-reference.yml",
+    "content": "POSTGRES_PASSWORD_TEST: ${POSTGRES_PASSWORD_TEST}",
+    "expected": "allow"
+  },
+  {
+    "id": "DB_PASSWORD_1-bare",
+    "ticket": "298",
+    "path": "db_password_1-bare.yml",
+    "content": "DB_PASSWORD_1: QaLiteral2026",
+    "expected": "block"
+  },
+  {
+    "id": "DB_PASSWORD_1-quoted",
+    "ticket": "298",
+    "path": "db_password_1-quoted.yml",
+    "content": "DB_PASSWORD_1: \"QaLiteral2026\"",
+    "expected": "block"
+  },
+  {
+    "id": "DB_PASSWORD_1-list",
+    "ticket": "298",
+    "path": "db_password_1-list.yml",
+    "content": "- DB_PASSWORD_1=QaLiteral2026",
+    "expected": "block"
+  },
+  {
+    "id": "DB_PASSWORD_1-reference",
+    "ticket": "298",
+    "path": "db_password_1-reference.yml",
+    "content": "DB_PASSWORD_1: ${DB_PASSWORD_1}",
+    "expected": "allow"
+  },
+  {
+    "id": "REDIS_PASSWORD_PRIMARY-bare",
+    "ticket": "298",
+    "path": "redis_password_primary-bare.yml",
+    "content": "REDIS_PASSWORD_PRIMARY: QaLiteral2026",
+    "expected": "block"
+  },
+  {
+    "id": "REDIS_PASSWORD_PRIMARY-quoted",
+    "ticket": "298",
+    "path": "redis_password_primary-quoted.yml",
+    "content": "REDIS_PASSWORD_PRIMARY: \"QaLiteral2026\"",
+    "expected": "block"
+  },
+  {
+    "id": "REDIS_PASSWORD_PRIMARY-list",
+    "ticket": "298",
+    "path": "redis_password_primary-list.yml",
+    "content": "- REDIS_PASSWORD_PRIMARY=QaLiteral2026",
+    "expected": "block"
+  },
+  {
+    "id": "REDIS_PASSWORD_PRIMARY-reference",
+    "ticket": "298",
+    "path": "redis_password_primary-reference.yml",
+    "content": "REDIS_PASSWORD_PRIMARY: ${REDIS_PASSWORD_PRIMARY}",
+    "expected": "allow"
+  },
+  {
+    "id": "suffix-option",
+    "ticket": "298",
+    "path": "deploy.sh",
+    "content": "tool --db-password-prod=QaLiteral2026",
+    "expected": "review"
+  },
+  {
+    "id": "suffix-option-reference",
+    "ticket": "298",
+    "path": "deploy-reference.sh",
+    "content": "tool --db-password-prod=\"$DB_PASSWORD_PROD\"",
+    "expected": "allow"
+  },
+  {
+    "id": "suffix-env",
+    "ticket": "298",
+    "path": "env.yaml",
+    "content": "env:\n  - name: DB_PASSWORD_PROD\n    value: QaLiteral2026",
+    "expected": "block"
+  },
+  {
+    "id": "ordinary-password",
+    "ticket": "control",
+    "path": "database.yml",
+    "content": "MYSQL_ROOT_PASSWORD: QaLiteral2026",
+    "expected": "block"
+  },
+  {
+    "id": "pgpassword",
+    "ticket": "control",
+    "path": "pg.sh",
+    "content": "PGPASSWORD=QaLiteral2026 psql -h db -U app -c \"select 1\"",
+    "expected": "block"
+  },
+  {
+    "id": "db-pass",
+    "ticket": "control",
+    "path": "pass.yml",
+    "content": "DB_PASS: QaLiteral2026",
+    "expected": "block"
+  },
+  {
+    "id": "k8s-env",
+    "ticket": "control",
+    "path": "k8s.yaml",
+    "content": "env:\n  - name: MYSQL_ROOT_PASSWORD\n    value: QaLiteral2026",
+    "expected": "block"
+  },
+  {
+    "id": "metadata",
+    "ticket": "control",
+    "path": "metadata.yml",
+    "content": "MYSQL_ROOT_PASSWORD_FILE: /run/secrets/root\nPASSWORD_MIN_LENGTH: 8",
+    "expected": "allow"
+  },
+  {
+    "id": "pg-reference",
+    "ticket": "control",
+    "path": "pg-reference.sh",
+    "content": "PGPASSWORD=\"$PGPASSWORD\" psql -h db -U app",
+    "expected": "allow"
+  },
+  {
+    "id": "k8s-reference",
+    "ticket": "control",
+    "path": "ref.yaml",
+    "content": "env:\n  - name: MYSQL_ROOT_PASSWORD\n    valueFrom:\n      secretKeyRef:\n        name: database\n        key: password",
+    "expected": "allow"
+  }
+]

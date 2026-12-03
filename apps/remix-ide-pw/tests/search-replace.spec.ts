@@ -14,6 +14,7 @@ async function bootstrap (page: Page) {
 async function openSearch (page: Page) {
   await page.locator('[data-id="verticalIconsKindglobalSearch"]').click()
   await page.locator('[data-id="globalSearchInput"]').waitFor({ state: 'visible', timeout: 10_000 })
+  await expect(page.locator('[data-id="sidePanelSwapitTitle"]')).toHaveText('Search in Files')
 }
 
 async function runSearch (page: Page, term: string) {
@@ -24,9 +25,22 @@ async function runSearch (page: Page, term: string) {
 }
 
 test.describe('Workspace search & replace', () => {
+  test('TC-SR-006 @gate: switching directly from Git keeps the Search in Files header', async ({ page }) => {
+    await bootstrap(page)
+    await page.locator('#icon-panel div[plugin="gitPanel"]').click()
+    await page.locator('[data-id="verticalIconsKindglobalSearch"]').click()
+    await expect(page.locator('[data-id="globalSearchInput"]')).toBeVisible({ timeout: 10_000 })
+    await expect(page.locator('[data-id="sidePanelSwapitTitle"]')).toHaveText('Search in Files')
+  })
+
   test('TC-SR-003: invalid regex shows an error and disables Apply', async ({ page }) => {
     await bootstrap(page)
     await openSearch(page)
+
+    // Establish a valid result first so an invalid follow-up cannot keep stale
+    // rows while claiming they belong to the broken expression.
+    await runSearch(page, 'retrieve')
+    await expect(page.locator('[data-id="globalSearchResultItem"]').first()).toBeVisible({ timeout: 15_000 })
 
     // Enable regex mode and type a catastrophically invalid pattern.
     await page.locator('button[title="Use Regular Expression"]').click()
@@ -34,6 +48,9 @@ test.describe('Workspace search & replace', () => {
 
     // The panel reports the regex error and does not freeze.
     await expect(page.locator('[data-id="globalSearchPanel"]')).toContainText(/Regex error/i, { timeout: 10_000 })
+    await expect(page.locator('[data-id="globalSearchMeta"]')).toContainText('Search paused')
+    await expect(page.locator('[data-id="globalSearchResultItem"]')).toHaveCount(0)
+    await expect(page.locator('[data-id="globalSearchPanel"]')).toContainText('Previous results were cleared')
 
     // In replace mode, Apply must be disabled while the query is invalid.
     await page.locator('[data-id="globalSearchToggleReplace"]').click()
@@ -174,7 +191,8 @@ test.describe('Workspace search & replace', () => {
     // A successful search records history.
     await runSearch(page, 'retrieve')
     await expect(page.locator('[data-id="globalSearchResultItem"]').first()).toBeVisible({ timeout: 15_000 })
-    const stored = await page.evaluate(() => window.localStorage.getItem('tronide.globalSearch.history'))
+    const historyKey = await page.locator('select[data-id="workspacesSelect"]').inputValue().then(workspace => 'tronide.globalSearch.history.workspace.' + encodeURIComponent(workspace))
+    const stored = await page.evaluate(key => window.localStorage.getItem(key), historyKey)
     expect(stored).toContain('retrieve')
 
     // Clearing the input reveals the history list with the term.
@@ -185,10 +203,10 @@ test.describe('Workspace search & replace', () => {
     // Clear search history empties the list and the persisted store (the key
     // is removed → getItem returns null, or an empty array).
     await history.getByText('Clear search history').click()
-    await expect.poll(() => page.evaluate(() => {
-      const v = window.localStorage.getItem('tronide.globalSearch.history')
+    await expect.poll(() => page.evaluate(key => {
+      const v = window.localStorage.getItem(key)
       return v === null ? 'EMPTY' : (v === '[]' ? 'EMPTY' : v)
-    })).toBe('EMPTY')
+    }, historyKey)).toBe('EMPTY')
 
     // Disabled localStorage must not throw: stub it and run a search.
     await page.evaluate(() => {
@@ -200,5 +218,6 @@ test.describe('Workspace search & replace', () => {
     await runSearch(page, 'pragma')
     await expect(page.locator('[data-id="globalSearchResultItem"]').first()).toBeVisible({ timeout: 15_000 })
     expect(pageErrors).toEqual([])
+    expect(await page.evaluate(key => window.localStorage.getItem(key), historyKey)).toBeNull()
   })
 })

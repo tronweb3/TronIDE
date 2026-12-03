@@ -19,7 +19,9 @@
 
 import * as packageJson from '../../../../../package.json'
 import { basicLogo } from '../ui/svgLogo'
-var yo = require('yo-yo')
+const { isUiMessage } = require('../../../../../libs/remix-ui/i18n/runtime')
+const { isBuiltinPanel } = require('../../../../../libs/remix-ui/i18n/builtin-panels')
+const { html: yo, i18nText, bindAttribute } = require('../../../../../libs/remix-ui/i18n/dom')
 var csjs = require('csjs-inject')
 var helper = require('../../lib/helper')
 const globalRegistry = require('../../global/registry')
@@ -90,14 +92,22 @@ export class VerticalIcons extends Plugin {
       <div
         class="${css.icon} m-2"
         onclick="${() => { this.toggle(name) }}"
+        onkeydown="${(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); this.toggle(name) } }}"
         plugin="${name}"
         title="${title}"
+        role="button"
+        tabindex="0"
+        aria-label="${title}"
         oncontextmenu="${(e) => this.itemContextMenu(e, name, documentation)}"
         data-id="verticalIconsKind${name}"
         id="verticalIconsKind${name}"
       >
-        <img class="image" src="${icon}" alt="${name}" />
+        <img class="image" src="${icon}" alt="" aria-hidden="true" />
       </div>`
+    if (isBuiltinPanel(name)) {
+      bindAttribute(this.icons[name], 'title', title)
+      bindAttribute(this.icons[name], 'aria-label', title)
+    }
     this.iconKind[kind || 'none'].appendChild(this.icons[name])
   }
 
@@ -167,13 +177,15 @@ export class VerticalIcons extends Plugin {
     } else type = helper.checkSpecialChars(status.type) ? '' : status.type
     const title = helper.checkSpecialChars(status.title) ? '' : status.title
 
-    el.appendChild(yo`<i
+    const badge = yo`<i
       title="${title}"
       class="${this.resolveClasses(key, type)}"
       aria-hidden="true"
     >
     ${text}
-    </i>`)
+    </i>`
+    if (isBuiltinPanel(name) && isUiMessage(status.titleMessage)) bindAttribute(badge, 'title', status.titleMessage)
+    el.appendChild(badge)
 
     el.classList.add(`${css.icon}`)
   }
@@ -287,8 +299,8 @@ export class VerticalIcons extends Plugin {
   }
 
   render () {
-    const aiAssistant = yo`<div id='aiAssistantIcons' onclick="${this.aiAssistantClick.bind(this)}" class="m-2 ${css.iconAi}" title="AI Assistant" data-id="verticalIconsAiAssistantIcons" id="verticalIconsAiAssistantIcons">
-        <img src="assets/img/aiAssistant.png"/>
+    const aiAssistant = yo`<div id='aiAssistantIcons' onclick="${this.aiAssistantClick.bind(this)}" onkeydown="${(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); this.aiAssistantClick() } }}" class="m-2 ${css.iconAi}" data-i18n-title="AI Assistant" title="AI Assistant" role="button" tabindex="0" data-i18n-aria-label="Toggle AI Assistant" aria-label="Toggle AI Assistant" data-id="verticalIconsAiAssistantIcons">
+        <img src="assets/img/aiAssistant.png" alt="" aria-hidden="true"/>
     </div>`
 
     this.iconKind.fileexplorer = yo`<div id='fileExplorerIcons' data-id="verticalIconsFileExplorerIcons"></div>`

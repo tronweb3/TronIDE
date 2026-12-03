@@ -1,0 +1,642 @@
+[
+  {
+    "ticket": "294",
+    "id": "rails-label",
+    "path": "en.yml",
+    "content": "en:\n  new_password: \"New password\"",
+    "expected": "allow"
+  },
+  {
+    "ticket": "294",
+    "id": "properties-label",
+    "path": "messages.properties",
+    "content": "login.forgot_password=Forgot password?",
+    "expected": "allow"
+  },
+  {
+    "ticket": "294",
+    "id": "old-label",
+    "path": "old-label.json",
+    "content": "{\"old_password\": \"Old password\"}",
+    "expected": "allow"
+  },
+  {
+    "ticket": "294",
+    "id": "show-label",
+    "path": "show-label.json",
+    "content": "{\"show_password\": \"Show password\"}",
+    "expected": "allow"
+  },
+  {
+    "ticket": "294",
+    "id": "enable-flag",
+    "path": "enable.yml",
+    "content": "ENABLE_PASSWORD: false",
+    "expected": "allow"
+  },
+  {
+    "ticket": "294",
+    "id": "reset-action",
+    "path": "actions.js",
+    "content": "const RESET_PASSWORD = 'auth/RESET_PASSWORD';",
+    "expected": "allow"
+  },
+  {
+    "ticket": "294",
+    "id": "reset-url",
+    "path": "reset-url.json",
+    "content": "{\"password_reset_url\": \"/account/reset-password\"}",
+    "expected": "allow"
+  },
+  {
+    "ticket": "294",
+    "id": "camel-reset-url",
+    "path": "camel-reset-url.json",
+    "content": "{\"resetPasswordUrl\": \"/account/reset-password\"}",
+    "expected": "allow"
+  },
+  {
+    "ticket": "294",
+    "id": "hash-algorithm",
+    "path": "algorithm.yml",
+    "content": "password_hash_algorithm: bcrypt",
+    "expected": "allow"
+  },
+  {
+    "ticket": "294",
+    "id": "expiry-days",
+    "path": "expiry.yml",
+    "content": "PASSWORD_EXPIRY_DAYS: 90",
+    "expected": "allow"
+  },
+  {
+    "ticket": "294",
+    "id": "secret-reference",
+    "path": "secret-ref.json",
+    "content": "{\"passwordSecretRef\": \"db-password-secret\"}",
+    "expected": "allow"
+  },
+  {
+    "ticket": "control",
+    "id": "gitlab-script-reference",
+    "path": ".gitlab-ci-script.yml",
+    "content": "job:\n  script:\n    - PGPASSWORD=\"$DB_PASSWORD\" psql -h db",
+    "expected": "allow"
+  },
+  {
+    "ticket": "control",
+    "id": "travis-script-reference",
+    "path": ".travis-script.yml",
+    "content": "script:\n  - PGPASSWORD=\"$DB_PASSWORD\" psql -h db",
+    "expected": "allow"
+  },
+  {
+    "ticket": "298",
+    "id": "k8s-reference",
+    "path": "env-reference.yml",
+    "content": "env:\n  - name: DB_PASSWORD\n    value: $(DB_PASSWORD)",
+    "expected": "allow"
+  },
+  {
+    "ticket": "298",
+    "id": "helm-reference",
+    "path": "helm-reference.yaml",
+    "content": "env:\n  - name: DB_PASSWORD\n    value: \"{{ .Values.db.password }}\"",
+    "expected": "allow"
+  },
+  {
+    "ticket": "298",
+    "id": "ask-vault-flag",
+    "path": "ansible.cfg",
+    "content": "ask_vault_pass = False",
+    "expected": "allow"
+  },
+  {
+    "ticket": "298",
+    "id": "ask-vault-option",
+    "path": "ansible.sh",
+    "content": "ansible-playbook --ask-vault-pass play.yml",
+    "expected": "allow"
+  },
+  {
+    "ticket": "298",
+    "id": "first-pass",
+    "path": "first.yml",
+    "content": "first_pass: true",
+    "expected": "allow"
+  },
+  {
+    "ticket": "298",
+    "id": "exit-pass",
+    "path": "exit.sh",
+    "content": "EXIT_PASS=0",
+    "expected": "allow"
+  },
+  {
+    "ticket": "300",
+    "id": "container-0",
+    "path": "container-0.sh",
+    "content": "docker compose run --rm db mysql -u root -pQaLiteral2026",
+    "expected": "review"
+  },
+  {
+    "ticket": "control",
+    "id": "container-reference-0",
+    "path": "container-reference-0.sh",
+    "content": "docker compose run --rm db mysql -u root -p\"$DB_PASSWORD\"",
+    "expected": "allow"
+  },
+  {
+    "ticket": "300",
+    "id": "container-1",
+    "path": "container-1.sh",
+    "content": "docker compose -f prod.yml run --rm db mysql -u root -pQaLiteral2026",
+    "expected": "review"
+  },
+  {
+    "ticket": "control",
+    "id": "container-reference-1",
+    "path": "container-reference-1.sh",
+    "content": "docker compose -f prod.yml run --rm db mysql -u root -p\"$DB_PASSWORD\"",
+    "expected": "allow"
+  },
+  {
+    "ticket": "300",
+    "id": "container-2",
+    "path": "container-2.sh",
+    "content": "docker run --rm -it mysql:8 mysql -h db -pQaLiteral2026",
+    "expected": "review"
+  },
+  {
+    "ticket": "control",
+    "id": "container-reference-2",
+    "path": "container-reference-2.sh",
+    "content": "docker run --rm -it mysql:8 mysql -h db -p\"$DB_PASSWORD\"",
+    "expected": "allow"
+  },
+  {
+    "ticket": "300",
+    "id": "container-3",
+    "path": "container-3.sh",
+    "content": "podman run --rm -it mysql:8 mysql -h db -pQaLiteral2026",
+    "expected": "review"
+  },
+  {
+    "ticket": "control",
+    "id": "container-reference-3",
+    "path": "container-reference-3.sh",
+    "content": "podman run --rm -it mysql:8 mysql -h db -p\"$DB_PASSWORD\"",
+    "expected": "allow"
+  },
+  {
+    "ticket": "300",
+    "id": "yaml-helm",
+    "path": "broken-helm.yaml",
+    "content": "{{- if .Values.enabled }}\nenv:\n  - name: DB_PASSWORD\n    value: \"QaLiteral2026\"\n{{- end }}",
+    "expected": "block"
+  },
+  {
+    "ticket": "control",
+    "id": "yaml-reference-helm",
+    "path": "reference-helm.yaml",
+    "content": "{{- if .Values.enabled }}\nenv:\n  - name: DB_PASSWORD\n    valueFrom:\n      secretKeyRef:\n        name: db\n        key: password\n{{- end }}",
+    "expected": "allow"
+  },
+  {
+    "ticket": "300",
+    "id": "yaml-duplicate",
+    "path": "broken-duplicate.yaml",
+    "content": "app: one\napp: two\nenv:\n  - name: DB_PASSWORD\n    value: \"QaLiteral2026\"",
+    "expected": "block"
+  },
+  {
+    "ticket": "control",
+    "id": "yaml-reference-duplicate",
+    "path": "reference-duplicate.yaml",
+    "content": "app: one\napp: two\nenv:\n  - name: DB_PASSWORD\n    valueFrom:\n      secretKeyRef:\n        name: db\n        key: password",
+    "expected": "allow"
+  },
+  {
+    "ticket": "300",
+    "id": "yaml-ref-tag",
+    "path": "broken-ref-tag.yaml",
+    "content": "meta: !Ref Db\nenv:\n  - name: DB_PASSWORD\n    value: \"QaLiteral2026\"",
+    "expected": "block"
+  },
+  {
+    "ticket": "control",
+    "id": "yaml-reference-ref-tag",
+    "path": "reference-ref-tag.yaml",
+    "content": "meta: !Ref Db\nenv:\n  - name: DB_PASSWORD\n    valueFrom:\n      secretKeyRef:\n        name: db\n        key: password",
+    "expected": "allow"
+  },
+  {
+    "ticket": "300",
+    "id": "yaml-reference-tag",
+    "path": "broken-reference-tag.yaml",
+    "content": "meta: !reference [some, key]\nenv:\n  - name: DB_PASSWORD\n    value: \"QaLiteral2026\"",
+    "expected": "block"
+  },
+  {
+    "ticket": "control",
+    "id": "yaml-reference-reference-tag",
+    "path": "reference-reference-tag.yaml",
+    "content": "meta: !reference [some, key]\nenv:\n  - name: DB_PASSWORD\n    valueFrom:\n      secretKeyRef:\n        name: db\n        key: password",
+    "expected": "allow"
+  },
+  {
+    "ticket": "300",
+    "id": "yaml-vault-tag",
+    "path": "broken-vault-tag.yaml",
+    "content": "meta: !vault |\n  ignored-placeholder\nenv:\n  - name: DB_PASSWORD\n    value: \"QaLiteral2026\"",
+    "expected": "block"
+  },
+  {
+    "ticket": "control",
+    "id": "yaml-reference-vault-tag",
+    "path": "reference-vault-tag.yaml",
+    "content": "meta: !vault |\n  ignored-placeholder\nenv:\n  - name: DB_PASSWORD\n    valueFrom:\n      secretKeyRef:\n        name: db\n        key: password",
+    "expected": "allow"
+  },
+  {
+    "ticket": "control",
+    "id": "hyphen-compose",
+    "path": "hyphen.sh",
+    "content": "docker-compose run --rm db mysql -pQaLiteral2026",
+    "expected": "review"
+  },
+  {
+    "ticket": "control",
+    "id": "exec-compose",
+    "path": "exec.sh",
+    "content": "docker compose exec db mysql -pQaLiteral2026",
+    "expected": "review"
+  },
+  {
+    "ticket": "control",
+    "id": "plain-env",
+    "path": "plain.yaml",
+    "content": "env:\n  - name: DB_PASSWORD\n    value: \"QaLiteral2026\"",
+    "expected": "block"
+  },
+  {
+    "ticket": "control",
+    "id": "direct-password",
+    "path": "direct.yaml",
+    "content": "DB_PASSWORD: QaLiteral2026",
+    "expected": "block"
+  },
+  {
+    "ticket": "control",
+    "id": "suffix-password",
+    "path": "suffix.yaml",
+    "content": "DB_PASSWORD_PROD: QaLiteral2026",
+    "expected": "block"
+  },
+  {
+    "ticket": "control",
+    "id": "simple-reference",
+    "path": "simple.yaml",
+    "content": "env:\n  - name: DB_PASSWORD\n    value: \"${DB_PASSWORD}\"",
+    "expected": "allow"
+  },
+  {
+    "ticket": "control",
+    "id": "json-label",
+    "path": "json-label.json",
+    "content": "{\"new_password\": \"New password\"}",
+    "expected": "allow"
+  },
+  {
+    "ticket": "control",
+    "id": "public-port",
+    "path": "port.sh",
+    "content": "docker run -p 8080:80 nginx:alpine",
+    "expected": "allow"
+  },
+  {
+    "ticket": "298",
+    "id": "gitlab-before-reference",
+    "path": ".gitlab-ci.yml",
+    "content": "job:\n  before_script:\n    - PGPASSWORD=\"$DB_PASSWORD\" psql -h db",
+    "expected": "allow"
+  },
+  {
+    "ticket": "298",
+    "id": "travis-before-reference",
+    "path": ".travis.yml",
+    "content": "before_install:\n  - PGPASSWORD=\"$DB_PASSWORD\" psql -h db",
+    "expected": "allow"
+  },
+  {
+    "ticket": "298",
+    "id": "ci-raw-reference",
+    "path": "ci-command.yml",
+    "content": "PGPASSWORD=\"$DB_PASSWORD\" psql -h db",
+    "expected": "allow"
+  },
+  {
+    "ticket": "294",
+    "id": "metadata-collision",
+    "path": "auth-settings.yml",
+    "content": "password_reset_timeout: 3600\npassword_reset_secret_key: qaReviewFixture2026",
+    "expected": "block",
+    "batch": "nov18"
+  },
+  {
+    "ticket": "294",
+    "id": "localized-label",
+    "path": "zh-trace.properties",
+    "content": "login.forgot_password=忘记密码？",
+    "expected": "allow",
+    "batch": "nov18"
+  },
+  {
+    "ticket": "294",
+    "id": "cloudformation",
+    "path": "template.yml",
+    "content": "Resources:\n  Db:\n    Properties:\n      MasterUserPassword: !Ref DBPassword",
+    "expected": "allow",
+    "batch": "nov18"
+  },
+  {
+    "ticket": "298",
+    "id": "jenkins",
+    "path": "Jenkinsfile",
+    "content": "pipeline { stages { stage('backup') { steps { sh 'PGPASSWORD=\"$DB_PASSWORD\" pg_dump sample' } } } }",
+    "expected": "allow",
+    "batch": "nov18"
+  },
+  {
+    "ticket": "298",
+    "id": "azure",
+    "path": "azure-pipelines.yml",
+    "content": "steps:\n  - script: echo ready\n    env:\n      DB_PASSWORD: $(DB_PASSWORD)",
+    "expected": "allow",
+    "batch": "nov18"
+  },
+  {
+    "ticket": "298",
+    "id": "task-literal",
+    "path": "Taskfile.yml",
+    "content": "version: \"3\"\ntasks:\n  migrate:\n    cmds:\n      - DB_PASSWORD=\"$DB_PASSWORD\" npm run migrate\n      - PGPASSWORD=\"QaLiteral2026\" pg_dump sample",
+    "expected": "block",
+    "batch": "nov18"
+  },
+  {
+    "ticket": "300",
+    "id": "helm-existing-secret",
+    "path": "existing-secret.yaml",
+    "content": "{{- if .Values.enabled }}\nenv:\n  - name: DB_PASSWORD\n    {{- if .Values.existingSecret }}\n    valueFrom:\n      secretKeyRef: { name: db, key: password }\n    {{- else }}\n    value: \"{{ $.Values.db.password }}\"\n    {{- end }}\n{{- end }}",
+    "expected": "allow",
+    "batch": "nov18"
+  },
+  {
+    "ticket": "300",
+    "id": "helm-default",
+    "path": "values-fallback.yaml",
+    "content": "env:\n  - name: DB_PASSWORD\n    value: \"{{ .Values.primary | default .Values.backup }}\"",
+    "expected": "allow",
+    "batch": "nov18"
+  },
+  {
+    "ticket": "300",
+    "id": "helm-default-literal",
+    "path": "literal-fallback.yaml",
+    "content": "env:\n  - name: DB_PASSWORD\n    value: '{{ .Values.primary | default \"QaLiteral2026\" }}'",
+    "expected": "block",
+    "batch": "nov18"
+  },
+  {
+    "ticket": "300",
+    "id": "helm-conditional-literal",
+    "path": "conditional-literal.yaml",
+    "content": "{{- if .Values.enabled }}\nenv:\n  - name: DB_PASSWORD\n    {{- if .Values.existingSecret }}\n    valueFrom:\n      secretKeyRef: { name: db, key: password }\n    {{- else }}\n    value: \"QaLiteral2026\"\n    {{- end }}\n{{- end }}",
+    "expected": "block",
+    "batch": "nov18"
+  },
+  {
+    "ticket": "300",
+    "id": "helm-local-literal",
+    "path": "local-binding.yaml",
+    "content": "{{- $password := \"QaLiteral2026\" -}}\nenv:\n  - name: DB_PASSWORD\n    value: \"{{ $password }}\"",
+    "expected": "block",
+    "batch": "nov18"
+  },
+  {
+    "ticket": "294",
+    "id": "ansible-reference",
+    "path": "ansible.yml",
+    "content": "mysql_root_password: \"{{ vault_mysql_root_password }}\"",
+    "expected": "allow",
+    "batch": "nov18"
+  },
+  {
+    "ticket": "302",
+    "id": "named-service-token",
+    "path": "service.env",
+    "content": "GITHUB_TOKEN=QaLiteral2026",
+    "expected": "block",
+    "batch": "301-304"
+  },
+  {
+    "ticket": "302",
+    "id": "public-contract-token",
+    "path": "token-meta.sol",
+    "content": "contract TokenMetadata { string public constant token = \"TRX\"; }",
+    "expected": "allow",
+    "batch": "301-304"
+  },
+  {
+    "ticket": "303",
+    "id": "php-define",
+    "path": "wp-config.php",
+    "content": "<?php define('DB_PASSWORD', 'QaLiteral2026');",
+    "expected": "block",
+    "batch": "301-304"
+  },
+  {
+    "ticket": "303",
+    "id": "maven-ref",
+    "path": "settings.xml",
+    "content": "<settings><server><password>${env.DB_PASSWORD}</password></server></settings>",
+    "expected": "allow",
+    "batch": "301-304"
+  },
+  {
+    "ticket": "304",
+    "id": "metadata",
+    "path": "network-config.yaml",
+    "content": "privateKeyPath: ./keys/deployer.pem\napiKeyHeader: TRON-PRO-API-KEY",
+    "expected": "allow",
+    "batch": "301-304"
+  },
+  {
+    "ticket": "304",
+    "id": "schema-owner",
+    "path": "openapi.yaml",
+    "content": "openapi: 3.0.3\ncomponents:\n  schemas:\n    Login:\n      properties:\n        password: {type: string, format: password}",
+    "expected": "allow",
+    "batch": "301-304"
+  },
+  {
+    "ticket": "302",
+    "id": "asset-ticker",
+    "path": "market.ts",
+    "content": "export const market = { token: 'usdt' }",
+    "expected": "allow",
+    "batch": "returned-302-304"
+  },
+  {
+    "ticket": "302",
+    "id": "docker-token",
+    "path": "Dockerfile",
+    "content": "FROM node:24\nENV GITHUB_TOKEN=QaLiteral2026",
+    "expected": "review",
+    "batch": "returned-302-304"
+  },
+  {
+    "ticket": "302",
+    "id": "package-dependencies",
+    "path": "package.json",
+    "content": "{\"dependencies\":{\"registry-auth-token\":\"5.1.0\",\"parse-passwd\":\"1.0.0\"}}",
+    "expected": "allow",
+    "batch": "returned-302-304"
+  },
+  {
+    "ticket": "303",
+    "id": "helm-env-list",
+    "path": "_helpers.tpl",
+    "content": "{{- define \"example.container\" -}}\nenv:\n  - name: DB_PASSWORD\n    value: QaLiteral2026\n{{- end }}",
+    "expected": "block",
+    "batch": "returned-302-304"
+  },
+  {
+    "ticket": "303",
+    "id": "cloudformation-sub",
+    "path": "ecs-template.yaml",
+    "content": "Resources:\n  ServiceTask:\n    Type: AWS::ECS::TaskDefinition\n    Properties:\n      ContainerDefinitions:\n        - Image: !Sub \"${Repo}:staging\"\n          Environment:\n            - Name: DB_PASSWORD\n              Value: QaLiteral2026",
+    "expected": "block",
+    "batch": "returned-302-304"
+  },
+  {
+    "ticket": "303",
+    "id": "maven-property-reference",
+    "path": "pom.xml",
+    "content": "<project><properties><db.password>${env.DB_PASSWORD}</db.password></properties></project>",
+    "expected": "allow",
+    "batch": "returned-302-304"
+  },
+  {
+    "ticket": "303",
+    "id": "go-dsn",
+    "path": "database.go",
+    "content": "package db\nfunc open() { dsn := \"app:QaLiteral2026@tcp(db:3306)/app\"; _ = dsn }",
+    "expected": "block",
+    "batch": "returned-302-304"
+  },
+  {
+    "ticket": "304",
+    "id": "vault-reference",
+    "path": "deploy-settings.yml",
+    "content": "password: vault:secret/data/db#password",
+    "expected": "allow",
+    "batch": "returned-302-304"
+  },
+  {
+    "ticket": "304",
+    "id": "public-js-metadata",
+    "path": "tron.config.js",
+    "content": "module.exports = {\n  apiKeyHeader: 'Authorization',\n  privateKeyPath: './keys/deployer.pem' // deployment key file\n}",
+    "expected": "allow",
+    "batch": "returned-302-304"
+  },
+  {
+    "ticket": "304",
+    "id": "header-value",
+    "path": "node-access.yaml",
+    "content": "apiKeyHeader: a1274200-0119-4aba-8cec-000000000304",
+    "expected": "block",
+    "batch": "returned-302-304"
+  },
+  {
+    "ticket": "304",
+    "id": "helm-chart",
+    "path": "chart-secret.yaml",
+    "content": "apiVersion: v1\nkind: Secret\nmetadata:\n  name: {{ include \"x.fullname\" . }}\n  labels:\n    {{- include \"x.labels\" . | nindent 4 }}\ndata:\n  password: '{{ .Values.db.password | b64enc }}'",
+    "expected": "allow",
+    "batch": "returned-302-304"
+  },
+  {
+    "ticket": "304",
+    "id": "mixed-reference-literal",
+    "path": "mixed-values.yml",
+    "content": "password: ((db_password))\napiKey: QaLiteral2026",
+    "expected": "block",
+    "batch": "returned-302-304"
+  },
+  {
+    "ticket": "304",
+    "id": "standard-chart",
+    "path": "qa304-standard-chart.yaml",
+    "content": "{{- if .Values.db.enabled }}\napiVersion: v1\nkind: Secret\nmetadata:\n  name: {{ .Release.Name }}-db\n  annotations:\n    label: {{ template \"x.fullname\" . }}\n  labels:\n    {{- toYaml . | nindent 4 }}\ndata:\n  password: {{ required \"database password is required\" .Values.db.password | b64enc }}\n{{- end }}",
+    "expected": "allow",
+    "batch": "304-91834"
+  },
+  {
+    "ticket": "304",
+    "id": "schema-and-scheme",
+    "path": "qa304-api-model.yml",
+    "content": "openapi: 3.0.3\ncomponents:\n  schemas:\n    Login:\n      properties:\n        password: {type: string, format: password, example: \"string\"}\n  securitySchemes:\n    apiToken: {type: http, scheme: bearer, bearerFormat: JWT}",
+    "expected": "allow",
+    "batch": "304-91834"
+  },
+  {
+    "ticket": "304",
+    "id": "i18n",
+    "path": "labels.json",
+    "content": "{\"input\": {\"api_key_hint\": \"請輸入您的 TronGrid API Key\"}, \"paste\": {\"api_key_hint\": \"請貼上您的 TronGrid API Key\"}, \"en\": {\"private_key_warning\": \"Never share your private key with anyone.\"}, \"zh\": {\"private_key_warning\": \"请妥善保管私钥，切勿泄露给他人\"}}",
+    "expected": "allow",
+    "batch": "304-91834"
+  },
+  {
+    "ticket": "304",
+    "id": "js-asi",
+    "path": "qa304-asi.js",
+    "content": "const privateKeyPath = './keys/deployer.pem'\nconsole.log(privateKeyPath)",
+    "expected": "allow",
+    "batch": "304-91834"
+  },
+  {
+    "ticket": "304",
+    "id": "dot-env",
+    "path": ".env",
+    "content": "API_KEY_URL=https://fixture.invalid/QaLiteral2026",
+    "expected": "block",
+    "batch": "304-91834"
+  },
+  {
+    "ticket": "304",
+    "id": "named-env",
+    "path": "qa304-endpoint.env",
+    "content": "API_KEY_URL=https://fixture.invalid/QaLiteral2026",
+    "expected": "block",
+    "batch": "304-91834"
+  },
+  {
+    "ticket": "304",
+    "id": "public-endpoint",
+    "path": "qa304-oauth.yml",
+    "content": "accessTokenUrl: https://login.example/oauth/token",
+    "expected": "allow",
+    "batch": "304-91834"
+  },
+  {
+    "ticket": "304",
+    "id": "mixed-chart",
+    "path": "qa304-mixed-chart.yml",
+    "content": "{{- if .Values.db.enabled }}\napiVersion: v1\nkind: Secret\nmetadata:\n  name: {{ .Release.Name }}-db\n  annotations:\n    label: {{ template \"x.fullname\" . }}\n  labels:\n    {{- toYaml . | nindent 4 }}\ndata:\n  password: {{ required \"database password is required\" .Values.db.password | b64enc }}\n  apiKey: QaLiteral2026\n{{- end }}",
+    "expected": "block",
+    "batch": "304-91834"
+  }
+]

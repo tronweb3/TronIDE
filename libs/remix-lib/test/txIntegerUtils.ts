@@ -1,7 +1,7 @@
 'use strict'
 import tape from 'tape'
 import { BN } from 'ethereumjs-util'
-import { parseSafeInteger, validateTrc10Inputs, formatSafeIntegerRangeError, extractTrc10Balance } from '../src/execution/txIntegerUtils'
+import { parseTransactionValueToSun, parseSafeInteger, validateTrc10Inputs, formatSafeIntegerRangeError, extractTrc10Balance } from '../src/execution/txIntegerUtils'
 
 tape('parseSafeInteger validates integer safety across execution contexts', function (t) {
   t.plan(8)
@@ -44,7 +44,7 @@ tape('validateTrc10Inputs enforces TRC10 argument combinations', function (t) {
   t.plan(5)
 
   t.equal(validateTrc10Inputs(0, 0), null)
-  t.equal(validateTrc10Inputs(0, 100), 'invalid argument')
+  t.equal(validateTrc10Inputs(0, 100), 'Enter a valid Token ID when Token value is greater than 0.')
   t.equal(validateTrc10Inputs(1000000, 0), 'invalid argument')
   t.equal(validateTrc10Inputs(1000001, 0), 'No asset', 'valid tokenId with zero tokenValue should be rejected')
   t.equal(validateTrc10Inputs(1000001, 100), null)
@@ -83,4 +83,17 @@ tape('extractTrc10Balance supports VM and provider account layouts', function (t
   t.equal(extractTrc10Balance(null, '1000001').toString(10), '0')
   // Regression: corrupt on-chain asset value must degrade to 0, not throw.
   t.equal(extractTrc10Balance({ asset: { 1000001: 'abc' } }, '1000001').toString(10), '0')
+})
+
+tape('display TRX values convert exactly to SUN without Number coercion', function (t) {
+  t.equal(parseTransactionValueToSun('1.5', 'trx'), '1500000')
+  t.equal(parseTransactionValueToSun('0.000001', 'trx'), '1')
+  t.equal(parseTransactionValueToSun('9007199254740993.123456', 'trx'), '9007199254740993123456')
+  t.equal(parseTransactionValueToSun('1500000', 'sun'), '1500000')
+  t.equal(parseTransactionValueToSun('', 'trx'), '0')
+  for (const value of ['0', '00', '0.0', '0.000000']) t.equal(parseTransactionValueToSun(value, 'trx'), '0', 'equivalent zero TRX: ' + value)
+  for (const value of ['-1', '1e3', '1.1234567', 'abc']) t.throws(() => parseTransactionValueToSun(value, 'trx'))
+  t.throws(() => parseTransactionValueToSun('1.5', 'sun'))
+  t.throws(() => parseTransactionValueToSun((BigInt(1) << BigInt(256)).toString(), 'sun'))
+  t.end()
 })

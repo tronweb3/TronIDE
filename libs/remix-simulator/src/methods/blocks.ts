@@ -18,6 +18,7 @@
  */
 
 import { Buffer } from 'buffer'
+import { createAddressFromString } from '@tvmjs/util'
 
 export class Blocks {
   vmContext
@@ -166,16 +167,17 @@ export class Blocks {
     cb(null, 0)
   }
 
-  eth_getStorageAt (payload, cb) {
-    const [address, position, blockNumber] = payload.params
-
-    this.vmContext.web3().debug.storageRangeAt(blockNumber, 'latest', address.toLowerCase(), position, 1, (err, result) => {
-      if (err || (result.storage && Object.values(result.storage).length === 0)) {
-        return cb(err, '')
-      }
-
-      const value = Object.values(result.storage)[0]['value']
-      cb(err, value)
-    })
+  async eth_getStorageAt (payload, cb) {
+    let value
+    try {
+      const [address, position, blockNumber = 'latest'] = payload.params
+      if (!['latest', 'pending'].includes(blockNumber)) throw new Error('Historical VM storage reads are not supported.')
+      if (typeof address !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(address)) throw new Error('Invalid storage address.')
+      if (typeof position !== 'string' || !/^0x[0-9a-fA-F]{1,64}$/.test(position)) throw new Error('Invalid storage position.')
+      const key = Buffer.from(position.slice(2).padStart(64, '0'), 'hex')
+      const stored = await this.vmContext.vm().stateManager.getStorage(createAddressFromString(address), key)
+      value = '0x' + Buffer.from(stored).toString('hex').padStart(64, '0')
+    } catch (error) { return cb(error) }
+    cb(null, value)
   }
 }

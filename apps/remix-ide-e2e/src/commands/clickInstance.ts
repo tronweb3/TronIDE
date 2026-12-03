@@ -22,9 +22,24 @@ import EventEmitter from 'events'
 
 class ClickInstance extends EventEmitter {
   command (this: NightwatchBrowser, index: number): NightwatchBrowser {
-    const selector = '.instance:nth-last-of-type(' + index + ') > div > button'
+    this.api.waitForElementPresent('*[data-shared="universalDappUiInstance"]', 60000)
+      .execute(function (instanceFromEnd) {
+        if (!Number.isInteger(instanceFromEnd) || instanceFromEnd < 1) return false
 
-    this.api.waitForElementContainsText(selector, '', 60000).scrollAndClick(selector).perform(() => { this.emit('complete') })
+        const instances = document.querySelectorAll('*[data-shared="universalDappUiInstance"]')
+        const instance = instances[instances.length - instanceFromEnd] as HTMLElement | undefined
+        const expander = instance && instance.querySelector('[data-id="universalDappUiTitleExpander"]') as HTMLElement
+        if (!expander) return false
+
+        if (expander.getAttribute('aria-expanded') !== 'true') {
+          expander.scrollIntoView({ block: 'center' })
+          expander.click()
+        }
+        return true
+      }, [index], (result) => {
+        this.api.assert.ok(Boolean(result && result.value), `deployed contract instance ${index} from the end was not found`)
+      })
+      .perform(() => { this.emit('complete') })
     return this
   }
 }

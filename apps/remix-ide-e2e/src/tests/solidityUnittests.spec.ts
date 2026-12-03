@@ -28,6 +28,32 @@ module.exports = {
     init(browser, done)
   },
 
+  afterEach: function (browser: NightwatchBrowser, done: VoidFunction) {
+    const results = browser.currentTest.results
+    if (!results || (!results.failed && !results.errors)) return done()
+    // Read-only failure evidence, not a second run or an assertion override.
+    browser.execute(function () {
+      const visible = (selector: string) => {
+        const element = document.querySelector(selector) as HTMLElement
+        return Boolean(element && !element.hidden && element.getClientRects().length && getComputedStyle(element).visibility !== 'hidden')
+      }
+      return {
+        stopDisabled: (document.querySelector('[data-id="testTabRunTestsTabStopAction"]') as HTMLButtonElement)?.disabled,
+        stoppedVisible: visible('[data-id="testTabTestsExecutionStopped"]'),
+        errorVisible: visible('[data-id="testTabTestsExecutionStoppedError"]'),
+        progress: document.querySelector('[data-id="testTabRunProgress"]')?.textContent,
+        labels: Array.from(document.querySelectorAll('.singleTestLabel')).map(label => label.textContent.trim()),
+        checked: Array.from(document.querySelectorAll('.singleTest:checked')).map(input => input.id),
+        output: document.querySelector('[data-id="testTabSolidityUnitTestsOutput"]')?.textContent,
+        runDisabled: (document.querySelector('[data-id="testTabRunTestsTabRunAction"]') as HTMLButtonElement)?.disabled,
+        errors: Array.from(document.querySelectorAll('.modal.show, [data-id="testTabTestsExecutionStoppedError"]')).map(element => element.textContent)
+      }
+    }, [], result => {
+      console.log('UNIT_TEST_FAILURE_STATE ' + JSON.stringify(result.value))
+      done()
+    })
+  },
+
   '@sources': function () {
     return sources
   },
@@ -49,13 +75,96 @@ module.exports = {
       .clickLaunchIcon('filePanel')
       .openFile('simple_storage.sol')
       .click('*[data-id="verticalIconsKindsolidityUnitTesting"]')
-      .waitForElementPresent('*[data-id="testTabGenerateTestFile"]')
+      .waitForElementVisible('*[data-id="testTabGenerateTestFile"]')
+      .execute(function () {
+        const win = window as any
+        const fs = win.remixFileSystem
+        const collectFiles = (directory: string): string[] => {
+          if (!fs.existsSync(directory)) return []
+          return fs.readdirSync(directory).reduce((files: string[], name: string) => {
+            const path = `${directory.replace(/\/$/, '')}/${name}`
+            return fs.statSync(path).isDirectory() ? files.concat(collectFiles(path)) : files.concat(path)
+          }, [])
+        }
+        win.__unitGenerateFilesBefore = collectFiles('/.workspaces')
+        win.__unitGenerateErrors = []
+        window.addEventListener('error', (event) => win.__unitGenerateErrors.push(`error: ${event.message}`))
+        window.addEventListener('unhandledrejection', (event) => win.__unitGenerateErrors.push(`rejection: ${String(event.reason && event.reason.message ? event.reason.message : event.reason)}`))
+        const editor = document.getElementById('input') as any
+        return {
+          buttonDisabled: (document.querySelector('[data-id="testTabGenerateTestFile"]') as HTMLButtonElement).disabled,
+          inputPath: (document.querySelector('[data-id="uiPathInput"]') as HTMLInputElement).value,
+          activeTab: document.querySelector('remix-tabs remix-tab.active')?.textContent?.trim(),
+          editorContainsSimpleStorage: !!(editor && editor.editor && editor.editor.getValue().includes('contract SimpleStorage')),
+          files: win.__unitGenerateFilesBefore
+        }
+      }, [], function (result) {
+        const value = result.value as { buttonDisabled: boolean, inputPath: string, activeTab?: string, editorContainsSimpleStorage: boolean, files: string[] }
+        this.assert.equal(value.buttonDisabled, false, `Generate is enabled for the existing test folder: ${JSON.stringify(value)}`)
+        this.assert.equal(value.inputPath, 'tests', `Generate targets the default tests folder: ${JSON.stringify(value)}`)
+        this.assert.ok(value.editorContainsSimpleStorage && /simple_storage/i.test(value.activeTab || ''), `the selected Solidity file is current before Generate: ${JSON.stringify(value)}`)
+      })
       .click('*[data-id="testTabGenerateTestFile"]')
-      .waitForElementPresent('*[title="tests/simple_storage_test.sol"]')
+      .executeAsync(function (done) {
+        const win = window as any
+        const fs = win.remixFileSystem
+        const before = win.__unitGenerateFilesBefore || []
+        const collectFiles = (directory: string): string[] => {
+          if (!fs.existsSync(directory)) return []
+          return fs.readdirSync(directory).reduce((files: string[], name: string) => {
+            const path = `${directory.replace(/\/$/, '')}/${name}`
+            return fs.statSync(path).isDirectory() ? files.concat(collectFiles(path)) : files.concat(path)
+          }, [])
+        }
+        const deadline = Date.now() + 10000
+        const poll = () => {
+          const files = collectFiles('/.workspaces')
+          const created = files.filter((path: string) => !before.includes(path) && path.endsWith('_test.sol'))
+          if (created.length || Date.now() >= deadline) {
+            const modal = document.querySelector('.modal.show, [data-id$="ModalDialogContainer-react"]')
+            const editor = document.getElementById('input') as any
+            return done({
+              created,
+              files,
+              errors: win.__unitGenerateErrors,
+              modalText: modal && modal.textContent,
+              buttonDisabled: (document.querySelector('[data-id="testTabGenerateTestFile"]') as HTMLButtonElement).disabled,
+              inputPath: (document.querySelector('[data-id="uiPathInput"]') as HTMLInputElement).value,
+              activeTab: document.querySelector('remix-tabs remix-tab.active')?.textContent?.trim(),
+              editorContainsSimpleStorage: !!(editor && editor.editor && editor.editor.getValue().includes('contract SimpleStorage'))
+            })
+          }
+          window.setTimeout(poll, 100)
+        }
+        poll()
+      }, [], function (result) {
+        const value = result.value as { created: string[], files: string[], errors: string[], modalText?: string }
+        this.assert.deepEqual(value.created, ['/.workspaces/default_workspace/tests/simple_storage_test.sol'], `Generate creates exactly the expected workspace file: ${JSON.stringify(value)}`)
+        this.assert.deepEqual(value.errors, [], `Generate raises no page errors: ${JSON.stringify(value)}`)
+        this.assert.ok(!value.modalText, `Generate raises no failure modal: ${JSON.stringify(value)}`)
+      })
+      .execute(function () {
+        return (window as any).remixFileSystem.readFileSync('/.workspaces/default_workspace/tests/simple_storage_test.sol', 'utf8')
+      }, [], function (result) {
+        const content = result.value as string
+        this.assert.ok((/^\s*import "\.\.\/simple_storage\.sol" as Subject;\s*$/m).test(content), 'generated workspace file imports the selected contract')
+        this.assert.ok((/^\s*contract Test_simple_storage_test \{\s*$/m).test(content), 'generated workspace file contains the executable test-suite scaffold')
+      })
       .clickLaunchIcon('filePanel')
-      .pause(10000)
+      .waitForElementVisible('*[data-id="treeViewLitreeViewItemtests"]', 60000)
+      .execute(function () {
+        const generated = document.querySelector('[data-path="tests/simple_storage_test.sol"]')
+        const testsFolder = document.querySelector('*[data-id="treeViewLitreeViewItemtests"]') as HTMLElement
+        if (!generated && testsFolder) testsFolder.click()
+      })
+      .waitForElementVisible('*[data-id="treeViewLitreeViewItemtests/simple_storage_test.sol"]', 60000)
       .openFile('tests/simple_storage_test.sol')
+      .getEditorValue((content) => {
+        browser.assert.ok((/^\s*import "\.\.\/simple_storage\.sol" as Subject;\s*$/m).test(content), 'opened generated test imports the selected contract')
+        browser.assert.ok((/^\s*contract Test_simple_storage_test \{\s*$/m).test(content), 'opened generated test contains the executable test-suite scaffold')
+      })
       .removeFile('tests/simple_storage_test.sol', 'default_workspace')
+      .waitForElementNotPresent('*[data-id="treeViewLitreeViewItemtests/simple_storage_test.sol"]')
   },
 
   'Should run simple unit test `simple_storage_test.sol` ': function (browser: NightwatchBrowser) {
@@ -63,16 +172,15 @@ module.exports = {
       .addFile('tests/simple_storage_test.sol', sources[0]['tests/simple_storage_test.sol'])
       .click('*[data-id="verticalIconsKindsolidityUnitTesting"]')
       .waitForElementPresent('*[data-id="testTabCheckAllTests"]')
-      .click('*[data-id="testTabCheckAllTests"]')
-      .clickElementAtPosition('.singleTestLabel', 1)
+      .perform(done => selectTestFiles(browser, ['tests/simple_storage_test.sol'], done))
       .scrollAndClick('*[data-id="testTabRunTestsTabRunAction"]')
-      .waitForElementContainsText('*[data-id="testTabSolidityUnitTestsOutput"]', 'MyTest (/tests/simple_storage_test.sol)', 120000)
+      .waitForElementContainsText('*[data-id="testTabSolidityUnitTestsOutput"]', 'MyTest (tests/simple_storage_test.sol)', 120000)
       .waitForElementContainsText('*[data-id="testTabSolidityUnitTestsOutput"]', '✓ Initial value should be100', 120000)
       .waitForElementContainsText('*[data-id="testTabSolidityUnitTestsOutput"]', '✓ Value is set200', 120000)
       .waitForElementContainsText('*[data-id="testTabSolidityUnitTestsOutput"]', '✘ Should fail for wrong value200', 120000)
       .waitForElementContainsText('*[data-id="testTabSolidityUnitTestsOutput"]', 'Passing: 2', 120000)
       .waitForElementContainsText('*[data-id="testTabSolidityUnitTestsOutput"]', 'Failing: 1', 120000)
-      .waitForElementContainsText('*[data-id="testTabSolidityUnitTestsOutput"]', 'FAIL MyTest (/tests/simple_storage_test.sol)', 120000)
+      .waitForElementContainsText('*[data-id="testTabSolidityUnitTestsOutput"]', 'FAIL MyTest (tests/simple_storage_test.sol)', 120000)
   },
 
   'Should run advance unit test using natspec and experimental ABIEncoderV2 `ks2b_test.sol` ': function (browser: NightwatchBrowser) {
@@ -81,10 +189,9 @@ module.exports = {
       .addFile('tests/ks2b_test.sol', sources[0]['tests/ks2b_test.sol'])
       .click('*[data-id="verticalIconsKindsolidityUnitTesting"]')
       .waitForElementPresent('*[data-id="testTabCheckAllTests"]')
-      .click('*[data-id="testTabCheckAllTests"]')
-      .clickElementAtPosition('.singleTestLabel', 2)
+      .perform(done => selectTestFiles(browser, ['tests/ks2b_test.sol'], done))
       .scrollAndClick('*[data-id="testTabRunTestsTabRunAction"]')
-      .waitForElementContainsText('*[data-id="testTabSolidityUnitTestsOutput"]', '/tests/ks2b_test.sol', 120000)
+      .waitForElementContainsText('*[data-id="testTabSolidityUnitTestsOutput"]', 'tests/ks2b_test.sol', 120000)
       .waitForElementContainsText('*[data-id="testTabSolidityUnitTestsOutput"]', '✓ Check project exists', 120000)
       .waitForElementContainsText('*[data-id="testTabSolidityUnitTestsOutput"]', '✘ Check wrong project owner', 120000)
       .waitForElementContainsText('*[data-id="testTabSolidityUnitTestsOutput"]', '✘ Check wrong sender', 120000)
@@ -98,15 +205,32 @@ module.exports = {
   'Should stop unit tests during test execution` ': function (browser: NightwatchBrowser) {
     browser.waitForElementPresent('*[data-id="verticalIconsKindfilePanel"]')
       .waitForElementPresent('*[data-id="testTabRunTestsTabRunAction"]')
-      .clickElementAtPosition('.singleTestLabel', 0)
-      .clickElementAtPosition('.singleTestLabel', 1)
+      .perform(done => selectTestFiles(browser, ['tests/ks2b_test.sol', 'tests/4_Ballot_test.sol', 'tests/simple_storage_test.sol'], done))
       .scrollAndClick('*[data-id="testTabRunTestsTabRunAction"]')
-      .pause(2000)
+      // Stop is valid during compiler preparation, before a suite header exists.
+      // Observe that public phase, rather than assuming output exists after 2s.
+      .waitForElementContainsText('[data-id="testTabRunProgress"]', 'Compiling and preparing tests/ks2b_test.sol', 120000)
+      .assert.attributeEquals('[data-id="testTabRunTestsTabRunAction"]', 'disabled', 'true')
+      .assert.enabled('[data-id="testTabRunTestsTabStopAction"]')
       .click('*[data-id="testTabRunTestsTabStopAction"]')
-      .waitForElementContainsText('*[data-id="testTabSolidityUnitTestsOutput"]', '/tests/ks2b_test.sol', 200000)
-      .notContainsText('*[data-id="testTabSolidityUnitTestsOutput"]', '/tests/4_Ballot_test.sol')
-      .notContainsText('*[data-id="testTabSolidityUnitTestsOutput"]', '/tests/simple_storage_test.sol')
+      .waitForElementVisible('[data-id="testTabTestsExecutionStopped"]')
       .waitForElementContainsText('*[data-id="testTabTestsExecutionStopped"]', 'The test execution has been stopped', 60000)
+      .waitForElementContainsText('[data-id="testTabRunProgress"]', 'Stopped', 10000)
+      .assert.enabled('[data-id="testTabRunTestsTabRunAction"]')
+      .assert.attributeEquals('[data-id="testTabRunTestsTabStopAction"]', 'disabled', 'true')
+      .assert.hidden('[data-id="testTabTestsExecutionStoppedError"]')
+      .notContainsText('*[data-id="testTabSolidityUnitTestsOutput"]', 'tests/4_Ballot_test.sol')
+      .notContainsText('*[data-id="testTabSolidityUnitTestsOutput"]', 'tests/simple_storage_test.sol')
+      // A new real run must recover, not merely leave an empty output panel.
+      .perform(done => selectTestFiles(browser, ['tests/simple_storage_test.sol'], done))
+      .scrollAndClick('[data-id="testTabRunTestsTabRunAction"]')
+      .assert.hidden('[data-id="testTabTestsExecutionStopped"]')
+      .waitForElementContainsText('[data-id="testTabSolidityUnitTestsOutput"]', '✓ Initial value should be100', 120000)
+      .waitForElementContainsText('[data-id="testTabSolidityUnitTestsOutput"]', '✓ Value is set200', 120000)
+      .waitForElementContainsText('[data-id="testTabSolidityUnitTestsOutput"]', '✘ Should fail for wrong value200', 120000)
+      .waitForElementContainsText('[data-id="testTabSolidityUnitTestsOutput"]', 'Passing: 2', 120000)
+      .waitForElementContainsText('[data-id="testTabSolidityUnitTestsOutput"]', 'Failing: 1', 120000)
+      .waitForElementContainsText('[data-id="testTabSolidityUnitTestsOutput"]', 'FAIL MyTest (tests/simple_storage_test.sol)', 120000)
   },
 
   'Should fail on compilation': function (browser: NightwatchBrowser) {
@@ -115,8 +239,7 @@ module.exports = {
       .clickLaunchIcon('filePanel')
       .openFile('tests/compilationError_test.sol')
       .clickLaunchIcon('solidityUnitTesting')
-      .click('*[data-id="testTabCheckAllTests"]')
-      .clickElementAtPosition('.singleTestLabel', 3)
+      .perform(done => selectTestFiles(browser, ['tests/compilationError_test.sol'], done))
       .scrollAndClick('*[data-id="testTabRunTestsTabRunAction"]')
       .waitForElementContainsText('*[data-id="testTabSolidityUnitTestsOutput"]', 'SyntaxError: No visibility specified', 120000)
       .waitForElementContainsText('*[data-id="testTabTestsExecutionStoppedError"]', 'The test execution has been stopped because of error(s) in your test file', 120000)
@@ -128,8 +251,7 @@ module.exports = {
       .clickLaunchIcon('filePanel')
       .openFile('tests/deployError_test.sol')
       .clickLaunchIcon('solidityUnitTesting')
-      .click('*[data-id="testTabCheckAllTests"]')
-      .clickElementAtPosition('.singleTestLabel', 4)
+      .perform(done => selectTestFiles(browser, ['tests/deployError_test.sol'], done))
       .scrollAndClick('*[data-id="testTabRunTestsTabRunAction"]')
       .waitForElementContainsText('*[data-id="testTabSolidityUnitTestsOutput"]', 'contract deployment failed after trying twice', 120000)
   },
@@ -140,8 +262,7 @@ module.exports = {
       .clickLaunchIcon('filePanel')
       .openFile('tests/methodFailure_test.sol')
       .clickLaunchIcon('solidityUnitTesting')
-      .click('*[data-id="testTabCheckAllTests"]')
-      .clickElementAtPosition('.singleTestLabel', 5)
+      .perform(done => selectTestFiles(browser, ['tests/methodFailure_test.sol'], done))
       .scrollAndClick('*[data-id="testTabRunTestsTabRunAction"]')
       .waitForElementContainsText('*[data-id="testTabSolidityUnitTestsOutput"]', 'Method \'add\' can not have parameters inside a test contract', 120000)
   },
@@ -152,14 +273,34 @@ module.exports = {
       .addFile('myTests/simple_storage_test.sol', sources[0]['tests/simple_storage_test.sol'])
       .clickLaunchIcon('solidityUnitTesting')
       .setValue('*[data-id="uiPathInput"]', 'myTests')
-      .click('*[data-id="testTabGenerateTestFolder"]')
-      .clickElementAtPosition('.singleTestLabel', 0)
+      // myTests already exists because the fixture was just created. Commit
+      // the path with Enter rather than clicking the disabled Create button.
+      .sendKeys('*[data-id="uiPathInput"]', browser.Keys.ENTER)
+      .waitForElementContainsText('.singleTestLabel', 'myTests/simple_storage_test.sol', 15000)
+      .perform(done => selectTestFiles(browser, ['myTests/simple_storage_test.sol'], done))
+      .execute(function () {
+        return {
+          inputPath: (document.querySelector('[data-id="uiPathInput"]') as HTMLInputElement).value,
+          labels: Array.from(document.querySelectorAll('.singleTestLabel')).map((label) => label.textContent.trim()),
+          checked: Array.from(document.querySelectorAll('.singleTest')).filter((input: HTMLInputElement) => input.checked).length,
+          runDisabled: (document.querySelector('[data-id="testTabRunTestsTabRunAction"]') as HTMLButtonElement).disabled
+        }
+      }, [], function (result) {
+        const value = result.value as { inputPath: string, labels: string[], checked: number, runDisabled: boolean }
+        this.assert.deepEqual(value, {
+          inputPath: 'myTests',
+          labels: ['myTests/simple_storage_test.sol'],
+          checked: 1,
+          runDisabled: false
+        }, `the existing test directory is selected without deselecting its only test: ${JSON.stringify(value)}`)
+      })
       .scrollAndClick('*[data-id="testTabRunTestsTabRunAction"]')
       .waitForElementPresent('*[data-id="testTabSolidityUnitTestsOutputheader"]', 60000)
-      .waitForElementPresent('*[data-id="testTabSolidityUnitTestsOutput"]')
+      .waitForElementContainsText('*[data-id="testTabSolidityUnitTestsOutput"]', 'MyTest (myTests/simple_storage_test.sol)', 60000)
       .clearValue('*[data-id="uiPathInput"]')
       .setValue('*[data-id="uiPathInput"]', 'tests')
-      .click('*[data-id="testTabGenerateTestFolder"]')
+      .sendKeys('*[data-id="uiPathInput"]', browser.Keys.ENTER)
+      .waitForElementContainsText('.singleTestLabel', 'tests/4_Ballot_test.sol', 15000)
   },
 
   'Changing current path when workspace changed': function (browser: NightwatchBrowser) {
@@ -190,6 +331,30 @@ module.exports = {
   }
 }
 
+// Test execution follows selection insertion order, not label position. Clear
+// first, then click exact public checkboxes in the requested order (Stop relies
+// on ks2b being first). Assert both the click order and the complete checked set.
+function selectTestFiles (browser: NightwatchBrowser, files: string[], done: VoidFunction) {
+  for (const file of files) browser.waitForElementPresent(`[id="singleTest${file}"]`)
+  browser.execute(function (paths) {
+    for (const input of Array.from(document.querySelectorAll('.singleTest:checked')) as HTMLInputElement[]) input.click()
+    const clicked: string[] = []
+    for (const path of paths) {
+      const input = document.getElementById(`singleTest${path}`) as HTMLInputElement
+      input.click()
+      clicked.push(input.id.replace(/^singleTest/, ''))
+    }
+    return {
+      clicked,
+      checked: Array.from(document.querySelectorAll('.singleTest:checked')).map(input => input.id.replace(/^singleTest/, '')).sort()
+    }
+  }, [files], result => {
+    const selected = result.value as { clicked: string[], checked: string[] }
+    browser.assert.deepEqual(selected.clicked, files, 'tests are selected in the requested execution order')
+    browser.assert.deepEqual(selected.checked, [...files].sort(), 'only the explicitly named test files are selected')
+  }).perform(() => done())
+}
+
 function runTests (browser: NightwatchBrowser) {
   browser
     .waitForElementPresent('*[data-id="verticalIconsKindfilePanel"]')
@@ -199,10 +364,11 @@ function runTests (browser: NightwatchBrowser) {
     .clickLaunchIcon('solidityUnitTesting')
     .pause(2000)
     .verify.attributeEquals('*[data-id="uiPathInput"]', 'value', 'tests')
+    .perform(done => selectTestFiles(browser, ['tests/4_Ballot_test.sol'], done))
     .scrollAndClick('#runTestsTabRunAction')
     .waitForElementVisible('*[data-id="testTabSolidityUnitTestsOutputheader"]', 120000)
     .waitForElementPresent('#solidityUnittestsOutput div[class^="testPass"]', 60000)
-    .waitForElementContainsText('#solidityUnittestsOutput', '/tests/4_Ballot_test.sol', 60000)
+    .waitForElementContainsText('#solidityUnittestsOutput', 'tests/4_Ballot_test.sol', 60000)
     .waitForElementContainsText('#solidityUnittestsOutput', '✓ Check winning proposal', 60000)
     .waitForElementContainsText('#solidityUnittestsOutput', '✓ Check winnin proposal with return value', 60000)
     .end()

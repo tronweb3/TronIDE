@@ -32,6 +32,7 @@ module.exports = {
 
   'Add Lib Test File': function (browser: NightwatchBrowser) {
     browser.addFile('Untitled5.sol', sources[0]['Untitled5.sol'])
+      .setSolidityCompilerVersion('builtin')
       .clickLaunchIcon('udapp')
       .selectAccount('0xCA35b7d915458EF540aDe6068dFe2F44E8fa733c') // this account will be used for this test suite
   },
@@ -46,8 +47,8 @@ module.exports = {
         console.log('testAutoDeployLib ' + address)
         addressRef = address
       })
-      .waitForElementPresent('.instance:nth-of-type(2)')
-      .click('.instance:nth-of-type(2) > div > button')
+      .waitForElementPresent('*[data-shared="universalDappUiInstance"]')
+      .click('*[data-shared="universalDappUiInstance"] [data-id="universalDappUiTitleExpander"]')
       .perform((done) => {
         browser.testConstantFunction(addressRef, 'get - call', null, '0:\nuint256: 45').perform(() => {
           done()
@@ -97,6 +98,7 @@ function checkDeployShouldFail (browser: NightwatchBrowser, callback: VoidFuncti
     .clickLaunchIcon('udapp')
     .selectContract('test') // deploy lib
     .createContract('')
+    .ensureTerminal()
     .getText('div[class^="terminal"]', (value) => {
       console.log('value: ', value)
     })
@@ -125,8 +127,17 @@ function checkDeployShouldSucceed (browser: NightwatchBrowser, address: string, 
     .getAddressAtPosition(1, (address) => {
       addressRef = address
     })
-    .waitForElementPresent('.instance:nth-of-type(3)')
-    .click('.instance:nth-of-type(3) > div > button')
+    .waitForElementPresent('*[data-shared="universalDappUiInstance"]')
+    .execute(function () {
+      const instances = document.querySelectorAll('*[data-shared="universalDappUiInstance"]')
+      const instance = instances[1] as HTMLElement | undefined
+      const expander = instance && instance.querySelector('[data-id="universalDappUiTitleExpander"]') as HTMLElement
+      if (!expander) return false
+      if (expander.getAttribute('aria-expanded') !== 'true') expander.click()
+      return true
+    }, [], function (result) {
+      this.assert.ok(Boolean(result && result.value), 'second deployed contract instance can be expanded')
+    })
     .perform(() => {
       browser
         .testConstantFunction(addressRef, 'get - call', null, '0:\nuint256: 45')

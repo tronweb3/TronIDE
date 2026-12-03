@@ -35,7 +35,6 @@ import { SidePanel } from './app/components/side-panel'
 import { HiddenPanel } from './app/components/hidden-panel'
 import { VerticalIcons } from './app/components/vertical-icons'
 import { LandingPage } from './app/ui/landing-page/landing-page'
-import { ReleaseNotes } from './app/ui/release-notes/release-notes'
 import { MainPanel } from './app/components/main-panel'
 import { AiPanel } from './app/components/ai-panel'
 import { HeaderPanel } from './app/components/header-panel'
@@ -51,9 +50,9 @@ const remixLib = require('@remix-project/remix-lib')
 const registry = require('./global/registry')
 
 const QueryParams = require('./lib/query-params')
-const { filterUrlPluginNames, parseUrlPluginCall } = require('./lib/url-param-security')
-const GistHandler = require('./lib/gist-handler')
-const normalizeGistId = require('./lib/normalize-gist-id')
+const { decodeUrlParameter, filterUrlPluginNames, parseUrlPluginCall } = require('./lib/url-param-security')
+const { markTrustedPluginProfile } = require('./lib/plugin-trust-security')
+const { installPermissionedCallPluginMethod } = require('./app/ui/permission-security')
 const Storage = remixLib.Storage
 const RemixDProvider = require('./app/files/remixDProvider')
 const Config = require('./config')
@@ -83,11 +82,12 @@ const Terminal = require('./app/panels/terminal')
 const ContextualListener = require('./app/editor/contextualListener')
 const _paq = window._paq = window._paq || []
 
+// Narrow overlays use the theme's opaque panel surface; --body-bg is not defined.
+// Keep explanatory comments outside the CSS string to avoid shipping them.
 const css = csjs`
   html { box-sizing: border-box; }
   *, *:before, *:after { box-sizing: inherit; }
   body                 {
-    /* font: 14px/1.5 Lato, "Helvetica Neue", Helvetica, Arial, sans-serif; */
     font-size          : .8rem;
   }
   pre {
@@ -171,6 +171,38 @@ const css = csjs`
     fill: currentColor;
     overflow: hidden;
   }
+  @media (max-width: 768px) {
+    .content-wrapper {
+      position: relative;
+      width: 100%;
+      overflow: hidden;
+    }
+    .iconpanel {
+      position: relative;
+      z-index: 40;
+      flex: 0 0 50px;
+      width: 50px;
+    }
+    .mainpanel {
+      isolation: isolate;
+      min-width: 0;
+      width: calc(100vw - 50px);
+    }
+    .sidepanel,
+    .aipanel {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      z-index: 35;
+      min-width: 0 !important;
+      width: calc(100vw - 50px) !important;
+      max-width: calc(100vw - 50px);
+      background: var(--light, #fff);
+    }
+    .sidepanel { left: 50px; }
+    .aipanel { right: 0; }
+    .content-wrapper [data-id^="panelsResize"] { display: none !important; }
+  }
 `
 
 class App {
@@ -179,12 +211,15 @@ class App {
     self.appManager = new RemixAppManager({})
     self._components = {}
     self._view = {}
-    self._view.splashScreen = yo`
-      <div class=${css.centered}>
-        ${basicLogo()}
-      </div>
-    `
-    document.body.appendChild(self._view.splashScreen)
+    self._view.splashScreen = document.getElementById('tronide-initial-splash')
+    if (!self._view.splashScreen) {
+      self._view.splashScreen = yo`
+        <div class=${css.centered} role="status" aria-label="Loading TRON IDE">
+          ${basicLogo()}
+        </div>
+      `
+      document.body.appendChild(self._view.splashScreen)
+    }
 
     // setup storage
     const configStorage = new Storage('config-v0.8:')
@@ -279,19 +314,22 @@ module.exports = App
 async function run () {
   var self = this
 
+  const revealApp = () => {
+    if (self._view.splashScreen && self._view.splashScreen.parentNode) {
+      self._view.splashScreen.parentNode.removeChild(self._view.splashScreen)
+      self._view.splashScreen = null
+    }
+    document.documentElement.removeAttribute('data-splash-theme')
+    if (self._view.el) self._view.el.style.visibility = 'visible'
+  }
+
   // check the origin and warn message
   if (window.location.protocol.indexOf('https') === 0) {
     // toolTip('You are using an `https` connection. Please switch to `http` if you are using Remix against an `http Web3 provider` or allow Mixed Content in your browser.')
   }
 
-  const hosts = ['127.0.0.1:8080', '192.168.0.101:8080', 'localhost:8080']
-  // workaround for Electron support
-  if (!isElectron() && !hosts.includes(window.location.host)) {
-    // Oops! Accidentally trigger refresh or bookmark.
-    window.onbeforeunload = function () {
-      return 'Are you sure you want to leave?'
-    }
-  }
+  // main.js protects dirty drafts and pending/failed writes on every host.
+  // Do not add an unconditional prompt after all local work is durable.
 
   // APP_MANAGER
   const appManager = self.appManager
@@ -305,51 +343,64 @@ async function run () {
   const themeModule = new ThemeModule(registry)
   registry.put({ api: themeModule, name: 'themeModule' })
   themeModule.initTheme(() => {
-    setTimeout(() => {
-      if (self._view.splashScreen && self._view.splashScreen.parentNode === document.body) {
-        document.body.removeChild(self._view.splashScreen)
-      }
-      self._view.el.style.visibility = 'visible'
-    }, 1500)
+    // The old 1.5s timer kept an already-rendered workbench behind the splash
+    // on every visit. Yield one frame so theme variables settle, then reveal
+    // immediately; the fallback below covers a missing theme callback.
+    window.requestAnimationFrame(revealApp)
   })
   setTimeout(() => {
     if (self._view.el && self._view.el.style.visibility !== 'visible') {
-      if (self._view.splashScreen && self._view.splashScreen.parentNode === document.body) {
-        document.body.removeChild(self._view.splashScreen)
-      }
-      self._view.el.style.visibility = 'visible'
+      revealApp()
     }
-  }, 4000)
+  }, 2500)
   // ----------------- editor service ----------------------------
-  const editor = new Editor({}, themeModule) // wrapper around ace editor
+  const editor = installPermissionedCallPluginMethod(
+    new Editor({}, themeModule),
+    (method) => `use editor capability ${method}`
+  ) // wrapper around ace editor
   registry.put({ api: editor, name: 'editor' })
-  editor.event.register('requiringToSaveCurrentfile', () => fileManager.saveCurrentFile())
+  editor.event.register('requiringToSaveCurrentfile', (path) => fileManager.saveCurrentFile(path))
 
   // ----------------- fileManager service ----------------------------
   const fileManager = new FileManager(editor, appManager)
   registry.put({ api: fileManager, name: 'filemanager' })
   // ----------------- dGit provider ---------------------------------
-  const dGitProvider = new DGitProvider()
+  const dGitProvider = new DGitProvider(() => fileManager._getReviewModeState())
 
   // ----------------- import content service ------------------------
-  const contentImport = new CompilerImports()
+  const contentImport = installPermissionedCallPluginMethod(
+    new CompilerImports(),
+    (method) => `use compiler import capability ${method}`
+  )
 
   const blockchain = new Blockchain(registry.get('config').api)
 
   // ----------------- compilation metadata generation service ---------
-  const compilerMetadataGenerator = new CompilerMetadata()
+  const compilerMetadataGenerator = installPermissionedCallPluginMethod(
+    new CompilerMetadata(),
+    (method) => `use compiler metadata capability ${method}`
+  )
   // ----------------- compilation result service (can keep track of compilation results) ----------------------------
-  const compilersArtefacts = new CompilerArtefacts() // store all the compilation results (key represent a compiler name)
+  const compilersArtefacts = installPermissionedCallPluginMethod(
+    new CompilerArtefacts(),
+    (method) => `use compiler artefact capability ${method}`
+  ) // store all the compilation results (key represent a compiler name)
   registry.put({ api: compilersArtefacts, name: 'compilersartefacts' })
 
   // service which fetch contract artifacts from sourve-verify, put artifacts in remix and compile it
-  const fetchAndCompile = new FetchAndCompile()
+  const fetchAndCompile = installPermissionedCallPluginMethod(
+    new FetchAndCompile(),
+    (method) => `fetch, store, and compile verified source through ${method}`
+  )
   // ----------------- network service (resolve network id / name) -----
   const networkModule = new NetworkModule(blockchain)
   // ----------------- represent the current selected web3 provider ----
-  const web3Provider = new Web3ProviderModule(blockchain)
+  const web3Provider = new Web3ProviderModule(blockchain, () => fileManager._getReviewModeState())
   // ----------------- convert offset to line/column service -----------
-  const offsetToLineColumnConverter = new OffsetToLineColumnConverter()
+  const offsetToLineColumnConverter = installPermissionedCallPluginMethod(
+    new OffsetToLineColumnConverter(),
+    (method) => `use source-location conversion capability ${method}`
+  )
   registry.put({ api: offsetToLineColumnConverter, name: 'offsettolinecolumnconverter' })
 
   // -------------------Terminal----------------------------------------
@@ -400,13 +451,18 @@ async function run () {
   // those views depend on app_manager
   const menuicons = new VerticalIcons(appManager)
   const sidePanel = new SidePanel(appManager, menuicons)
-  const aiPanel = new AiPanel(appManager, registry.get('config').api)
-  const headerPanel = new HeaderPanel(appManager, mainview)
+  const aiPanel = installPermissionedCallPluginMethod(
+    new AiPanel(appManager, registry.get('config').api),
+    (method) => `use AI panel capability ${method}`
+  )
+  const headerPanel = new HeaderPanel(appManager, mainview, menuicons)
   const hiddenPanel = new HiddenPanel()
   const pluginManagerComponent = new PluginManagerComponent(appManager, engine)
   const filePanel = new FilePanel(appManager)
   const landingPage = new LandingPage(appManager, menuicons, fileManager, filePanel)
-  const releaseNotes = new ReleaseNotes()
+  // Home is bundled host code but remains an optional view. Bind native trust
+  // to this exact instance rather than making the name alone privileged.
+  markTrustedPluginProfile(landingPage.profile)
   const settings = new SettingsTab(
     registry.get('config').api,
     editor,
@@ -424,7 +480,6 @@ async function run () {
   engine.register([
     menuicons,
     landingPage,
-    releaseNotes,
     hiddenPanel,
     sidePanel,
     aiPanel,
@@ -437,106 +492,30 @@ async function run () {
   const queryParams = new QueryParams()
   const params = queryParams.get()
 
-  // Re-process the URL fragment when only its parameters change.
-  //
-  // Browsers do NOT do a full page load when only the location hash/fragment
-  // changes (e.g. editing `...&gist=X` to `gist=Y` in the address bar and
-  // pressing Enter) — they merely fire a `hashchange` event. TronIDE only
-  // parsed these params during initial startup (above), so such an edit was
-  // silently ignored until a manual full refresh. We listen for `hashchange`
-  // and, when the requested gist changes, re-run the existing gist load path
-  // (the same `gistHandler.loadFromGist` used at startup) so the new gist's
-  // files show up in the file tree without a reload.
-  //
-  // `loadFromGist` writes the gist files into the `gist-sample` workspace via
-  // `fileManager.setBatchFiles`; the file explorer reacts to the provider's
-  // `fileAdded`/`folderAdded` events, so no manual tree refresh is needed.
-  // It never mutates `location.hash`, so this cannot loop back on itself.
-  const setupHashParamsReload = () => {
-    const gistHandler = new GistHandler()
-
-    // The gist currently shown in the workspace, recorded by gist-handler on a
-    // successful load. Used to dedup so an unrelated hash edit (or the initial
-    // load, already handled above) does not trigger a redundant re-fetch.
-    const currentLoadedGistId = () => {
-      try {
-        const provider = fileManager.getProvider('workspace')
-        return provider && provider.lastLoadedGistId ? provider.lastLoadedGistId : null
-      } catch (e) {
-        return null
-      }
+  // Theme changes are independent of workspace imports. FilePanel owns all
+  // Gist/code/URL navigation and waits for workspace initialization and writes.
+  const onThemeHashChange = () => {
+    const nextTheme = decodeUrlParameter(queryParams.get().theme, 128)
+    if (nextTheme && themeModule.themes && themeModule.themes[nextTheme] && nextTheme !== themeModule.active) {
+      try { themeModule.switchTheme(nextTheme) } catch (e) { console.debug('[hashParamsReload] theme switch failed', e) }
     }
-
-    const onHashChange = async () => {
-      let nextParams
-      try {
-        nextParams = queryParams.get()
-      } catch (e) {
-        console.debug('[hashParamsReload] could not parse hash params', e)
-        return
-      }
-
-      // Re-apply the theme when #theme=… changes (the in-app Settings switch
-      // already works; this covers editing the param in the address bar / deep
-      // links). Done before the gist early-return so a theme-only edit is honored.
-      // Only switch to a known theme that differs from the active one.
-      const nextTheme = nextParams.theme
-      if (nextTheme && themeModule.themes && themeModule.themes[nextTheme] && nextTheme !== themeModule.active) {
-        try { themeModule.switchTheme(nextTheme) } catch (e) { console.debug('[hashParamsReload] theme switch failed', e) }
-      }
-
-      const nextGistId = normalizeGistId(nextParams.gist)
-      // A gist param is present but no id-shaped value could be extracted from it:
-      // the user edited `…&gist=` to something invalid (too short / non-hex) and
-      // pressed Enter. The startup path already alerts in this case (via
-      // gist-handler's getGistId), so surface the same hint here instead of
-      // silently doing nothing — which previously read as "the URL edit had no
-      // effect". `normalizeGistId` only returns null (vs '') when gist was non-empty.
-      if (nextGistId === null) {
-        modalDialogCustom.alert('Gist load error', 'Please provide a valid Gist ID or URL.')
-        return
-      }
-      // No gist requested in the new hash (param absent/empty): nothing to do.
-      if (!nextGistId) return
-      // Same gist already loaded — skip (also covers the initial load, which the
-      // startup path above already handled).
-      if (nextGistId === currentLoadedGistId()) return
-      try {
-        // Mirror the startup gist branch (file-panel.initWorkspace): make sure the
-        // `gist-sample` workspace exists and is the active provider workspace, and
-        // sync the React file explorer to it, so the freshly written gist files
-        // land in — and render under — the visible tree.
-        await filePanel.processCreateWorkspace('gist-sample')
-        filePanel._deps.fileProviders.workspace.setWorkspace('gist-sample')
-        if (filePanel.request && typeof filePanel.request.setWorkspace === 'function') {
-          await filePanel.request.setWorkspace('gist-sample')
-        }
-        gistHandler.loadFromGist({ gist: nextGistId }, fileManager)
-      } catch (e) {
-        console.error('[hashParamsReload] failed to load gist from updated hash', e)
-      }
-    }
-
-    window.addEventListener('hashchange', onHashChange)
-    // Best-effort cleanup if the window is torn down (e.g. embedded host).
-    window.addEventListener('unload', () => window.removeEventListener('hashchange', onHashChange), { once: true })
   }
-  setupHashParamsReload()
+  window.addEventListener('hashchange', onThemeHashChange)
+  window.addEventListener('unload', () => window.removeEventListener('hashchange', onThemeHashChange), { once: true })
 
   const onAcceptMatomo = () => {
     _paq.push(['forgetUserOptOut'])
     // @TODO remove next line when https://github.com/matomo-org/matomo/commit/9e10a150585522ca30ecdd275007a882a70c6df5 is used
     document.cookie = 'mtm_consent_removed=; expires=Thu, 01 Jan 1970 00:00:01 GMT;'
     settings.updateMatomoAnalyticsChoice(true)
-    const el = document.getElementById('modal-dialog')
-    el.parentElement.removeChild(el)
+    matomoModal.hide()
   }
   const onDeclineMatomo = () => {
     settings.updateMatomoAnalyticsChoice(false)
     _paq.push(['optUserOut'])
-    const el = document.getElementById('modal-dialog')
-    el.parentElement.removeChild(el)
+    matomoModal.hide()
   }
+  let matomoModal
 
   // Ask to opt in to Matomo for remix, remix-alpha and remix-beta
   const matomoDomains = {
@@ -545,7 +524,7 @@ async function run () {
     'remix.ethereum.org': 23
   }
   if (matomoDomains[window.location.hostname] && !registry.get('config').api.exists('settings/matomo-analytics')) {
-    modalDialog(
+    matomoModal = modalDialog(
       'Help us to improve Remix IDE',
       yo`
       <div>
@@ -592,7 +571,7 @@ async function run () {
   )
   const analysis = new AnalysisTab(registry)
   const debug = new DebuggerTab()
-  const contractVerification = new ContractVerificationTab()
+  const contractVerification = new ContractVerificationTab(blockchain)
   const gitPanel = new GitPanelTab()
   const solidityUml = new SolidityUmlTab()
   const test = new TestTab(
@@ -603,6 +582,33 @@ async function run () {
     appManager,
     contentImport
   )
+
+  // These bundled tools can otherwise become confused deputies: an external
+  // connector could call a host tool which then reads files, changes a local
+  // checkout, or returns compiler/trace data through trusted downstream APIs.
+  // Gate the engine dispatch before any exposed implementation sees payload or
+  // state. Host-to-host calls retain the manager's native bypass.
+  ;[
+    compileTab.compileTabLogic,
+    analysis,
+    debug,
+    contractVerification,
+    gitPanel,
+    solidityUml,
+    test,
+    filePanel.remixdHandle,
+    filePanel.slitherHandle,
+    filePanel.gitHandle
+  ].forEach((plugin) => installPermissionedCallPluginMethod(
+    plugin,
+    (method) => `use bundled tool capability ${plugin.name}.${method}`
+  ))
+
+  // Mark only the bundled extension instances created by this host. The
+  // Symbol marker cannot be forged by iframe/websocket profile metadata, so a
+  // connector that claims one of these names never inherits native bypass.
+  ;[compileTab, compileTab.compileTabLogic, analysis, debug, test, contractVerification, gitPanel, solidityUml, filePanel.remixdHandle, filePanel.slitherHandle]
+    .forEach((plugin) => markTrustedPluginProfile(plugin.profile))
 
   engine.register([
     compileTab,
@@ -615,11 +621,17 @@ async function run () {
     gitPanel,
     solidityUml,
     filePanel.remixdHandle,
+    filePanel.slitherHandle,
     filePanel.gitHandle
   ])
 
   if (isElectron()) {
-    appManager.activatePlugin('remixd')
+    // Remixd is optional in Electron. Its activation now waits for the local
+    // token endpoint and websocket handshake, so handle an unavailable daemon
+    // instead of creating an unhandled promise rejection during startup.
+    appManager.activatePlugin('remixd').catch((error) => {
+      console.log('remixd activation unavailable:', error && error.message ? error.message : error)
+    })
   }
 
   try {
@@ -643,6 +655,7 @@ async function run () {
   }
   sidePanel.addView(globalSearchProfile, globalSearchPanel.render(), { skipStatusListener: true })
   globalSearchPanel.onClose = () => menuicons.select('filePanel')
+  globalSearchPanel.onOpenFileExplorer = () => menuicons.select('filePanel')
   globalSearchPanel.onStatusChanged = (badge) => menuicons.setIconStatus('globalSearch', badge ? { key: badge, type: 'info', title: `${badge} search results` } : { key: 'none' })
   mainview.setGlobalSearchOpener((from) => {
     menuicons.select('globalSearch')
@@ -692,7 +705,7 @@ async function run () {
   }
 
   // Load and start the service who manager layout and frame
-  const framingService = new FramingService(sidePanel, menuicons, mainview, this._components.resizeFeature)
+  const framingService = new FramingService(sidePanel, menuicons, mainview, this._components.resizeFeature, aiPanel)
 
   if (params.embed) framingService.embed()
   framingService.start(params)

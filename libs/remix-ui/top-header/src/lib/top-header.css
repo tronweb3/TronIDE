@@ -26,6 +26,9 @@
   position: relative;
   z-index: 1030;
 }
+.top-header-wrapper > .d-flex:first-child {
+  flex: none;
+}
 .top-header-wrapper .settings-icon-wrapper {
   width: 30px;
   height: 30px;
@@ -38,6 +41,7 @@
   border-radius: 6px;
   background: var(--header-control-bg);
   color: var(--header-control-text);
+  text-decoration: none;
   cursor: pointer;
   position: relative;
 }
@@ -46,6 +50,7 @@
   border-color: var(--header-control-hover-border);
   background: var(--header-control-hover-bg);
   color: var(--header-control-text);
+  text-decoration: none;
   outline: none;
 }
 .top-header-wrapper .settings-icon-wrapper i {
@@ -63,9 +68,10 @@
   display: flex;
   align-items: center;
   min-width: 0;
-  /* The workspace switcher is absolutely centered, so reserve its right half
-     plus a 12px gap and let action labels shrink before controls can overlap. */
-  max-width: calc(50% - 242px);
+  /* Size controls by their content; do not cap them to half the viewport
+     while the logo side still has unused space. */
+  flex: 0 0 auto;
+  max-width: none;
   margin-left: 12px;
 }
 .top-header-wrapper .header-layout-toggles {
@@ -76,12 +82,12 @@
   flex: none;
 }
 .top-header-wrapper .header-workspace-menu {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
-  width: min(460px, calc(100vw - 760px));
-  min-width: 260px;
+  position: relative;
+  flex: 1 1 280px;
+  width: auto;
+  max-width: 460px;
+  min-width: 180px;
+  margin: 0 24px;
   z-index: 1040;
 }
 .top-header-wrapper .header-workspace-trigger {
@@ -123,6 +129,9 @@
   background: var(--header-menu-bg);
   color: var(--header-menu-text);
   box-shadow: 0 18px 44px rgba(0, 0, 0, 0.22);
+  max-height: calc(100vh - 56px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .top-header-wrapper .workspace-menu-title {
   padding: 2px 4px 10px;
@@ -250,7 +259,7 @@
   height: 30px;
   width: 100%;
   min-width: 0;
-  max-width: 185px;
+  max-width: 240px;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -292,7 +301,7 @@
   position: relative;
   display: inline-flex;
   min-width: 30px;
-  flex-shrink: 1;
+  flex-shrink: 0;
 }
 .top-header-wrapper .wallet-action-btn span:last-child {
   overflow: hidden;
@@ -310,6 +319,73 @@
   color: var(--header-menu-text);
   box-shadow: 0 18px 44px rgba(0, 0, 0, 0.22);
   z-index: 1040;
+}
+.top-header-wrapper .header-wallet-connect-prompt {
+  position: absolute;
+  right: 0;
+  top: 38px;
+  width: 300px;
+  padding: 12px;
+  border: 1px solid color-mix(in srgb, var(--header-accent) 55%, var(--header-menu-border));
+  border-radius: 7px;
+  background: var(--header-menu-bg);
+  color: var(--header-menu-text);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.24);
+  z-index: 1040;
+}
+.top-header-wrapper .header-wallet-connect-prompt.is-error {
+  border-color: color-mix(in srgb, var(--danger, #dc3545) 58%, var(--header-menu-border));
+}
+.top-header-wrapper .wallet-connect-prompt-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.top-header-wrapper .wallet-connect-prompt-heading i {
+  color: var(--header-accent);
+}
+.top-header-wrapper .header-wallet-connect-prompt.is-error .wallet-connect-prompt-heading i {
+  color: var(--danger, #dc3545);
+}
+.top-header-wrapper .wallet-connect-prompt-message {
+  margin-top: 7px;
+  color: var(--header-menu-muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.top-header-wrapper .wallet-connect-prompt-countdown {
+  margin-top: 9px;
+  color: var(--header-menu-text);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+.top-header-wrapper .wallet-connect-prompt-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+.top-header-wrapper .wallet-connect-prompt-actions a,
+.top-header-wrapper .wallet-connect-prompt-actions button {
+  min-height: 30px;
+  border: 1px solid var(--header-menu-border);
+  border-radius: 5px;
+  background: var(--header-menu-primary-bg);
+  color: var(--header-menu-primary-text);
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 0 9px;
+}
+.top-header-wrapper .wallet-connect-prompt-actions button:first-child {
+  flex: 1;
+}
+.top-header-wrapper .wallet-connect-prompt-actions button:hover,
+.top-header-wrapper .wallet-connect-prompt-actions button:focus {
+  background: var(--header-menu-primary-hover-bg);
+  outline: 2px solid color-mix(in srgb, var(--header-accent) 45%, transparent);
+  outline-offset: 1px;
 }
 .top-header-wrapper .wallet-menu-title {
   padding: 2px 4px 8px;
@@ -334,12 +410,19 @@
   white-space: nowrap;
 }
 .top-header-wrapper .wallet-menu-actions {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
   padding-top: 10px;
 }
-.top-header-wrapper .wallet-menu-actions button {
-  flex: 1;
+.top-header-wrapper .wallet-menu-actions button,
+.top-header-wrapper .wallet-menu-actions a {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 6px;
+  text-align: center;
+  text-decoration: none;
   min-height: 30px;
   border: 1px solid var(--header-menu-border);
   border-radius: 5px;
@@ -349,14 +432,15 @@
   font-size: 12px;
   font-weight: 700;
 }
-.top-header-wrapper .wallet-menu-actions button:hover {
+.top-header-wrapper .wallet-menu-actions button:hover,
+.top-header-wrapper .wallet-menu-actions a:hover {
   background: var(--header-menu-primary-hover-bg);
 }
 .top-header-wrapper .header-github-action {
   position: relative;
   display: inline-flex;
   min-width: 30px;
-  flex-shrink: 1;
+  flex-shrink: 0;
 }
 .top-header-wrapper .header-github-menu {
   position: absolute;
@@ -426,7 +510,7 @@
   height: 18px;
   padding: 0 5px;
   border-radius: 10px;
-  background: #ee6c4d;
+  background: #b84040;
   color: #ffffff;
   font-size: 11px;
   font-weight: 700;
@@ -528,12 +612,14 @@
   border: 1px solid var(--ai-input-border);
   padding: 6px 10px;
   border-radius: 4px;
+  text-decoration: none;
   cursor: pointer;
 }
 .top-header-wrapper .header-version:hover,
 .top-header-wrapper .header-version:focus-visible {
   border-color: var(--ai-text);
-  text-decoration: underline;
+  color: var(--ai-title);
+  text-decoration: none;
 }
 
 .top-header-wrapper .ai-show-btn {
@@ -550,7 +636,7 @@
     width: 280px;
   }
   .top-header-wrapper .header-right-cluster {
-    max-width: calc(50% - 152px);
+    max-width: none;
   }
 }
 
@@ -574,4 +660,133 @@
   .top-header-wrapper .header-right-cluster {
     max-width: none;
   }
+}
+
+@media (max-width: 768px) {
+  .top-header-wrapper {
+    width: 100vw;
+    overflow: visible;
+  }
+  .top-header-wrapper > .d-flex:first-child {
+    flex: 0 0 42px;
+    min-width: 42px;
+    overflow: hidden;
+  }
+  .top-header-wrapper .homeIcon {
+    width: 38px;
+    margin-left: 2px;
+    overflow: hidden;
+  }
+  .top-header-wrapper .homeIcon svg {
+    width: 120px;
+    max-width: none;
+  }
+  .top-header-wrapper .header-version,
+  .top-header-wrapper .header-workspace-menu,
+  .top-header-wrapper .header-help-actions,
+  .top-header-wrapper .ai-show-btn {
+    display: none !important;
+  }
+  .top-header-wrapper .header-layout-toggles {
+    gap: 4px;
+    margin-right: 4px;
+  }
+  .top-header-wrapper .header-right-cluster {
+    flex: 1 1 auto;
+    justify-content: flex-end;
+    max-width: none;
+    min-width: 0;
+    margin-left: 0;
+  }
+  .top-header-wrapper .header-actions {
+    gap: 4px;
+    margin-right: 4px;
+  }
+  .top-header-wrapper .header-action-btn,
+  .top-header-wrapper .settings-icon-wrapper {
+    width: 32px;
+    min-width: 32px;
+    max-width: 32px;
+    height: 30px;
+    margin: 0;
+    padding: 0;
+  }
+  .top-header-wrapper .header-action-btn > span:not(.header-action-icon) {
+    display: none;
+  }
+  .top-header-wrapper .header-github-menu,
+  .top-header-wrapper .header-wallet-menu,
+  .top-header-wrapper .header-wallet-connect-prompt,
+  .top-header-wrapper .header-notifications-dropdown {
+    position: fixed;
+    top: 44px;
+    right: 6px;
+    left: 6px;
+    width: auto;
+    max-width: none;
+  }
+}
+
+/* Reuse the workspace control for compact context, without adding a panel. */
+.top-header-wrapper .header-compact-network { display: none; }
+@media (max-width: 1200px) {
+  .top-header-wrapper .header-workspace-menu {
+    display: block;
+    min-width: 60px;
+    max-width: 180px;
+    margin: 0 6px;
+  }
+  .top-header-wrapper .header-workspace-trigger {
+    flex-direction: column;
+    gap: 0;
+    padding: 0 4px;
+    font-size: 11px;
+    line-height: 14px;
+  }
+  .top-header-wrapper .header-workspace-trigger > i { display: none; }
+  .top-header-wrapper .workspace-name { max-width: 100%; }
+  .top-header-wrapper .header-compact-network {
+    display: block;
+    font-size: 10px;
+    font-weight: normal;
+    color: var(--header-control-muted);
+  }
+  .top-header-wrapper .header-workspace-dropdown {
+    position: fixed;
+    top: 44px;
+    left: 6px;
+    right: 6px;
+    width: auto;
+    max-height: calc(100vh - 54px);
+    overflow-y: auto;
+  }
+}
+@media (max-width: 768px) {
+  .top-header-wrapper .header-workspace-menu {
+    display: block !important;
+    flex: 1 1 auto;
+    max-width: 100px;
+    min-width: 44px;
+    margin: 0 3px;
+  }
+  .top-header-wrapper .header-right-cluster { flex: 0 0 auto; }
+}
+
+/* The activity-bar AI button already provides the same action. Reclaim only
+   that duplicate at the narrowest reflow width, keeping wallet/notifications
+   on screen without shrinking their touch targets or hiding workspace context. */
+@media (max-width: 360px) {
+  .top-header-wrapper .header-layout-toggles {
+    gap: 2px;
+    margin-right: 2px;
+  }
+  .top-header-wrapper [data-id="headerToggleAiPanel"] {
+    display: none;
+  }
+}
+
+/* Layout hints contain no controls and must not intercept adjacent actions. */
+.ant-tooltip.header-layout-tooltip,
+.ant-tooltip.header-layout-tooltip .ant-tooltip-inner {
+  pointer-events: none;
 }

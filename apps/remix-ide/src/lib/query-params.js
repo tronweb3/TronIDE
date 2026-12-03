@@ -23,10 +23,13 @@
 function QueryParams (_window) {
   if (_window === undefined) _window = window
 
-  this.get = function () {
-    var qs = _window.location.hash.substr(1)
+  this.get = function (url) {
+    // Native hashchange events describe a past navigation, not necessarily the
+    // current address bar. Preserve their raw values and first '=' semantics.
+    var snapshot = typeof url === 'string' && url.length > 0
+    var qs = snapshot ? (url.includes('#') ? url.slice(url.indexOf('#') + 1) : '') : _window.location.hash.substr(1)
 
-    if (_window.location.search.length > 0) {
+    if (!snapshot && _window.location.search.length > 0) {
       // use legacy query params instead of hash
       _window.location.hash = _window.location.search.substr(1)
       _window.location.search = ''
@@ -60,6 +63,29 @@ function QueryParams (_window) {
       queryString += updatedKeys[y] + '=' + currentParams[updatedKeys[y]] + '&'
     }
     _window.location.hash = queryString.slice(0, -1)
+  }
+
+  // Remove one-shot parameters without firing hashchange. Deep-link imports
+  // are commands, not durable editor state: leaving code/url in the address
+  // bar makes a later reload repeat the import and switch workspaces again.
+  this.remove = function (keys, expected) {
+    var currentParams = this.get()
+    // A completed import must not consume a newer source command, including
+    // a different command kind or changed remappings. Durable flags may vary.
+    if (expected && ['gist', 'code', 'url', 'remaps'].some(key => currentParams[key] !== expected[key])) return false
+    ;(Array.isArray(keys) ? keys : [keys]).forEach(function (key) {
+      delete currentParams[key]
+    })
+    var queryString = Object.keys(currentParams).map(function (key) {
+      return key + '=' + currentParams[key]
+    }).join('&')
+    var nextUrl = _window.location.pathname + _window.location.search + (queryString ? '#' + queryString : '')
+    if (_window.history && typeof _window.history.replaceState === 'function') {
+      _window.history.replaceState(_window.history.state, _window.document && _window.document.title ? _window.document.title : '', nextUrl)
+    } else {
+      _window.location.hash = queryString
+    }
+    return true
   }
 }
 

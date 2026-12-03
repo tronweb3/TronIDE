@@ -1,0 +1,31 @@
+{
+  "folder": "minimatch5-reviewed",
+  "upstream": {
+    "name": "minimatch",
+    "version": "5.1.8",
+    "tarball": "https://registry.npmjs.org/minimatch/-/minimatch-5.1.8.tgz",
+    "integrity": "sha512-7RN35vit8DeBclkofOVmBY0eDAZZQd1HzmukRdSyz95CRh8FT54eqnbj0krQr3mrHR6sfRyYkyhwBWjoV5uqlQ==",
+    "gitHead": "e92ae291a1e512f2d7ae13d6797b02315f68a40c"
+  },
+  "changedRuntime": [
+    "minimatch.js"
+  ],
+  "disposition": "not_affected",
+  "files": {
+    "LICENSE": "d11323827fa4edeaafc437cc5b91b6971b335f0127efeeb42bf5122fe8657e8f",
+    "changelog.md": "be0ef5f8b1a844c0e6e4fb028c946d741ff1bd7fda8570ecf2be7e459fcbe991",
+    "README.md": "a7904f7ea2015099aedaeeeec327a7831eafe9090cfa297aacbb1d414d9d07be",
+    "package.json": "f1115903bde0460cbb4d72cccbc1bf74741627009266b758eafddc8975b8d694",
+    "minimatch.js": "dbc54b7cf82f9e7c346ea9f6dfb91c7196202444ad42691a4ad88dfb2316b785",
+    "lib/path.js": "ac5d377288c45e5c5ea8b2deb593a5083a71d672099b52a9bf4a75d35de69e54"
+  },
+  "advisoryReviews": [
+    {
+      "id": 1244623,
+      "url": "https://github.com/advisories/GHSA-g3hv-75wg-m249",
+      "title": "minimatch has potential denial of service via globparts amplification",
+      "severity": "moderate",
+      "vulnerable_versions": ">=7.0.0 <11.0.1"
+    }
+  ]
+}

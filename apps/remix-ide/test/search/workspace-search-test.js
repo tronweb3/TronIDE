@@ -11,8 +11,8 @@ const files = [
 ]
 
 const legacy = searchWorkspaceFiles(files, 'Storage')
-assert.strictEqual(legacy.totalMatches, 1)
-assert.strictEqual(legacy.fileMatches, 1)
+assert.strictEqual(legacy.totalMatches, 2)
+assert.strictEqual(legacy.fileMatches, 2)
 assert.strictEqual(legacy.results[0].path, 'contracts/1_Storage.sol')
 assert.strictEqual(legacy.results[0].line, 1)
 assert.strictEqual(legacy.results[0].column, 10)
@@ -92,3 +92,12 @@ assert.strictEqual(matchesGlob('.git/config', '.*/**/*'), true)
 assert.strictEqual(matchesGlob('scripts/deploy.js', 'contracts/**/*.sol'), false)
 
 console.log('workspace search tests passed')
+
+// Generated output is quiet by default; the existing exclude field opts in.
+const generated = [
+  { path: 'contracts/A.sol', content: 'needle' },
+  { path: 'artifacts/A.json', content: 'needle' },
+  { path: 'contracts/artifacts/A_metadata.json', content: 'needle' }
+]
+assert.deepStrictEqual(searchWorkspaceFiles(generated, 'needle').groups.map(group => group.path), ['contracts/A.sol'])
+assert.strictEqual(searchWorkspaceFiles(generated, { query: 'needle', excludePattern: '.*/**/*' }).fileMatches, 3)

@@ -1,6 +1,19 @@
 {
   "name": "remix-code-reader",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
   "sourceRoot": "libs/remix-code-reader/src",
   "projectType": "application",
-  "targets": {}
+  "targets": {
+    "build": {
+      "dependsOn": []
+    },
+    "lint": {
+      "executor": "@nx/eslint:lint",
+      "options": {
+        "lintFilePatterns": [
+          "libs/remix-code-reader/src/**/*.{js,jsx,cjs,mjs,ts,tsx}"
+        ]
+      }
+    }
+  }
 }

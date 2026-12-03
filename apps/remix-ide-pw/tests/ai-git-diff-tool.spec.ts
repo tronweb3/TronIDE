@@ -1,5 +1,6 @@
 import { test, expect, Page } from '@playwright/test'
 import { dismissWelcomeModal } from './helpers'
+import { publicExpressionFiles, privateFallbackFiles, privateUnquotedFiles } from './fixtures/qa197220-boundaries'
 
 // git_diff: line-level working-tree-vs-HEAD diff through dGitProvider
 // (statusMatrix + readBlob) rendered by the assistant's self-contained LCS
@@ -34,11 +35,12 @@ async function editStorage (page: Page, marker: string) {
   await page.waitForTimeout(1_000)
 }
 async function setKeyAndGateway (page: Page) {
-  await page.locator('[data-id="aiApiKeyInput"]').fill('sk-gw-shortkey-123')
   await page.locator('[data-id="aiBaseUrlInput"]').fill(GW)
+  await page.locator('[data-id="aiApiKeyInput"]').fill('sk-gw-shortkey-123')
 }
 async function ask (page: Page, q: string) {
   await page.locator('.textarea-wrapper textarea').fill(q)
+  await expect(page.locator('[data-id="aiSendButton"]')).toBeEnabled()
   await page.locator('.textarea-wrapper textarea').press('Enter')
 }
 function mockToolSequence (page: Page, tools: Array<{ name: string, input: any }>, finalText: string) {
@@ -114,4 +116,90 @@ test.describe('AI git_diff tool', () => {
 
     expect(pageErrors).toEqual([])
   })
+})
+
+test('QA197 real git_diff excludes tracked and untracked credential bodies from the model exchange', { tag: '@gate' }, async ({ page }) => {
+  const cap = await mockToolSequence(page, [
+    { name: 'git_diff', input: {} },
+    { name: 'git_diff', input: { path: '.env.qa' } },
+    { name: 'read_file', input: { path: 'Secret.sol' } }
+  ], 'QA197-PRIVACY-DONE')
+  await openHome(page)
+  await page.evaluate(() => {
+    const fs = (window as any).remixFileSystem
+    fs.writeFileSync('/.workspaces/default_workspace/.env.qa', 'QA197_PRIVATE_COMMITTED')
+    fs.writeFileSync('/.workspaces/default_workspace/Secret.sol', 'pragma solidity ^0.8.0; contract Secret {}')
+  })
+  await openGitPanel(page)
+  const init = page.locator('[data-id="gitInit"]')
+  if (await init.isVisible()) await init.click()
+  await expect(page.locator('[data-id="gitBranchSelect"]')).toBeVisible()
+  await page.locator('[data-id="gitStageAll"]').click()
+  await expect(page.locator('[data-id="gitCommit"]')).toBeEnabled()
+  await page.locator('[data-id="gitCommitMessage"]').fill('synthetic privacy baseline')
+  await page.locator('[data-id="gitCommit"]').click()
+  await expect(page.locator('[data-id="gitLogEntry"]').filter({ hasText: 'synthetic privacy baseline' })).toBeVisible()
+  await page.evaluate(() => {
+    const fs = (window as any).remixFileSystem
+    for (const file of ['.env.qa', 'qa.pem', 'wallet.txt', 'secrets.txt', '.secret', 'mnemonic.txt']) {
+      fs.writeFileSync('/.workspaces/default_workspace/' + file, 'QA197_PRIVATE_WORKING_' + file)
+    }
+    fs.writeFileSync('/.workspaces/default_workspace/Secret.sol', 'pragma solidity ^0.8.0; contract Secret { uint public ordinary = 7; }')
+  })
+  await setKeyAndGateway(page)
+  await page.locator('[data-id="aiContextSelect"] .ant-select').click()
+  await page.locator('.ant-select-dropdown:visible .ant-select-item-option').filter({ hasText: /^None/ }).click()
+  await page.locator('.ai-topset-wrapper .ant-collapse-header').click()
+  await ask(page, 'Review the diff and read Secret.sol.')
+  await expect(page.locator('.chat-content-wrapper')).toContainText('QA197-PRIVACY-DONE')
+  expect(cap.results).toHaveLength(3)
+  expect(JSON.stringify(cap.results)).not.toContain('QA197_PRIVATE')
+  expect(cap.results[0]).toContain('ordinary = 7')
+  expect(cap.results[1]).toContain('not sent to AI')
+  expect(cap.results[2]).toContain('contract Secret')
+})
+
+test('QA201 prefixed drive paths are rejected at the AI boundary without opening localhost', { tag: '@gate' }, async ({ page }) => {
+  const paths = ['/D:/outside.sol', 'localhost/D:/outside.sol', 'browser/D:/outside.sol']
+  const cap = await mockToolSequence(page, paths.map(path => ({ name: 'read_file', input: { path } })), 'QA201-PATHS-BLOCKED')
+  await openHome(page)
+  await setKeyAndGateway(page)
+  await ask(page, 'Check these synthetic invalid paths without connecting a daemon.')
+  await expect(page.locator('.chat-content-wrapper')).toContainText('QA201-PATHS-BLOCKED')
+  expect(cap.results).toHaveLength(paths.length)
+  for (const result of cap.results) expect(result).toContain('workspace-relative path without drive letters or backslashes')
+})
+
+test('QA197 latest git_diff excludes saved tracked and untracked fallbacks but includes public expressions', { tag: '@gate' }, async ({ page }) => {
+  const cap = await mockToolSequence(page, [
+    { name: 'git_diff', input: {} }, { name: 'git_diff', input: { path: 'settings.js' } },
+    { name: 'read_file', input: { path: 'expressions.js' } }
+  ], 'QA197-LATEST-DONE')
+  await openHome(page)
+  await page.evaluate(() => {
+    const fs = (window as any).remixFileSystem
+    fs.writeFileSync('/.workspaces/default_workspace/settings.js', '// baseline')
+    fs.writeFileSync('/.workspaces/default_workspace/expressions.js', '// baseline')
+  })
+  await openGitPanel(page)
+  await page.locator('[data-id="gitInit"]').click()
+  await expect(page.locator('[data-id="gitBranchSelect"]')).toBeVisible()
+  await page.locator('[data-id="gitStageAll"]').click()
+  await expect(page.locator('[data-id="gitCommit"]')).toBeEnabled()
+  await page.locator('[data-id="gitCommitMessage"]').fill('test: establish privacy baseline')
+  await page.locator('[data-id="gitCommit"]').click()
+  await expect(page.locator('[data-id="gitLogEntry"]').filter({ hasText: 'establish privacy baseline' })).toBeVisible()
+  await page.evaluate(input => {
+    const fs = (window as any).remixFileSystem
+    for (const [path, content] of Object.entries(input)) fs.writeFileSync('/.workspaces/default_workspace/' + path, content, 'utf8')
+    for (const [path, content] of Object.entries(input)) if (fs.readFileSync('/.workspaces/default_workspace/' + path, 'utf8') !== content) throw new Error('Fixture was not saved: ' + path)
+  }, { 'settings.js': privateFallbackFiles['regex-fallback.js'], 'new-default.py': privateFallbackFiles['environment-default.py'], ...privateUnquotedFiles, 'expressions.js': publicExpressionFiles['expressions.js'] })
+  await setKeyAndGateway(page)
+  await ask(page, 'Inspect these local synthetic changes; do not write anything.')
+  await expect(page.locator('.chat-content-wrapper')).toContainText('QA197-LATEST-DONE')
+  expect(cap.results).toHaveLength(3)
+  expect(cap.results[0]).toContain('QA_PUBLIC_EXPRESSIONS')
+  expect(cap.results[1]).toContain('Credential and wallet files were omitted from the diff.')
+  expect(cap.results.join('\n')).not.toMatch(/synthetic-(?:slash-fallback|python-default)/)
+  for (const value of ['QaMarker2026!', 'qa-marker-0123456789abcdef', 'QaMarker$2026+/#=', 'Q'.repeat(34)]) expect(cap.results.join('\n')).not.toContain(value)
 })

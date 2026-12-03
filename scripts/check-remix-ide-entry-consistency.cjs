@@ -20,6 +20,8 @@ const project = JSON.parse(fs.readFileSync(projectPath, 'utf8'))
 const webpackConfig = fs.readFileSync(webpackPath, 'utf8')
 
 const nxMain = normalizeEntry(project?.targets?.build?.options?.main)
+const additionalEntries = project?.targets?.build?.options?.additionalEntryPoints || []
+const preservesNxEntries = /\bentry\s*:\s*nxWebpackConfig\.entry\b/.test(webpackConfig)
 const webpackEntryMatch = webpackConfig.match(/entry\s*:\s*['"]([^'"]+)['"]/) || webpackConfig.match(/entry\s*=\s*['"]([^'"]+)['"]/)
 
 if (!nxMain) {
@@ -27,8 +29,37 @@ if (!nxMain) {
   process.exit(1)
 }
 
+if (preservesNxEntries) {
+  const names = new Set()
+  for (const entry of additionalEntries) {
+    const entryName = typeof entry?.entryName === 'string' ? entry.entryName.trim() : ''
+    const entryPath = normalizeEntry(entry?.entryPath)
+    if (!entryName || !entryPath) {
+      console.error('Every targets.build.options.additionalEntryPoints item must declare entryName and entryPath')
+      process.exit(1)
+    }
+    if (names.has(entryName)) {
+      console.error(`Duplicate additional entry name: ${entryName}`)
+      process.exit(1)
+    }
+    if (!fs.existsSync(path.join(root, entryPath))) {
+      console.error(`Additional entry does not exist: ${entryPath}`)
+      process.exit(1)
+    }
+    names.add(entryName)
+  }
+
+  console.log(`Remix IDE entry check passed: ${nxMain} (${additionalEntries.length} additional entr${additionalEntries.length === 1 ? 'y' : 'ies'} preserved)`)
+  process.exit(0)
+}
+
 if (!webpackEntryMatch) {
-  console.error('Cannot find entry in apps/remix-ide/webpack.config.js')
+  console.error('Cannot find a literal entry or preserved Nx entries in apps/remix-ide/webpack.config.js')
+  process.exit(1)
+}
+
+if (additionalEntries.length) {
+  console.error('A literal webpack entry would discard targets.build.options.additionalEntryPoints; preserve nxWebpackConfig.entry instead')
   process.exit(1)
 }
 

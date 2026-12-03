@@ -7,6 +7,7 @@
   letter-spacing: 0;
 }
 .common-modal .ant-modal-header {
+  background-color: var(--ai-top-bg);
   padding: 30px 30px 20px;
   text-align: center;
   border: none;
@@ -18,7 +19,7 @@
   font-weight: 700;
   font-size: 20px;
   line-height: 24px;
-  color: #101010;
+  color: var(--ai-title);
 }
 @keyframes loading {
   from {
@@ -72,7 +73,7 @@
   justify-content: space-between;
   align-items: center;
 }
-.common-modal .btns > span {
+.common-modal .btns > button {
   display: inline-block;
   box-sizing: border-box;
   flex: 1;
@@ -83,6 +84,9 @@
   line-height: 40px;
   font-weight: 400;
   color: var(--btn-text-light);
+  background: transparent;
+  padding: 0;
+  font-family: inherit;
   cursor: pointer;
 }
 .common-modal .btns .cancel-btn:hover {

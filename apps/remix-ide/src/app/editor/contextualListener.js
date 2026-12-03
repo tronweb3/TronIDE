@@ -21,7 +21,7 @@
 import { Plugin } from '@remixproject/engine'
 import * as packageJson from '../../../../../package.json'
 
-import { sourceMappingDecoder } from '@remix-project/remix-debug'
+import * as sourceMappingDecoder from '@remix-project/remix-debug/src/source/sourceMappingDecoder'
 const { AstWalker } = require('@remix-project/remix-astwalker')
 const csjs = require('csjs-inject')
 const EventManager = require('../../lib/events')
