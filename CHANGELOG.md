@@ -7,9 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### v2.4.0 release scope
+## [2.4.0] - 2026-12-04
 
-v2.4.0 includes the changes originally planned for v2.3.3, which was not released separately. No release date has been set here. The in-app Release Notes combine both versions under v2.4.0.
+v2.4.0 includes the changes originally planned for v2.3.3, which was not released separately. The in-app Release Notes combine both versions under v2.4.0.
 
 ### Added
 - Guided AI tasks with Home shortcuts, visible steps, local session/run/artifact history, TRON knowledge, context-bound write approvals, and read-only Review mode with editable workspace copies.

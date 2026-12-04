@@ -103,9 +103,9 @@ test.describe('Release notes', () => {
   })
 
   for (const copy of [
-    { locale: 'en', date: '2026-12-03', storage: 'IndexedDB storage & project handoff', ai: 'Guided AI workflows', combined: 'Includes all changes from v2.3.3.' },
-    { locale: 'zh-CN', date: '2026 年 12 月 3 日', storage: 'IndexedDB 存储与项目交接', ai: '引导式 AI 工作流', combined: '包含 v2.3.3 的全部变更。' },
-    { locale: 'zh-TW', date: '2026 年 12 月 3 日', storage: 'IndexedDB 儲存與專案交接', ai: '引導式 AI 工作流程', combined: '包含 v2.3.3 的全部變更。' }
+    { locale: 'en', date: '2026-12-04', storage: 'IndexedDB storage & project handoff', ai: 'Guided AI workflows', combined: 'Includes all changes from v2.3.3.' },
+    { locale: 'zh-CN', date: '2026 年 12 月 4 日', storage: 'IndexedDB 存储与项目交接', ai: '引导式 AI 工作流', combined: '包含 v2.3.3 的全部变更。' },
+    { locale: 'zh-TW', date: '2026 年 12 月 4 日', storage: 'IndexedDB 儲存與專案交接', ai: '引導式 AI 工作流程', combined: '包含 v2.3.3 的全部變更。' }
   ]) {
     test(`TC-RN-007: merged release content follows the saved ${copy.locale} language`, async ({ page }) => {
       await page.addInitScript(locale => localStorage.setItem('tronide.locale', locale), copy.locale)

@@ -215,7 +215,7 @@ const css = csjs`
 const RELEASES = [
   {
     version: '2.4.0',
-    date: '2026-12-03',
+    date: '2026-12-04',
     tag: 'Current',
     summary: 'AI workflows, IndexedDB storage, and richer local development tools. Includes all changes from v2.3.3.',
     areas: [
