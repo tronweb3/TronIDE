@@ -30,3 +30,7 @@ export const extractParentFromKey = (key: string):string => {
 
   return keyPath.join('/')
 }
+
+export const getRenamedPath = (oldPath: string, name: string): string => {
+  return oldPath.slice(0, oldPath.lastIndexOf('/') + 1) + name
+}

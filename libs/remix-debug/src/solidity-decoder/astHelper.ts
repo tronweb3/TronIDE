@@ -28,9 +28,9 @@ import { AstWalker } from '@remix-project/remix-astwalker'
   */
 export function extractContractDefinitions (sourcesList) {
   const ret = {
-    contractsById: {},
-    contractsByName: {},
-    sourcesByContract: {}
+    contractsById: Object.create(null),
+    contractsByName: Object.create(null),
+    sourcesByContract: Object.create(null)
   }
   const walker = new AstWalker()
   for (const k in sourcesList) {
@@ -122,14 +122,20 @@ export function extractStatesDefinitions (sourcesList, contracts) {
   if (!contracts) {
     contracts = extractContractDefinitions(sourcesList)
   }
-  const ret = {}
+  const ret = Object.create(null)
+  const aliases = new Map<string, string[]>()
   for (const contract in contracts.contractsById) {
     const name = contracts.contractsById[contract].name
     const source = contracts.sourcesByContract[contract]
     const fullName = source + ':' + name
     const state = extractStateDefinitions(fullName, sourcesList, contracts)
     ret[fullName] = state
-    ret[name] = state // solc < 0.4.9
+    aliases.set(name, [...(aliases.get(name) || []), fullName])
+  }
+  // Legacy callers may use bare names, but ambiguity must never choose the
+  // first/last AST. Modern callers retain the exact matched source identity.
+  for (const [name, fullNames] of aliases) {
+    if (fullNames.length === 1) ret[name] = ret[fullNames[0]] // solc < 0.4.9
   }
   return ret
 }

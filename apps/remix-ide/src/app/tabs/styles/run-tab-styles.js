@@ -114,6 +114,118 @@ var css = csjs`
   .runTabView::-webkit-scrollbar {
     display: none;
   }
+  .moduleCard {
+    padding: 0 24px 12px;
+    margin: 0;
+    background: none;
+  }
+  .moduleHeader {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 40px;
+  }
+  .moduleHeader > :first-child {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .moduleHeaderActions {
+    display: flex;
+    align-items: center;
+    flex: 0 0 auto;
+    gap: 8px;
+  }
+  .moduleBody {
+    min-width: 0;
+  }
+  .moduleToggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    margin: 8px 0;
+    padding: 0;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+  }
+  .moduleToggle:hover {
+    background: color-mix(in srgb, currentColor 10%, transparent);
+  }
+  .moduleToggle:focus-visible {
+    outline: 2px solid var(--info);
+    outline-offset: 2px;
+  }
+  .moduleToggle .fa-chevron-right {
+    transition: transform 120ms ease;
+  }
+  .moduleToggle[aria-expanded='true'] .fa-chevron-right {
+    transform: rotate(90deg);
+  }
+  .protocolSummary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    list-style: none;
+    font-weight: 600;
+    cursor: pointer;
+    overflow-wrap: anywhere;
+  }
+  .protocolSummary::-webkit-details-marker {
+    display: none;
+  }
+  .protocolSummary::after {
+    content: '';
+    flex: 0 0 6px;
+    width: 6px;
+    height: 6px;
+    margin-right: 3px;
+    border-right: 1px solid currentColor;
+    border-bottom: 1px solid currentColor;
+    transform: rotate(-45deg);
+  }
+  .protocolDetails[open] > .protocolSummary::after {
+    transform: rotate(45deg);
+  }
+  .protocolSummary:focus-visible {
+    outline: 2px solid var(--info);
+    outline-offset: 3px;
+  }
+  .toolHeader {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .toolHeader > :first-child {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .toolActions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .toolActions > button {
+    flex: 0 0 auto;
+    max-width: 100%;
+  }
+  .snapshotForm {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .snapshotForm > input {
+    width: 100%;
+    min-width: 0;
+  }
   .settings {
     padding: 0 24px 16px;
   }
@@ -145,7 +257,11 @@ var css = csjs`
     align-items: center;
   }
   .account i {
-    margin-left: 12px;
+    margin-left: 0;
+  }
+  .account select {
+    /* Override the theme's important form-control font without shrinking other fields. */
+    font-size: 13px !important;
   }
   .col2 {
     border-radius: 3px;
@@ -335,13 +451,93 @@ var css = csjs`
     line-height: 1.3;
     color: #dc3545;
   }
+  .transactionAttempt {
+    margin: 4px 0;
+    padding: 7px 9px;
+    border: 1px solid color-mix(in srgb, var(--text-info) 34%, transparent);
+    border-left: 3px solid var(--info);
+    border-radius: 5px;
+    background: color-mix(in srgb, var(--light) 94%, var(--info) 6%);
+    color: var(--text);
+    font-size: 11px;
+  }
+  .transactionAttempt[data-status='success'] {
+    border-left-color: var(--success);
+  }
+  .transactionAttempt[data-status='error'] {
+    border-left-color: var(--danger);
+  }
+  .transactionAttempt[data-status='canceled'] {
+    border-left-color: var(--warning);
+  }
+  .transactionAttemptHeader {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px;
+  }
+  .transactionAttemptOperation {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .transactionAttemptStatus {
+    padding: 2px 6px;
+    border-radius: 999px;
+    background: color-mix(in srgb, currentColor 9%, transparent);
+    font-size: 10px;
+    font-weight: 700;
+  }
+  .transactionAttemptEvents {
+    margin: 6px 0 0;
+    padding-left: 18px;
+  }
+  .transactionAttemptEvents li {
+    display: grid;
+    grid-template-columns: 70px minmax(0, 1fr);
+    gap: 6px;
+    margin-top: 3px;
+    overflow-wrap: anywhere;
+  }
+  .transactionAttemptEvents time {
+    color: var(--text-info);
+    font-variant-numeric: tabular-nums;
+  }
+  .transactionAttemptEvents li[data-phase='error'] span {
+    color: var(--danger);
+  }
+  .transactionAttemptEvents li[data-phase='success'] span {
+    color: var(--success);
+  }
+  .transactionAttemptActions {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 6px;
+  }
+  .transactionAttemptActions:empty {
+    display: none;
+  }
+  .transactionAttemptActions button {
+    min-height: 26px;
+    padding: 2px 8px;
+    border: 1px solid var(--secondary);
+    border-radius: 4px;
+    background: var(--light);
+    color: var(--text);
+    cursor: pointer;
+    font-weight: 700;
+  }
+  .transactionAttemptActions button:focus {
+    outline: 2px solid var(--info);
+    outline-offset: 1px;
+  }
   .extendWrapper {
     display: none;
   }
   .extendBtn {
     width: 100%;
     cursor: pointer;
-    margin: 0.8rem 0 -16px;
+    margin: 0.8rem 0 0;
     text-align: center;
   }
   .deployDropdown {

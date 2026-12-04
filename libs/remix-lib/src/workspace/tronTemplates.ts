@@ -4,6 +4,22 @@ export interface TronTemplate {
   path: string
   description: string
   content: string
+  files?: TronTemplateFile[]
+  supportedVersions?: {
+    tronide: string
+    javaTron: string
+    solidity: string
+  }
+  supportedNetworks?: string[]
+  verification?: {
+    status: 'smoke-tested' | 'fixture-only' | 'needs-review'
+    evidence: string[]
+  }
+}
+
+export interface TronTemplateFile {
+  path: string
+  content: string
 }
 
 export const TRON_TEMPLATES: TronTemplate[] = [
@@ -228,6 +244,75 @@ contract TRC721Minimal {
 `
   },
   {
+    id: 'tron-resource-reconciliation',
+    name: 'TRON Resource Reconciliation',
+    path: 'contracts/ResourceReconciliation.sol',
+    description: 'A small transaction/event fixture for comparing TVM energy, bandwidth, fee, and receipt data in Deploy & Run and transaction history.',
+    supportedVersions: { tronide: '2.4.0', javaTron: 'GreatVoyage-v4.8.2.2', solidity: '0.8.20' },
+    supportedNetworks: ['nile', 'shasta', 'mainnet'],
+    verification: {
+      status: 'smoke-tested',
+      evidence: ['Compiles as a self-contained Solidity fixture.', 'Use a real TRON receipt to verify resource fields; the contract does not invent energy estimates.']
+    },
+    content: `// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.20;
+
+/// @notice Use this fixture to compare TVM receipt resources across VM and Nile.
+contract ResourceReconciliation {
+    uint256 public checkpointCount;
+    uint256 public lastValue;
+
+    event ResourceCheckpoint(address indexed sender, uint256 indexed sequence, uint256 value);
+
+    function writeCheckpoint(uint256 value) external {
+        checkpointCount += 1;
+        lastValue = value;
+        emit ResourceCheckpoint(msg.sender, checkpointCount, value);
+    }
+
+    function readCheckpoint() external view returns (uint256 count, uint256 value) {
+        return (checkpointCount, lastValue);
+    }
+}
+`
+  },
+  {
+    id: 'tron-dapp-handoff',
+    name: 'TRON DApp Handoff Fixture',
+    path: 'contracts/DAppHandoffFixture.sol',
+    description: 'A view/write/payable fixture designed for the ABI-driven DApp Workbench, exact-network binding, sandbox preview, and ZIP handoff flow.',
+    supportedVersions: { tronide: '2.4.0', javaTron: 'GreatVoyage-v4.8.2.2', solidity: '0.8.20' },
+    supportedNetworks: ['nile', 'shasta', 'mainnet'],
+    verification: {
+      status: 'smoke-tested',
+      evidence: ['Includes view, state-changing, event, and payable entry points for generated ABI forms.', 'Generated DApp preview remains sandboxed and write-disabled until run with TronLink on the bound network.']
+    },
+    content: `// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.20;
+
+/// @notice Deliberately simple fixture for TronIDE DApp Workbench tests.
+contract DAppHandoffFixture {
+    uint256 public value;
+
+    event ValueChanged(address indexed sender, uint256 value);
+    event Deposit(address indexed sender, uint256 amount);
+
+    function setValue(uint256 nextValue) external {
+        value = nextValue;
+        emit ValueChanged(msg.sender, nextValue);
+    }
+
+    function getValue() external view returns (uint256) {
+        return value;
+    }
+
+    function deposit() external payable {
+        emit Deposit(msg.sender, msg.value);
+    }
+}
+`
+  },
+  {
     id: 'library-deploy',
     name: 'Library Deployment',
     path: 'contracts/LibraryDeployment.sol',
@@ -247,9 +332,138 @@ contract LibraryDeployment {
     }
 }
 `
+  },
+  {
+    id: 'prague-osaka-compatibility',
+    name: 'Prague / Osaka Compatibility',
+    path: 'contracts/P256Verifier.sol',
+    description: 'P-256 verification and Prague historical block-hash examples with deployment compatibility checks.',
+    content: `// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.20;
+
+/// @title P-256 signature verification through the Osaka precompile.
+/// @notice Deploy only when TronIDE reports Osaka as Active.
+contract P256Verifier {
+    address internal constant P256_PRECOMPILE = address(0x100);
+
+    function verify(
+        bytes32 messageHash,
+        bytes32 r,
+        bytes32 s,
+        bytes32 publicKeyX,
+        bytes32 publicKeyY
+    ) external view returns (bool) {
+        (bool success, bytes memory result) = P256_PRECOMPILE.staticcall(
+            abi.encodePacked(messageHash, r, s, publicKeyX, publicKeyY)
+        );
+        return success && result.length == 32 && abi.decode(result, (uint256)) == 1;
+    }
+}
+`,
+    files: [
+      {
+        path: 'contracts/P256Verifier.sol',
+        content: `// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.20;
+
+/// @title P-256 signature verification through the Osaka precompile.
+/// @notice Deploy only when TronIDE reports Osaka as Active.
+contract P256Verifier {
+    address internal constant P256_PRECOMPILE = address(0x100);
+
+    function verify(
+        bytes32 messageHash,
+        bytes32 r,
+        bytes32 s,
+        bytes32 publicKeyX,
+        bytes32 publicKeyY
+    ) external view returns (bool) {
+        (bool success, bytes memory result) = P256_PRECOMPILE.staticcall(
+            abi.encodePacked(messageHash, r, s, publicKeyX, publicKeyY)
+        );
+        return success && result.length == 32 && abi.decode(result, (uint256)) == 1;
+    }
+}
+`
+      },
+      {
+        path: 'contracts/PragueHistory.sol',
+        content: `// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.20;
+
+/// @title Read recent and Prague-era historical block hashes.
+contract PragueHistory {
+    address internal constant HISTORY_CONTRACT = 0x0000F90827F1C53a10cb7A02335B175320002935;
+    uint256 internal constant HISTORY_WINDOW = 8191;
+
+    function historicalBlockHash(uint256 blockNumber) external view returns (bytes32 hash, bool available) {
+        if (blockNumber >= block.number) return (bytes32(0), false);
+
+        uint256 distance = block.number - blockNumber;
+        if (distance <= 256) {
+            hash = blockhash(blockNumber);
+            return (hash, hash != bytes32(0));
+        }
+        if (distance > HISTORY_WINDOW) return (bytes32(0), false);
+
+        (bool success, bytes memory result) = HISTORY_CONTRACT.staticcall(abi.encode(blockNumber));
+        if (!success || result.length != 32) return (bytes32(0), false);
+        hash = abi.decode(result, (bytes32));
+        return (hash, hash != bytes32(0));
+    }
+}
+`
+      },
+      {
+        path: 'tests/P256Verifier_test.sol',
+        content: `// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.20;
+
+import "../contracts/P256Verifier.sol";
+
+/// @notice Minimal smoke test: an all-zero signature must never verify.
+contract P256VerifierTest {
+    function testInvalidSignatureReturnsFalse() external returns (bool) {
+        P256Verifier verifier = new P256Verifier();
+        bool valid = verifier.verify(bytes32(0), bytes32(0), bytes32(0), bytes32(0), bytes32(0));
+        require(!valid, "zero signature unexpectedly verified");
+        return true;
+    }
+}
+`
+      },
+      {
+        path: 'README.md',
+        content: `# Prague / Osaka compatibility example
+
+This workspace demonstrates two protocol-dependent features:
+
+- \`P256Verifier.sol\` calls the P-256 verification precompile at \`0x100\` and requires **Osaka**.
+- \`PragueHistory.sol\` reads older block hashes from the Prague history contract and requires **Prague**.
+
+Open **Deploy & Run Transactions** before deployment. TronIDE reads \`getAllowTvmPrague\` and
+\`getAllowTvmOsaka\` from the selected node, scans creation and runtime bytecode, and blocks a
+deployment when a required upgrade is not active or cannot be verified.
+
+The JavaScript VM does not advertise these TRON chain parameters, so deployment of these examples
+is intentionally blocked there. Compile with a TRON-supported Solidity compiler, connect TronLink to
+Nile, confirm both badges show **Active**, and then deploy. Do not use the example with production keys
+or assets without an independent security review.
+
+Dynamic call targets cannot be identified by the first-pass bytecode scanner. A clean scan is therefore
+not a proof that a contract has no protocol dependency.
+`
+      }
+    ]
   }
 ]
 
 export function getTronTemplate (id: string): TronTemplate | undefined {
   return TRON_TEMPLATES.find((template) => template.id === id)
+}
+
+export function getTronTemplateFiles (template: TronTemplate): TronTemplateFile[] {
+  return template.files && template.files.length
+    ? template.files
+    : [{ path: template.path, content: template.content }]
 }

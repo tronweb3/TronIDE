@@ -1,0 +1,15 @@
+{
+  "networkId": "nile",
+  "txHash": "bf81ef4d876d028ab9f1fa158ebabd7b931359bc77e97dcdae90f94eabc98c2d",
+  "transaction": {
+    "txID": "bf81ef4d876d028ab9f1fa158ebabd7b931359bc77e97dcdae90f94eabc98c2d",
+    "ret": [{ "contractRet": "SUCCESS" }],
+    "raw_data": { "contract": [{ "type": "TransferContract" }] }
+  },
+  "receipt": {
+    "id": "bf81ef4d876d028ab9f1fa158ebabd7b931359bc77e97dcdae90f94eabc98c2d",
+    "blockNumber": 70743280,
+    "blockTimeStamp": 1788750381000,
+    "receipt": { "net_usage": 270 }
+  }
+}

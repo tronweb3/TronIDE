@@ -66,6 +66,7 @@ export class Accounts {
       privateKey = Buffer.from(privateKey, 'hex')
       const address: Buffer = privateToAddress(privateKey)
       const addressStr = toChecksumAddress('0x' + address.toString('hex'))
+      this.vmContext.trackAddress(addressStr)
       this.accounts[addressStr] = { privateKey, nonce: 0 }
       this.accountsKeys[addressStr] = '0x' + privateKey.toString('hex')
 
@@ -115,7 +116,8 @@ export class Accounts {
       return cb(new Error('Invalid tokenValue: must be a non-negative integer'))
     }
 
-    if (new BN(String(tokenId), 10).lt(MIN_TRC10_TOKEN_ID)) {
+    tokenId = new BN(String(tokenId), 10).toString(10)
+    if (new BN(tokenId, 10).lt(MIN_TRC10_TOKEN_ID)) {
       return cb(new Error('Invalid tokenId: must be greater than 1000000'))
     }
 

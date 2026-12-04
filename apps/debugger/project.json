@@ -6,8 +6,10 @@
   "generators": {},
   "targets": {
     "build": {
-      "executor": "@nrwl/webpack:webpack",
-      "outputs": ["{options.outputPath}"],
+      "executor": "@nx/webpack:webpack",
+      "outputs": [
+        "{options.outputPath}"
+      ],
       "defaultConfiguration": "development",
       "options": {
         "compiler": "babel",
@@ -23,10 +25,15 @@
           "apps/debugger/src/index.html",
           "apps/debugger/src/favicon.ico"
         ],
-        "styles": ["apps/debugger/src/styles.css"],
+        "styles": [
+          "apps/debugger/src/styles.css"
+        ],
         "scripts": [],
         "webpackConfig": "apps/debugger/webpack.config.js",
-        "maxWorkers": 2
+        "maxWorkers": 2,
+        "babelUpwardRootMode": true,
+        "runtimeChunk": true,
+        "commonChunk": true
       },
       "configurations": {
         "production": {
@@ -54,7 +61,7 @@
       }
     },
     "serve": {
-      "executor": "@nrwl/web:dev-server",
+      "executor": "@nx/webpack:dev-server",
       "options": {
         "buildTarget": "debugger:build"
       },
@@ -67,8 +74,13 @@
     "lint": {
       "executor": "@angular-devkit/build-angular:tslint",
       "options": {
-        "tsConfig": ["apps/debugger/tsconfig.app.json"],
-        "exclude": ["**/node_modules/**", "!apps/debugger/**/*"]
+        "tsConfig": [
+          "apps/debugger/tsconfig.app.json"
+        ],
+        "exclude": [
+          "**/node_modules/**",
+          "!apps/debugger/**/*"
+        ]
       }
     }
   }

@@ -28,7 +28,7 @@ module.exports = {
 
   'Loads Icon\'s Panel': function (browser: NightwatchBrowser) {
     browser.waitForElementVisible('div[data-id="remixIdeIconPanel"]', 10000)
-      .waitForElementVisible('div[data-id="verticalIconsHomeIcon"]')
+      .waitForElementVisible('.top-header-wrapper [role="button"][aria-label="Home"]')
       .waitForElementVisible('div[plugin="filePanel"]')
       .waitForElementVisible('div[plugin="pluginManager"]')
       .waitForElementVisible('div[plugin="settings"]')
@@ -39,20 +39,36 @@ module.exports = {
       .assert.containsText('h6[data-id="sidePanelSwapitTitle"]', 'FILE EXPLORERS')
       .waitForElementVisible('div[data-id="filePanelFileExplorerTree"]')
       .waitForElementVisible('[data-id="treeViewLitreeViewItemcontracts"]')
-      .waitForElementVisible('[data-id="treeViewLitreeViewItemscripts"]')
       .waitForElementVisible('[data-id="treeViewLitreeViewItemtests"]')
-      .waitForElementVisible('[data-id="treeViewLitreeViewItemREADME.txt"]')
+      .clickIfPresent('li[data-id="treeViewLitreeViewItemcontracts"][aria-expanded="false"]')
+      .clickIfPresent('li[data-id="treeViewLitreeViewItemtests"][aria-expanded="false"]')
+      .waitForElementVisible('[data-id="treeViewLitreeViewItemcontracts/1_Storage.sol"]')
+      .waitForElementVisible('[data-id="treeViewLitreeViewItemcontracts/2_Owner.sol"]')
+      .waitForElementVisible('[data-id="treeViewLitreeViewItemcontracts/3_Ballot.sol"]')
+      .waitForElementVisible('[data-id="treeViewLitreeViewItemcontracts/4_Trc10.sol"]')
+      .waitForElementVisible('[data-id="treeViewLitreeViewItemtests/4_Ballot_test.sol"]')
+      .execute(function () {
+        return Array.from(document.querySelectorAll('li[data-id^="treeViewLitreeViewItemcontracts/"], li[data-id^="treeViewLitreeViewItemtests/"]'))
+          .map(element => element.getAttribute('data-id').replace('treeViewLitreeViewItem', '')).sort()
+      }, [], result => {
+        browser.assert.deepEqual(result.value, [
+          'contracts/1_Storage.sol', 'contracts/2_Owner.sol', 'contracts/3_Ballot.sol',
+          'contracts/4_Trc10.sol', 'tests/4_Ballot_test.sol'
+        ], 'the default workspace contains exactly the current four sample contracts and one test')
+      })
   },
 
   'Loads Main View': function (browser: NightwatchBrowser) {
     browser.waitForElementVisible('div[data-id="mainPanelPluginsContainer"]')
       .waitForElementVisible('div[data-id="landingPageHomeContainer"]')
       .waitForElementVisible('div[data-id="landingRemix220Shell"]')
-      .waitForElementVisible('div[data-id="landingProductTopBar"]')
+      .waitForElementVisible('.top-header-wrapper [role="button"][aria-label="Home"]')
       .waitForElementVisible('main[data-id="landingRemix220Main"]')
-      .waitForElementVisible('aside[data-id="landingRemix220RightRail"]')
-      .waitForElementVisible('div[data-id="landingBottomStatusBar"]')
-      .waitForElementVisible('div[data-id="landingPageHpSections"]')
+      .waitForElementVisible('section[data-id="landingRemix220Hero"]')
+      .waitForElementVisible('section[data-id="landingPrimaryActionsPanel"]')
+      .waitForElementVisible('section[data-id="landingAiTaskCards"]')
+      .waitForElementVisible('section[data-id="landingMostUsedPlugins"]')
+      .waitForElementVisible('section[data-id="landingAdvancedToolsPanel"]')
       .waitForElementVisible('div[data-id="terminalContainer"]')
   },
 
@@ -65,9 +81,9 @@ module.exports = {
   'Toggles Side Panel': function (browser: NightwatchBrowser) {
     browser.waitForElementVisible('div[data-id="remixIdeSidePanel"]')
       .assert.containsText('h6[data-id="sidePanelSwapitTitle"]', 'FILE EXPLORERS')
-      .clickLaunchIcon('filePanel')
+      .click('#icon-panel div[plugin="filePanel"]')
       .assert.hidden('div[data-id="remixIdeSidePanel"]')
-      .clickLaunchIcon('filePanel')
+      .click('#icon-panel div[plugin="filePanel"]')
       .assert.visible('div[data-id="remixIdeSidePanel"]')
       .assert.containsText('h6[data-id="sidePanelSwapitTitle"]', 'FILE EXPLORERS')
   },
@@ -75,9 +91,9 @@ module.exports = {
   'Toggles Terminal': function (browser: NightwatchBrowser) {
     browser.waitForElementVisible('div[data-id="terminalContainer"]')
       .assert.visible('div[data-id="terminalContainerDisplay"]')
-      .click('i[data-id="terminalToggleIcon"]')
+      .click('button[data-id="terminalToggleIcon"]')
       .checkElementStyle('div[data-id="terminalToggleMenu"]', 'height', '35px')
-      .click('i[data-id="terminalToggleIcon"]')
+      .click('button[data-id="terminalToggleIcon"]')
       .assert.visible('div[data-id="terminalContainerDisplay"]')
   },
 
@@ -109,12 +125,12 @@ module.exports = {
   'Switch Tabs using tabs icon': function (browser: NightwatchBrowser) {
     browser
       .waitForElementVisible('div[data-id="filePanelFileExplorerTree"]')
-      .click('[data-id="treeViewLitreeViewItemcontracts"]')
+      .clickIfPresent('li[data-id="treeViewLitreeViewItemcontracts"][aria-expanded="false"]')
       .openFile('contracts/3_Ballot.sol')
-      .assert.containsText('div[title="default_workspace/contracts/3_Ballot.sol"]', '3_Ballot.sol')
+      .assert.containsText('remix-tabs remix-tab.active[id="default_workspace/contracts/3_Ballot.sol"]', '3_Ballot.sol')
       .click('span[class^=dropdownCaret]')
       .click('#homeItem')
-      .assert.containsText('div[title="home"]', 'Home')
+      .assert.containsText('remix-tabs remix-tab.active[id="home"]', 'Home')
       .end()
   }
 }

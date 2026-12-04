@@ -21,6 +21,8 @@ var registry = require('../../global/registry')
 var remixLib = require('@remix-project/remix-lib')
 var yo = require('yo-yo')
 var EventsDecoder = remixLib.execution.EventsDecoder
+var transactionStatus = require('../ui/transaction-status')
+const { createTronResourceCostSummary } = require('../lib/tron-resource-accounting')
 
 const transactionDetailsLinks = {
   TRON: {
@@ -68,7 +70,7 @@ export function makeUdapp (blockchain, compilersArtefacts, logHtmlCallback) {
     let lastInfo = null
     while (Date.now() - start < TRON_INFO_BUDGET_MS) {
       const info = await blockchain.web3().trx.getUnconfirmedTransactionInfo(txHash)
-      if (info && Object.keys(info).length) {
+      if (info?.id && String(info.id).replace(/^0x/i, '').toLowerCase() === String(txHash).replace(/^0x/i, '').toLowerCase()) {
         lastInfo = info
         // A creation tx is only fully resolvable once contract_address is set, so
         // keep polling for it (blockNumber can appear first). A non-creation tx
@@ -108,15 +110,19 @@ export function makeUdapp (blockchain, compilersArtefacts, logHtmlCallback) {
           contractAddress,
           gasUsed: fee,
           logs: log,
-          status: true,
-          transactionHash: tx.hash
+          // Preserve the provider's actual TRON result. Previously every
+          // resolved receipt was marked successful, even when the full-node
+          // response contained receipt.result = FAILED.
+          status: transactionStatus.receiptStatus(txn),
+          transactionHash: tx.hash,
+          ...createTronResourceCostSummary(txn)
         }
         tx.returnValue = contractResult.length ? `0x${contractResult[0]}` : ''
 
         // Only memoize a fully-resolved receipt. Caching a creation receipt whose
         // contractAddress is still undefined would pin the deployed contract under
         // `undefined` in TxListener and block the retry that resolves the address.
-        if (!needsContractAddress || contractAddress) {
+        if (txn.id && (txn.contract_address || (!needsContractAddress && txn.blockNumber != null))) {
           _transactionReceipts[tx.hash] = receipt
         }
         cb(null, receipt)
@@ -150,7 +156,8 @@ export function makeUdapp (blockchain, compilersArtefacts, logHtmlCallback) {
   blockchain.startListening(txlistener)
 
   const eventsDecoder = new EventsDecoder({
-    resolveReceipt: transactionReceiptResolver
+    resolveReceipt: transactionReceiptResolver,
+    resolveContract: (address, tx) => txlistener.resolvedTransactionContract(tx, address)
   })
   txlistener.startListening()
   registry.put({ api: eventsDecoder, name: 'eventsDecoder' })

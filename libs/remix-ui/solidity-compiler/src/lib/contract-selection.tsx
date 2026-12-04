@@ -17,6 +17,7 @@
  * limitations under the License.
  */
 
+import { I18nText, I18nElement } from '../../../i18n/react'
 import React, { useState, useEffect } from 'react' // eslint-disable-line
 import { ContractSelectionProps } from './types'
 import { PublishToStorage } from '@remix-ui/publish-to-storage' // eslint-disable-line
@@ -32,13 +33,22 @@ export const ContractSelection = (props: ContractSelectionProps) => {
   const [storage, setStorage] = useState(null)
 
   useEffect(() => {
+    const labelCounts = new Map<string, number>()
+    for (const contract of Object.values(contractMap || {})) {
+      const label = `${contract.name} (${getFileName(contract.file)})`
+      labelCounts.set(label, (labelCounts.get(label) || 0) + 1)
+    }
     const contractList = contractMap ? Object.keys(contractMap).map((key) => ({
-      name: key,
-      file: getFileName(contractMap[key].file)
+      id: key,
+      name: contractMap[key].name,
+      // Keep ordinary labels compact; only ambiguous names need their path.
+      file: labelCounts.get(`${contractMap[key].name} (${getFileName(contractMap[key].file)})`) > 1
+        ? contractMap[key].file
+        : getFileName(contractMap[key].file)
     })) : []
 
     setContractList(contractList)
-    if (contractList.length) setSelectedContract(contractList[0].name)
+    if (contractList.length) setSelectedContract(contractList[0].id)
   }, [contractMap, contractsDetails])
 
   const resetStorage = () => {
@@ -96,7 +106,7 @@ export const ContractSelection = (props: ContractSelectionProps) => {
         <TreeViewItem id={`treeViewItem${key}`} key={keyPath} label={
           <div className="d-flex mt-2 flex-row remixui_label_item">
             <label className="small font-weight-bold pr-1 remixui_label_key">{ key }:</label>
-            <label className="m-0 remixui_label_value">{ typeof data.self === 'boolean' ? `${data.self}` : data.self }</label>
+            <label className="m-0 remixui_label_value">{ typeof data.self === 'boolean' ? <I18nText message={'{value0}'} values={{ value0: data.self }} /> : data.self }</label>
           </div>
         }>
           <TreeView id={`treeView${key}`} key={keyPath}>
@@ -108,7 +118,7 @@ export const ContractSelection = (props: ContractSelectionProps) => {
       return <TreeViewItem id={key.toString()} key={keyPath} label={
         <div className="d-flex mt-2 flex-row remixui_label_item">
           <label className="small font-weight-bold pr-1 remixui_label_key">{ key }:</label>
-          <label className="m-0 remixui_label_value">{ typeof data.self === 'boolean' ? `${data.self}` : data.self }</label>
+          <label className="m-0 remixui_label_value">{ typeof data.self === 'boolean' ? <I18nText message={'{value0}'} values={{ value0: data.self }} /> : data.self }</label>
         </div>
       } />
     }
@@ -151,7 +161,7 @@ export const ContractSelection = (props: ContractSelectionProps) => {
             }
           </div> // catch in case the parsing fails.
         } catch (e) {
-          node = <div>Unable to display "${propertyName}": ${e.message}</div>
+          node = <div><I18nText message={'Unable to display "$'} />{propertyName}": ${e.message}</div>
         }
       } else {
         node = <div> - </div>
@@ -185,7 +195,7 @@ export const ContractSelection = (props: ContractSelectionProps) => {
         {
           Object.keys(contractProperties).map((propertyName, index) => {
             const copyDetails = <span className="remixui_copyDetails"><CopyToClipboard content={contractProperties[propertyName]} direction='top' /></span>
-            const questionMark = <span className="remixui_questionMark"><i title={ help[propertyName] } className="fas fa-question-circle" aria-hidden="true"></i></span>
+            const questionMark = <span className="remixui_questionMark"><I18nElement as='i' i18nAttrs={['title']} title={help[propertyName]} className="fas fa-question-circle" aria-hidden="true" /></span>
 
             return (
               <div className="remixui_log" key={index}>
@@ -216,37 +226,35 @@ export const ContractSelection = (props: ContractSelectionProps) => {
         ? <section className="remixui_compilerSection pt-3">
           {/* Select Compiler Version */}
           <div className="mb-3">
-            <label className="remixui_compilerLabel form-check-label" htmlFor="compiledContracts">Contract</label>
+            <label className="remixui_compilerLabel form-check-label" htmlFor="compiledContracts"><I18nText message={'Contract'} /></label>
             <select onChange={(e) => handleContractChange(e.target.value)} value={selectedContract} data-id="compiledContracts" id="compiledContracts" className="custom-select">
-              { contractList.map(({ name, file }, index) => <option value={name} key={index}>{name} ({file})</option>)}
+              { contractList.map(({ id, name, file }) => <option value={id} key={id}>{name} ({file})</option>)}
             </select>
           </div>
           <article className="mt-2 pb-0">
-            <button data-id="compilation-details" className="btn btn-secondary btn-block" title="Display Contract Details" onClick={() => { details() }}>
-              Compilation Details
-            </button>
+            <I18nElement as={'button'} i18nAttrs={['title']} data-id="compilation-details" className="btn btn-secondary btn-block" title="Display Contract Details" onClick={() => { details() }}><I18nText message={'Compilation Details'} /></I18nElement>
             {/* Copy to Clipboard */}
             <div className="remixui_contractHelperButtons">
               <div className="input-group">
-                <div className="btn-group" role="group" aria-label="Copy to Clipboard">
-                  <CopyToClipboard title="Copy ABI to clipboard" content={copyABI()} direction='top'>
-                    <button className="btn remixui_copyButton" title="Copy ABI to clipboard">
+                <I18nElement as={'div'} i18nAttrs={['aria-label']} className="btn-group" role="group" aria-label="Copy to Clipboard">
+                  <I18nElement as={CopyToClipboard} i18nAttrs={['title']} title="Copy ABI to clipboard" content={copyABI()} direction='top'>
+                    <I18nElement as={'span'} i18nAttrs={['title']} className="btn remixui_copyButton" title="Copy ABI to clipboard">
                       <i className="remixui_copyIcon far fa-copy" aria-hidden="true"></i>
                       <span>ABI</span>
-                    </button>
-                  </CopyToClipboard>
-                  <CopyToClipboard title="Copy ABI to clipboard" content={copyBytecode()} direction='top'>
-                    <button className="btn remixui_copyButton" title="Copy Bytecode to clipboard">
+                    </I18nElement>
+                  </I18nElement>
+                  <I18nElement as={CopyToClipboard} i18nAttrs={['title']} title="Copy Bytecode to clipboard" content={copyBytecode()} direction='top'>
+                    <I18nElement as={'span'} i18nAttrs={['title']} className="btn remixui_copyButton" title="Copy Bytecode to clipboard">
                       <i className="remixui_copyIcon far fa-copy" aria-hidden="true"></i>
-                      <span>Bytecode</span>
-                    </button>
-                  </CopyToClipboard>
-                </div>
+                      <span><I18nText message={'Bytecode'} /></span>
+                    </I18nElement>
+                  </I18nElement>
+                </I18nElement>
               </div>
             </div>
           </article>
         </section> : <section className="remixui_container clearfix"><article className="px-2 mt-2 pb-0 d-flex w-100">
-          <span className="mt-2 mx-3 w-100 alert alert-warning" role="alert">No Contract Compiled Yet</span>
+          <span className="mt-2 mx-3 w-100 alert alert-warning" role="alert"><I18nText message={'No Contract Compiled Yet'} /></span>
         </article></section>
       }
       <PublishToStorage storage={storage} fileManager={fileManager} fileProvider={fileProvider} contract={contractsDetails[selectedContract]} resetStorage={resetStorage} />

@@ -18,16 +18,18 @@
  */
 
 var modal = require('./modaldialog.js')
-var yo = require('yo-yo')
+const { html: yo, i18nText } = require('../../../../../libs/remix-ui/i18n/dom')
+const { isUiMessage } = require('../../../../../libs/remix-ui/i18n/runtime')
 var css = require('./styles/modal-dialog-custom-styles')
-const { BN } = require('@tvmjs/util')
+const { BN } = require('ethereumjs-util')
 const helper = require('../../lib/helper.js')
 const remixLib = require('@remix-project/remix-lib')
 
 module.exports = {
   alert: function (title, text) {
-    if (text) return modal(title, yo`<div>${text}</div>`, null, { label: null })
-    return modal('Alert', yo`<div>${title}</div>`, null, { label: null })
+    const content = value => typeof value === 'string' || isUiMessage(value) ? i18nText(value) : value
+    if (text) return modal(title, yo`<div>${content(text)}</div>`, null, { label: null })
+    return modal('Alert', yo`<div>${content(title)}</div>`, null, { label: null })
   },
   prompt: function (title, text, inputValue, ok, cancel, focus) {
     return prompt(title, text, false, inputValue, ok, cancel, focus)
@@ -45,7 +47,7 @@ module.exports = {
         <input id="prompt2" type="password" name='prompt_text' class="${css.prompt_text}" oninput="${(e) => validateInput(e)}">
       </div>
     `
-    return modal(null, yo`<div>${text}<div>${input}</div></div>`,
+    return modal(null, yo`<div>${typeof text === 'string' || isUiMessage(text) ? i18nText(text) : text}<div>${input}</div></div>`,
       {
         fn: () => {
           if (typeof ok === 'function') {
@@ -67,12 +69,8 @@ module.exports = {
   promptTRC10Creation: function (address, tokens, vm, cb) {
     var text = `Set TRC10 balance to ${helper.shortenAddress(remixLib.util.addressToBase58(address))}`
     var tokensHeaderEl = yo`<div class="${css.prompt_token_row}">
-      <div class="${css.prompt_token_id}">
-        Token ID
-      </div>
-      <div class="${css.prompt_token_val}">
-        Token Balance
-      </div>
+      <div class="${css.prompt_token_id}"> ${i18nText('Token ID')} </div>
+      <div class="${css.prompt_token_val}"> ${i18nText('Token Balance')} </div>
     </div>`
 
     var tokensEl = []
@@ -114,9 +112,7 @@ module.exports = {
           >
         </div>
         <div class="${css.prompt_token_set}">
-          <button id="promptTokenSet" name='prompt_text' class="${css.prompt_text}" onclick=${() => setTokenBalance(address, vm, cb)}>
-            Set
-          </button>
+          <button id="promptTokenSet" name='prompt_text' class="${css.prompt_text}" onclick=${() => setTokenBalance(address, vm, cb)}> ${i18nText('Set')} </button>
         </div>
       </div>
     `
@@ -144,6 +140,8 @@ module.exports = {
     const input = yo`
       <textarea
         id="prompt_text"
+        aria-labelledby=${title ? 'modal-title-h6' : 'prompt-description'}
+        aria-describedby="prompt-description"
         data-id="modalDialogCustomPromptText"
         class=${css.prompt_text}
         rows="4"
@@ -151,7 +149,7 @@ module.exports = {
         oninput="${(e) => validateInput(e)}"
       ></textarea>
     `
-    return modal(title, yo`<div>${text}<div>${input}</div></div>`,
+    return modal(title, yo`<div><div id="prompt-description">${typeof text === 'string' || isUiMessage(text) ? i18nText(text) : text}</div><div>${input}</div></div>`,
       {
         fn: () => { if (typeof ok === 'function') ok(document.getElementById('prompt_text').value) }
       },
@@ -161,19 +159,19 @@ module.exports = {
     )
   },
   confirm: function (title, text, ok, cancel) {
-    return modal(title, yo`<div>${text}</div>`,
+    return modal(title, yo`<div>${typeof text === 'string' || isUiMessage(text) ? i18nText(text) : text}</div>`,
       {
         fn: () => { if (typeof ok === 'function') ok() }
       },
       {
         fn: () => { if (typeof cancel === 'function') cancel() }
-      }
+      }, undefined, { cancelOnHide: true }
     )
   }
 }
 
 const setTokenBalance = (address, vm, cb) => {
-  const tokenId = document.querySelector('#promptTokenId').value
+  let tokenId = document.querySelector('#promptTokenId').value
   const tokenValue = document.querySelector('#promptTokenVal').value
 
   const numReg = /^[\d]+$/
@@ -183,6 +181,7 @@ const setTokenBalance = (address, vm, cb) => {
   if (!numReg.test(tokenValue)) {
     return cb && cb('Token value must be a positive number')
   }
+  tokenId = new BN(tokenId, 10).toString(10)
   if (new BN(tokenId, 10).lt(new BN('1000001', 10))) {
     return cb && cb('Token ID must be > 1000000')
   }
@@ -231,6 +230,8 @@ function prompt (title, text, hidden, inputValue, ok, cancel, focus) {
       type=${type}
       name='prompt_text'
       id='prompt_text'
+      aria-labelledby=${title ? 'modal-title-h6' : 'prompt-description'}
+      aria-describedby="prompt-description"
       class="${css.prompt_text} form-control"
       value='${inputValue}'
       data-id="modalDialogCustomPromptText"
@@ -238,7 +239,7 @@ function prompt (title, text, hidden, inputValue, ok, cancel, focus) {
     >
   `
 
-  modal(title, yo`<div>${text}<div>${input}</div></div>`,
+  modal(title, yo`<div><div id="prompt-description">${typeof text === 'string' || isUiMessage(text) ? i18nText(text) : text}</div><div>${input}</div></div>`,
     {
       fn: () => { if (typeof ok === 'function') ok(document.getElementById('prompt_text').value) }
     },

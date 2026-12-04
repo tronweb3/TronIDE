@@ -102,7 +102,8 @@ export class FetchAndCompile extends Plugin {
     }
 
     // set the solidity contract code using metadata
-    await this.call('fileManager', 'setFile', `${targetPath}/${name}/${contractAddress}/metadata.json`, JSON.stringify(data.metadata, null, '\t'))
+    const review = await this.call('fileManager', 'getReviewMode')
+    if (!review?.enabled) await this.call('fileManager', 'setFile', `${targetPath}/${name}/${contractAddress}/metadata.json`, JSON.stringify(data.metadata, null, '\t'))
     const compilationTargets = {}
     for (let file in data.metadata.sources) {
       const urls = data.metadata.sources[file].urls
@@ -115,7 +116,7 @@ export class FetchAndCompile extends Plugin {
           } else {
             file = file.replace('browser/', '') // should be fixed in the remix IDE end.
             const path = `${targetPath}/${name}/${contractAddress}/${file}`
-            await this.call('fileManager', 'setFile', path, source.content)
+            if (!review?.enabled) await this.call('fileManager', 'setFile', path, source.content)
             compilationTargets[path] = { content: source.content }
           }
           break

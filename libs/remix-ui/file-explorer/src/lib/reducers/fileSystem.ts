@@ -67,7 +67,7 @@ export const fileSystemReducer = (state = fileSystemInitialState, action: Action
         ...state,
         files: {
           ...state.files,
-          files: action.payload.files,
+          files: { [action.payload.path]: mergeDirectoryEntries(state.files.files[action.payload.path], action.payload.files[action.payload.path]) },
           isRequesting: false,
           isSuccessful: true,
           error: null
@@ -253,28 +253,46 @@ export const fileSystemReducer = (state = fileSystemInitialState, action: Action
   }
 }
 
-const resolveDirectory = (provider, path: string, files, content) => {
+// Each reload is an authoritative listing of this directory: absent children
+// were removed, not merely omitted from a patch. Keep live input placeholders
+// and loaded descendants of surviving directories until their listings arrive.
+const mergeDirectoryEntries = (previous = {}, incoming = {}) => Object.fromEntries(
+  Object.entries({
+    ...Object.fromEntries(Object.entries(previous).filter(([key, node]: [string, any]) => key.endsWith('/blank') && node.name === '')),
+    ...incoming
+  }).map(([key, node]: [string, any]) => [key,
+    node.isDirectory && node.name !== '' && previous[key]?.isDirectory
+      ? { ...previous[key], ...node, child: { ...previous[key].child, ...node.child } }
+      : node
+  ])
+)
+
+const resolveDirectory = (provider, path: string, files, content, merge = mergeDirectoryEntries) => {
   const root = provider.workspace || provider.type
-
-  if (path === root) return { [root]: { ...content[root], ...files[root] } }
-  const pathArr: string[] = path.split('/').filter(value => value)
-
-  if (pathArr[0] !== root) pathArr.unshift(root)
-  const _path = pathArr.map((key, index) => index > 1 ? ['child', key] : key).reduce((acc: string[], cur) => {
-    return Array.isArray(cur) ? [...acc, ...cur] : [...acc, cur]
-  }, [])
-
-  const prevFiles = _.get(files, _path)
-
-  files = _.set(files, _path, {
-    isDirectory: true,
-    path,
-    name: extractNameFromKey(path).indexOf('gist-') === 0 ? extractNameFromKey(path).split('-')[1] : extractNameFromKey(path),
-    type: extractNameFromKey(path).indexOf('gist-') === 0 ? 'gist' : 'folder',
-    child: { ...content[pathArr[pathArr.length - 1]], ...(prevFiles ? prevFiles.child : {}) }
-  })
-
-  return files
+  if (path === root) return { ...files, [root]: merge(files[root], content[root]) }
+  const parts = path.split('/').filter(Boolean)
+  const hasRootPrefix = parts[0] === root
+  if (hasRootPrefix) parts.shift()
+  const visit = (entries, index) => {
+    const key = parts[index]
+    const previous = entries?.[key]
+    const nodePath = [...(hasRootPrefix ? [root] : []), ...parts.slice(0, index + 1)].join('/')
+    const isGist = key.indexOf('gist-') === 0
+    return {
+      ...entries,
+      [key]: {
+        ...previous,
+        isDirectory: true,
+        path: nodePath,
+        name: isGist ? key.split('-')[1] : key,
+        type: isGist ? 'gist' : 'folder',
+        child: index === parts.length - 1
+          ? merge(previous?.child, content[key])
+          : visit(previous?.child, index + 1)
+      }
+    }
+  }
+  return { ...files, [root]: visit(files[root], 0) }
 }
 
 const removePath = (root, path: string, pathName, files) => {
@@ -286,34 +304,40 @@ const removePath = (root, path: string, pathName, files) => {
   }, [])
   const prevFiles = _.get(files, _path)
   if (prevFiles) {
-    prevFiles.child && prevFiles.child[pathName] && delete prevFiles.child[pathName]
-    files = _.set(files, _path, {
+    const child = { ...(prevFiles.child || {}) }
+    delete child[pathName]
+    return setAtPath(files, _path as string[], {
       isDirectory: true,
       path,
       name: extractNameFromKey(path).indexOf('gist-') === 0 ? extractNameFromKey(path).split('-')[1] : extractNameFromKey(path),
       type: extractNameFromKey(path).indexOf('gist-') === 0 ? 'gist' : 'folder',
-      child: prevFiles ? prevFiles.child : {}
+      child
     })
   }
 
   return files
 }
 
+const setAtPath = (value, path: string[], nextValue) => {
+  if (path.length === 0) return nextValue
+  const [key, ...rest] = path
+  const container = Array.isArray(value) ? value.slice() : { ...(value || {}) }
+  container[key] = setAtPath(value && value[key], rest, nextValue)
+  return container
+}
+
 const addInputField = (provider, path: string, files, content) => {
-  const root = provider.workspace || provider.type || ''
-
-  if (path === root) return { [root]: { ...content[root], ...files[root] } }
-  const result = resolveDirectory(provider, path, files, content)
-
-  return result
+  // An input is an overlay, not a fresh directory snapshot.
+  return resolveDirectory(provider, path, files, content, (previous = {}, incoming = {}) => ({ ...previous, ...incoming }))
 }
 
 const removeInputField = (provider, path: string, files) => {
   const root = provider.workspace || provider.type || ''
 
   if (path === root) {
-    delete files[root][path + '/' + 'blank']
-    return files
+    const rootFiles = { ...(files[root] || {}) }
+    delete rootFiles[path + '/' + 'blank']
+    return { ...files, [root]: rootFiles }
   }
   return removePath(root, path, path + '/' + 'blank', files)
 }
@@ -330,9 +354,9 @@ const fileRemoved = (provider, path: string, removedPath: string, files) => {
   const root = provider.workspace || provider.type || ''
 
   if (path === root) {
-    delete files[root][removedPath]
-
-    return files
+    const rootFiles = { ...(files[root] || {}) }
+    delete rootFiles[removedPath]
+    return { ...files, [root]: rootFiles }
   }
   return removePath(root, path, extractNameFromKey(removedPath), files)
 }
@@ -354,14 +378,14 @@ const fileRenamed = (provider, path: string, removePath: string, files, content)
   }, [])
   const prevFiles = _.get(files, _path)
 
-  delete prevFiles.child[extractNameFromKey(removePath)]
-  files = _.set(files, _path, {
+  if (!prevFiles) return files
+  const child = { ...(prevFiles.child || {}) }
+  delete child[extractNameFromKey(removePath)]
+  return setAtPath(files, _path as string[], {
     isDirectory: true,
     path,
     name: extractNameFromKey(path).indexOf('gist-') === 0 ? extractNameFromKey(path).split('-')[1] : extractNameFromKey(path),
     type: extractNameFromKey(path).indexOf('gist-') === 0 ? 'gist' : 'folder',
-    child: { ...content[pathArr[pathArr.length - 1]], ...prevFiles.child }
+    child: { ...content[pathArr[pathArr.length - 1]], ...child }
   })
-
-  return files
 }

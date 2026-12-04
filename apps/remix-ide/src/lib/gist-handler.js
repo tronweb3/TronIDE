@@ -22,47 +22,49 @@ var modalDialogCustom
 if (typeof window !== 'undefined') {
   modalDialogCustom = require('../app/ui/modal-dialog-custom')
 }
-// Tab-session GitHub connect token used to authenticate
-// gist loads; tokens are never read from web storage or config.
+// Authenticated gist reads go through the BFF. The browser has only an opaque
+// TronIDE session handle; GitHub's credential remains encrypted server-side.
 var githubAuth = require('./github-auth')
+var githubBff = require('./github-bff')
+const { githubResponseError } = require('./github-overload')
+const { uiError, uiErrorMessage } = require('../../../../libs/remix-ui/i18n/messages')
+const { uiMessage, isUiMessage } = require('../../../../libs/remix-ui/i18n/runtime')
 var githubGistSecurity = loadGithubGistSecurity()
 var normalizeGistId = require('./normalize-gist-id')
 
-// Read an access token to authenticate gist loads (authenticated GitHub requests
-// get a far higher rate limit than anonymous, which was causing "API rate limit
-// exceeded"). Uses only the in-memory GitHub connect token (lib/github-auth, set
-// by the Home/Header "Connect GitHub" flow) — the legacy Settings-tab PAT channel
-// is retired. Returns '' when not connected so we transparently load the gist
-// anonymously.
-function getGistAccessToken () {
-  try {
-    return String(githubAuth.getToken() || '').trim()
-  } catch (error) {
-    console.debug('[gistHandler] in-memory github token unavailable; loading gist anonymously', error)
-  }
-  return ''
+// Keep authored errors live across locale changes without letting remote text,
+// paths or GitHub credentials become translation keys or leak into the dialog.
+function redactedMessage (message) {
+  const redact = value => isUiMessage(value) ? redactedMessage(value) : value == null || typeof value === 'number' || typeof value === 'boolean' ? value : githubGistSecurity.redactGitHubSecrets(String(value))
+  return uiMessage(message.message, Object.fromEntries(Object.entries(message.values || {}).map(([key, value]) => [key, redact(value)])))
+}
+function gistErrorMessage (error) {
+  return redactedMessage(uiErrorMessage(error))
 }
 
-// Only same-origin (api.github.com) HTTPS gist URLs are ever fetched. The gist id is constrained to
-// hex characters by `getGistId`, so this fetch cannot be redirected to attacker-controlled origins
-// even on a future browser without strict redirect semantics; the IDE's CSP would also block it.
 function fetchGist (gistId) {
-  var headers = { Accept: 'application/vnd.github+json', 'User-Agent': 'tron-remix' }
-  // Authenticate when a token is configured to lift the GitHub rate limit; anonymous otherwise.
-  var token = getGistAccessToken()
-  if (token) headers.Authorization = 'token ' + token
-  return window.fetch('https://api.github.com/gists/' + encodeURIComponent(gistId), {
+  const session = githubAuth.getSession()
+  const anonymous = () => window.fetch('https://api.github.com/gists/' + encodeURIComponent(gistId), {
     method: 'GET',
-    headers: headers,
+    headers: { Accept: 'application/vnd.github+json' },
     redirect: 'error'
-  }).then(function (response) {
+  })
+  const request = session
+    ? githubBff.githubRequest('/gists/' + encodeURIComponent(gistId), { method: 'GET' }).then(response => {
+      // BFF request() clears only the rejected handle. Do not retry as a newer
+      // account, and never apply this fallback to Gist creation/update writes.
+      if (response.status !== 401 || githubAuth.getSession()) return response
+      return anonymous().then(publicResponse => publicResponse.ok ? publicResponse : response, () => response)
+    })
+    : anonymous()
+  return request.then(function (response) {
     return response.text().then(function (text) {
       var payload = {}
       try { payload = text ? JSON.parse(text) : {} } catch (parseError) {
-        return Promise.reject(new Error('Gist response was not JSON (HTTP ' + response.status + ')'))
+        return Promise.reject(uiError('Gist response was not JSON (HTTP {status})', { status: response.status }))
       }
       if (!response.ok) {
-        return Promise.reject(new Error(payload.message || 'GitHub request failed (HTTP ' + response.status + ')'))
+        return Promise.reject(githubResponseError(response.status, payload, response.headers) || (payload.message ? new Error(payload.message) : uiError('GitHub request failed (HTTP {status})', { status: response.status })))
       }
       return payload
     })
@@ -81,7 +83,7 @@ function fetchGist (gistId) {
 // safelisted, so adding it forces a preflight the raw host doesn't answer — every
 // truncated-file backfill then fails with a CORS error (0 bytes), which surfaced as
 // "Could not load the content ... a rate limit applies" even with a token configured.
-// The token still authenticates the api.github.com call in `fetchGist` to lift the rate limit.
+// The BFF authenticates the metadata call; raw content remains anonymous.
 function fetchGistRawContent (rawUrl) {
   var parsed
   try { parsed = new URL(rawUrl) } catch (error) { return Promise.reject(new Error('invalid raw gist url')) }
@@ -135,6 +137,9 @@ function GistHandler (_window) {
     return normalizeGistId(redactedInput)
   }
 
+  // Keep the legacy boolean API; callers coordinating navigation also await
+  // pendingLoad, which includes overwrite consent and durable batch completion.
+  this.pendingLoad = Promise.resolve(false)
   this.loadFromGist = (params, fileManager) => {
     const self = this
     return self.handleLoad(params, function (gistId) {
@@ -150,24 +155,25 @@ function GistHandler (_window) {
         } else {
           const provider = fileManager.getProvider && fileManager.getProvider('workspace')
           if (!provider || typeof provider.captureMutationContext !== 'function') {
-            throw new Error('The active workspace could not be bound to the gist import.')
+            throw uiError('The active workspace could not be bound to the gist import.')
           }
           capturedContext = provider.captureMutationContext()
         }
       } catch (error) {
-        const safeError = githubGistSecurity.redactGitHubSecrets(String(error && error.message ? error.message : error))
-        modalDialogCustom.alert('Gist load error', safeError)
+        modalDialogCustom.alert('Gist load error', gistErrorMessage(error))
+        self.pendingLoad = Promise.resolve(false)
         return
       }
 
-      Promise.resolve(capturedContext).then((context) => {
-        if (!context) throw new Error('The active workspace could not be bound to the gist import.')
+      self.pendingLoad = Promise.resolve(capturedContext).then((context) => {
+        if (!context) throw uiError('The active workspace could not be bound to the gist import.')
         mutationContext = context
         return fetchGist(gistId)
       }).then((data) => {
         if (!data || !data.files) {
-          const safeError = githubGistSecurity.redactGitHubSecrets(String(data && data.message ? data.message : 'Gist response did not contain files'))
-          modalDialogCustom.alert('Gist load error', safeError)
+          modalDialogCustom.alert('Gist load error', data && data.message
+            ? gistErrorMessage(new Error(data.message))
+            : uiMessage('Gist response did not contain files'))
           return
         }
         // Never materialise the resolved dependency cache (.deps/npm/...) from a
@@ -211,8 +217,7 @@ function GistHandler (_window) {
           if (unresolved.length) {
             modalDialogCustom.alert(
               'Gist load error',
-              'Could not load the content of the following gist file(s): ' + unresolved.join(', ') +
-              '. They may be too large, or GitHub could not be reached (anonymous requests are rate-limited — connect GitHub to raise the limit).'
+              redactedMessage(uiMessage('Could not load the content of the following gist file(s): {files}. They may be too large, or GitHub could not be reached (anonymous requests are rate-limited — connect GitHub to raise the limit).', { files: unresolved.join(', ') }))
             )
           }
           const obj = {}
@@ -227,18 +232,22 @@ function GistHandler (_window) {
           return obj
         })
       }).then((obj) => {
-        if (!obj) return
-        fileManager.setBatchFiles(obj, 'workspace', true, (errorLoadingFile) => {
-          if (!errorLoadingFile) {
-            const provider = fileManager.getProvider('workspace')
-            provider.lastLoadedGistId = gistId
-          } else {
-            modalDialogCustom.alert('Gist load error', errorLoadingFile.message || errorLoadingFile)
-          }
-        }, mutationContext)
+        if (!obj) return false
+        return new Promise((resolve) => {
+          fileManager.setBatchFiles(obj, 'workspace', true, (errorLoadingFile, imported) => {
+            if (imported === false) return resolve(false)
+            if (!errorLoadingFile) {
+              const provider = fileManager.getProvider('workspace')
+              provider.lastLoadedGistId = gistId
+            } else {
+              modalDialogCustom.alert('Gist load error', gistErrorMessage(errorLoadingFile))
+            }
+            resolve(!errorLoadingFile)
+          }, mutationContext)
+        })
       }).catch((error) => {
-        const safeError = githubGistSecurity.redactGitHubSecrets(String(error && error.message ? error.message : error))
-        modalDialogCustom.alert('Gist load error', safeError)
+        modalDialogCustom.alert('Gist load error', gistErrorMessage(error))
+        return false
       })
     })
   }

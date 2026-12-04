@@ -16,7 +16,8 @@
 
 import { ViewPlugin } from '@remixproject/engine-web'
 import * as packageJson from '../../../../../package.json'
-const yo = require('yo-yo')
+const { html: yo, i18nText } = require('../../../../../libs/remix-ui/i18n/dom')
+const { uiMessage } = require('../../../../../libs/remix-ui/i18n')
 const csjs = require('csjs-inject')
 
 // A sidePanel UML viewer: parses the active .sol with @solidity-parser (already
@@ -68,6 +69,7 @@ export class SolidityUmlTab extends ViewPlugin {
     const redraw = () => { this.generate().catch((e) => console.error('[solidityUml] redraw failed:', e)) }
     this.on('fileManager', 'fileSaved', redraw)
     this.on('fileManager', 'currentFileChanged', redraw)
+    this.on('theme', 'themeChanged', redraw)
   }
 
   async generate () {
@@ -89,21 +91,21 @@ export class SolidityUmlTab extends ViewPlugin {
     this.update()
     try {
       const file = await this.call('fileManager', 'getCurrentFile').catch(() => '')
-      if (!file || !/\.sol$/.test(file)) {
+      if (!file || !/\.sol$/i.test(file)) {
         this.state.svg = ''; this.state.mermaidText = ''
         this.state.status = 'Open a .sol file, then click Generate.'
         return
       }
       const content = await this.call('fileManager', 'readFile', file)
-      const { solToMermaid } = await import(/* webpackChunkName: "solidity-uml" */ './solidity-uml')
-      const text = solToMermaid(content)
+      const { solToMermaidResult } = await import(/* webpackChunkName: "solidity-uml" */ './solidity-uml')
+      const { mermaid: text, partial } = solToMermaidResult(content)
       this.state.mermaidText = text
       this.state.file = file
 
       // only a bare "classDiagram" header means nothing to draw
-      if (!/class\s+\w/.test(text)) {
+      if (text === 'classDiagram') {
         this.state.svg = ''
-        this.state.status = `No contracts found in ${file}.`
+        this.state.status = partial ? 'The source has syntax errors. Compile it to see the errors, then generate again.' : uiMessage('No contracts found in {file}.', { file })
         return
       }
 
@@ -123,10 +125,10 @@ export class SolidityUmlTab extends ViewPlugin {
       // (svg profile) before it touches innerHTML.
       const DOMPurify = (await import(/* webpackChunkName: "solidity-uml" */ 'dompurify')).default
       this.state.svg = DOMPurify.sanitize(svg, { USE_PROFILES: { svg: true, svgFilters: true } })
-      this.state.status = `Diagram for ${file}`
+      this.state.status = partial ? uiMessage('Partial diagram for {file}. The source has syntax errors; compile it to see the errors.', { file }) : uiMessage('Diagram for {file}', { file })
     } catch (e) {
       this.state.svg = ''
-      this.state.status = 'UML generation failed: ' + ((e && e.message) || e)
+      this.state.status = uiMessage('UML generation failed: {error}', { error: (e && e.message) || e })
     } finally {
       this.state.busy = false
       this.update()
@@ -144,13 +146,26 @@ export class SolidityUmlTab extends ViewPlugin {
     }
   }
 
+  downloadSvg () {
+    if (this.state.busy || !this.state.svg) return
+    const blob = new Blob([this.state.svg], { type: 'image/svg+xml;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = (this.state.file.split('/').pop() || 'contract').replace(/\.sol$/i, '') + '.svg'
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 0)
+  }
+
   async copyMermaid () {
     try {
       await navigator.clipboard.writeText(this.state.mermaidText || '')
       this.state.status = 'Mermaid source copied to clipboard.'
       this.update()
     } catch (e) {
-      this.state.status = 'Copy failed: ' + ((e && e.message) || e)
+      this.state.status = uiMessage('Copy failed: {error}', { error: (e && e.message) || e })
       this.update()
     }
   }
@@ -173,12 +188,13 @@ export class SolidityUmlTab extends ViewPlugin {
     return yo`
       <div class="${css.container}" data-id="solidityUmlPanel">
         <div class="${css.head}">
-          <button class="btn btn-sm btn-primary" data-id="umlGenerate" ${s.busy ? 'disabled' : ''} onclick=${() => this.generate()}>${s.busy ? 'Working…' : 'Generate diagram'}</button>
-          ${s.mermaidText ? yo`<button class="btn btn-sm btn-secondary" data-id="umlCopy" ${s.busy ? 'disabled' : ''} onclick=${() => this.copyMermaid()}>Copy Mermaid</button>` : ''}
+          <button class="btn btn-sm btn-primary" data-id="umlGenerate" ${s.busy ? 'disabled' : ''} onclick=${() => this.generate()}>${s.busy ? i18nText('Working…') : i18nText('Generate diagram')}</button>
+          ${s.svg ? yo`<button class="btn btn-sm btn-secondary" data-id="umlDownloadSvg" disabled=${s.busy} onclick=${() => this.downloadSvg()}>${i18nText('Download SVG')}</button>` : ''}
+          ${s.mermaidText ? yo`<button class="btn btn-sm btn-secondary" data-id="umlCopy" ${s.busy ? 'disabled' : ''} onclick=${() => this.copyMermaid()}>${i18nText('Copy Mermaid')}</button>` : ''}
         </div>
-        ${s.status ? yo`<div class="${css.status}" data-id="umlStatus">${s.status}</div>` : ''}
+        ${s.status ? yo`<div class="${css.status}" data-id="umlStatus">${i18nText(s.status)}</div>` : ''}
         <div class="${css.diagram}" data-id="umlDiagram"></div>
-        ${s.mermaidText ? yo`<details class="${css.src}"><summary>Mermaid source</summary><textarea readonly data-id="umlMermaidText">${s.mermaidText}</textarea></details>` : ''}
+        ${s.mermaidText ? yo`<details class="${css.src}"><summary>${i18nText('Mermaid source')}</summary><textarea readonly data-id="umlMermaidText" data-i18n-aria-label="Mermaid source" aria-label="Mermaid source">${s.mermaidText}</textarea></details>` : ''}
       </div>`
   }
 }

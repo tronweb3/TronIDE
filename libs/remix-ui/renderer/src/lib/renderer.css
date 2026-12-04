@@ -37,6 +37,10 @@
 }
 
 .sol .ai-explain {
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
     position: absolute;
     top: 0;
     right: 1.6em;
@@ -47,6 +51,19 @@
 
 .sol .ai-explain:hover {
     opacity: 1;
+}
+
+.sol .diagnostic-source-action {
+    all: unset;
+    display: block;
+    width: 100%;
+    cursor: pointer;
+}
+
+.sol .diagnostic-source-action:focus-visible,
+.sol .ai-explain:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
 }
 
 .remixui_sol.error {

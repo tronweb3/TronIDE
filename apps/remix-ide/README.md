@@ -18,7 +18,7 @@ The v2.3.0 Home page intentionally keeps TRON semantics while matching the Remix
 
 - **P0 home/onboarding**: `Prepare Workspace`, `First Time? Start Here!`, TRON documentation/website/source-build links, a TRON DApp starter card, and a `Connect Wallet` Start building card that delegates to the real header TronLink / Deploy & Run flow.
 - **P0 plugin cards**: `Most used plugins` includes Contract Verification, Solidity Analyzers, and Cookbook-style template discovery; the tutorial walkthrough card is hidden from Home.
-- **P0 Contract Verification**: the Home page opens a side-panel Contract Verification plugin that provides network/address status lookup, deployable-contract selection, flattened `.sol` download for TronScan, and an optional compiler-settings JSON reference. TronScan accepts the Solidity file—not that JSON—so the final upload remains manual. EVM-only services such as Sourcify, Etherscan, Blockscout, and Routescan are explicitly not presented as available TRON verification backends.
+- **P0 Contract Verification**: the Home page opens a side-panel Contract Verification plugin that selects a deployable contract, reads runtime bytecode from the selected official TRON FullNode with `eth_getCode`, compares it with the local compiler artifact, and exports flattened source plus a reproducible evidence package. A match is local evidence; it does not publish source to an explorer.
 - **P0 Help & Walkthroughs**: walkthrough source remains available for future work, but the Home panel and `Start Learning` button are not rendered in this release because highlight targets can be unavailable in the simplified view.
 - **P1 productization**: Home provides local layout controls, a local notification center, real plugin activation toggles, top-bar workspace/GitHub/wallet boundaries, and optional Home status messaging without faking unavailable account, OAuth, or external-service features; GitHub private read/write is available through user-provided fine-grained tokens stored in this browser; AI model/audio/history controls stay in the outer AI panel instead of Home.
 
@@ -35,9 +35,9 @@ Quality gates covered by the home parity test include missing-section fallbacks,
 Operational boundaries:
 
 - No new runtime dependencies or environment variables are required for this Home page surface.
-- Recommended bootstrap: Node.js **24.22.1** and pnpm **10.12.4**, matching the pinned root engines and the repository postinstall (`build:libs` plus `downloadsolc_assets`). Network access to `https://binaries.soliditylang.org/wasm/soljson-v0.8.20+commit.a1b79de6.js` is required for a fresh checkout.
-- Account sign-in is token-only in local builds, GitHub OAuth is deferred until backend resources exist, private GitHub read/write uses user-provided fine-grained browser tokens, and automated verification receipts plus TronScan submit/API credentials are shown only as explicit unavailable or configuration-gated states unless the corresponding real backend is configured. RemixAI model switching, audio input, and history are not duplicated on Home; use the outer AI panel for AI controls.
-- The Home page does not accept free-form security-sensitive input for the new 2.2.0 parity controls. Walkthrough search filters only local walkthrough metadata; workspace creation uses generated local names; the verification plugin only accepts network/address for public lookup and opens TronScan with `noopener` for manual source submission.
+- Clean bootstrap uses the pinned root engines (`node` 24.22.1 and `pnpm` 10.12.4). Run `pnpm setup-workspace` after installation to build shared libraries and download the checked compiler asset. Network access to `https://binaries.soliditylang.org/wasm/soljson-v0.8.20+commit.a1b79de6.js` is required for a fresh checkout.
+- Account sign-in is token-only in local builds, GitHub OAuth is deferred until backend resources exist, private GitHub read/write uses user-provided fine-grained browser tokens, and the verifier never uploads source or stores explorer credentials. RemixAI model switching, audio input, and history are not duplicated on Home; use the outer AI panel for AI controls.
+- The Home page does not accept free-form security-sensitive input for the new 2.2.0 parity controls. Walkthrough search filters only local walkthrough metadata; workspace creation uses generated local names; the verification plugin accepts only network/address for a read-only FullNode comparison and stores bounded local task metadata.
 - Workspace status refreshes are debounced and use the existing workspace provider directory traversal. This avoids adding new polling loops, network calls, background jobs, or unbounded external integration work to the Home page.
 - Deployment to a hosted environment is not part of the local release-gate scope; validate the built app by serving `build/apps/remix-ide` from a static HTTP server.
 
@@ -48,7 +48,7 @@ Operational boundaries:
 Getting TronIDE running on your local machine is straightforward.
 
 1.  **Prerequisites**
-    * Recommended: **Node.js 24.22.1** (use `nvm` for version management).
+    * Ensure you have **Node.js v24.22.1** installed (we highly recommend using `nvm` for version management).
         ```bash
         nvm install 24.22.1
         nvm use 24.22.1
@@ -64,7 +64,7 @@ Getting TronIDE running on your local machine is straightforward.
     cd tron-remix
     pnpm install
     ```
-    Clean-checkout note: `pnpm install` runs the repository `postinstall`, which builds shared libraries and downloads the Solidity compiler asset used by the IDE. Network access to the Solidity binary host is required for that bootstrap step.
+    Clean-checkout note: `pnpm install` only installs dependencies. Run `pnpm setup-workspace` to build shared libraries and download the Solidity compiler asset used by the IDE. Network access to the Solidity binary host is required for that bootstrap step.
 
 3.  **Build and Run**
     This command will build the production version of the application.

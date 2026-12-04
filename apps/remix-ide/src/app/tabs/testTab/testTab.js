@@ -24,50 +24,55 @@ const remixPath = require('path')
 class TestTabLogic {
   constructor (fileManager) {
     this.fileManager = fileManager
-    this.currentPath = '/tests'
+    this.currentPath = 'tests'
   }
 
   setCurrentPath (path) {
-    if (path.indexOf('/') === 0) return
-    this.currentPath = helper.removeMultipleSlashes(helper.removeTrailingSlashes(path))
+    this.currentPath = path === '/' ? '/' : helper.removeMultipleSlashes(helper.removeTrailingSlashes(path)).replace(/^\/+/, '')
   }
 
-  generateTestFolder (path) {
+  async generateTestFolder (path) {
     // Todo move this check to File Manager after refactoring
     // Checking to ignore the value which contains only whitespaces
     if (!path || !(/\S/.test(path))) return
     path = helper.removeMultipleSlashes(path)
     const fileProvider = this.fileManager.fileProviderOf(path.split('/')[0])
-    fileProvider.exists(path).then(res => {
-      if (!res) fileProvider.createDir(path)
-    })
+    const exists = await fileProvider.exists(path)
+    if (!exists) await fileProvider.createDir(path)
   }
 
   async pathExists (path) {
     // Checking to ignore the value which contains only whitespaces
     if (!path || !(/\S/.test(path))) return
     const fileProvider = this.fileManager.fileProviderOf(path.split('/')[0])
-    const res = await fileProvider.exists(path, (e, res) => { return res })
-    return res
+    return await fileProvider.exists(path) && await fileProvider.isDirectory(path)
   }
 
   generateTestFile () {
     let fileName = this.fileManager.currentFile()
-    const hasCurrent = !!fileName && this.fileManager.currentFile().split('.').pop().toLowerCase() === 'sol'
+    const hasCurrent = !!fileName && /\.sol$/i.test(fileName) && !/_test\.sol$/i.test(fileName)
     if (!hasCurrent) fileName = this.currentPath + '/newFile.sol'
     const fileProvider = this.fileManager.fileProviderOf(this.currentPath)
     if (!fileProvider) return
     const splittedFileName = fileName.split('/')
     const fileNameToImport = (!hasCurrent) ? fileName : this.currentPath + '/' + splittedFileName[splittedFileName.length - 1]
-    helper.createNonClashingNameWithPrefix(fileNameToImport, fileProvider, '_test', (error, newFile) => {
+    helper.createNonClashingNameWithPrefix(fileNameToImport, fileProvider, '_test', async (error, newFile) => {
       if (error) return modalDialogCustom.alert('Failed to create file. ' + newFile + ' ' + error)
-      if (!fileProvider.set(newFile, this.generateTestContractSample(hasCurrent, fileName))) return modalDialogCustom.alert('Failed to create test file ' + newFile)
+      try {
+        const suiteName = 'Test_' + remixPath.basename(newFile, '.sol').replace(/[^A-Za-z0-9_$]/g, '_')
+        const saved = await fileProvider.set(newFile, this.generateTestContractSample(hasCurrent, fileName, suiteName))
+        if (!saved) return modalDialogCustom.alert('Failed to create test file ' + newFile)
+      } catch (error) {
+        return modalDialogCustom.alert('Failed to create test file ' + newFile + ' ' + (error.message || error))
+      }
       this.fileManager.open(newFile)
       this.fileManager.syncEditor(newFile)
     })
   }
 
-  dirList (path) {
+  async dirList (path) {
+    // A fresh workspace need not contain the default tests directory yet.
+    if (!(await this.pathExists(path))) return []
     return this.fileManager.dirList(path)
   }
 
@@ -84,10 +89,10 @@ class TestTabLogic {
     try {
       if (await this.fileManager.exists(this.currentPath)) files = await this.fileManager.readdir(this.currentPath)
     } catch (e) {
-      cb(e.message)
+      return cb(e.message)
     }
     for (var file in files) {
-      if (/.(_test.sol)$/.exec(file)) tests.push(provider.type + '/' + file)
+      if (/_test\.sol$/.test(file) && !files[file]?.isDirectory) tests.push(provider.type ? provider.type + '/' + file : file)
     }
     cb(null, tests, this.currentPath)
   }
@@ -97,7 +102,7 @@ class TestTabLogic {
   generateTestContractSample (hasCurrent, fileToImport, contractName = 'testSuite') {
     let relative = remixPath.relative(this.currentPath, remixPath.dirname(fileToImport))
     if (relative === '') relative = '.'
-    const comment = hasCurrent ? `import "${relative}/${remixPath.basename(fileToImport)}";` : '// <import file to test>'
+    const comment = hasCurrent ? `import "${relative}/${remixPath.basename(fileToImport)}" as Subject;` : '// <import file to test>'
     return `// SPDX-License-Identifier: GPL-3.0
     
 pragma solidity >=0.4.22 <0.9.0;
@@ -111,6 +116,8 @@ import "remix_tests.sol";
 import "remix_accounts.sol";
 ${comment}
 
+// Sample assertions only: instantiate your contract and replace these with behavior tests.
+// Passing this sample does not verify the imported contract.
 // File name has to end with '_test.sol', this file can contain more than one testSuite contracts
 contract ${contractName} {
 
@@ -133,8 +140,8 @@ contract ${contractName} {
         return true;
     }
     
-    function checkFailure() public {
-        Assert.notEqual(uint(1), uint(1), "1 should not be equal to 1");
+    function checkNotEqual() public {
+        Assert.notEqual(uint(1), uint(2), "1 should not be equal to 2");
     }
 
     /// Custom Transaction Context: https://remix-ide.readthedocs.io/en/latest/unittesting.html#customization

@@ -28,7 +28,7 @@ tape('runtimeFacade accepts a 256-bit callValue beyond the safe-integer range', 
 })
 
 tape('runtimeFacade builds transaction summary and invalidates stale pending signatures', function (t) {
-  t.plan(10)
+  t.plan(11)
 
   const facade = createRuntimeFacade({ kind: 'tvm', environment: 'injected', account: 'TAccount1', network: 'Nile' })
   const summary = facade.createTransactionSummary({
@@ -49,21 +49,29 @@ tape('runtimeFacade builds transaction summary and invalidates stale pending sig
   t.equal(facade.validatePendingTransaction(snapshot, { account: 'TAccount1', network: 'Nile' }).ok, true)
 
   const accountChanged = facade.validatePendingTransaction(snapshot, { account: 'TAccount2', network: 'Nile' })
-  t.equal(accountChanged.errors[0], 'Wallet account changed. Please reconnect TronLink.')
+  t.equal(accountChanged.errors[0], 'TronLink account changed. Reconnect to continue.')
+
+  const accountChangedDuringProbe = facade.validatePendingTransaction(snapshot, {
+    account: 'TAccount2',
+    accountAtProbeStart: 'TAccount1',
+    accountChangedDuringProbe: true,
+    network: 'Nile'
+  })
+  t.equal(accountChangedDuringProbe.errors[0], 'TronLink account changed. Reconnect to continue.')
 
   const networkChanged = facade.validatePendingTransaction(snapshot, { account: 'TAccount1', network: 'Shasta' })
-  t.equal(networkChanged.errors[0], 'Wallet network changed. Please review the selected network.')
+  t.equal(networkChanged.errors[0], 'TronLink network changed. Review the selected network.')
 
   // Regression: account vanishing (disconnect/lock) during pending signature must abort, not pass.
   const accountVanished = facade.validatePendingTransaction(snapshot, { network: 'Nile' })
   t.equal(accountVanished.ok, false, 'missing current account aborts the pending broadcast')
-  t.equal(accountVanished.errors[0], 'Wallet account changed. Please reconnect TronLink.')
+  t.equal(accountVanished.errors[0], 'TronLink account changed. Reconnect to continue.')
   // Network detection being transiently unavailable should NOT, by itself, abort.
   t.equal(facade.validatePendingTransaction(snapshot, { account: 'TAccount1' }).ok, true, 'missing current network does not false-abort')
 })
 
 tape('runtimeFacade normalizes tron receipts and provider errors', function (t) {
-  t.plan(4)
+  t.plan(6)
 
   const facade = createRuntimeFacade({ kind: 'tvm', environment: 'http' })
   const success = facade.normalizeReceipt({ txID: 'abc', receipt: { result: 'SUCCESS' } })
@@ -73,6 +81,25 @@ tape('runtimeFacade normalizes tron receipts and provider errors', function (t) 
   const failure = facade.normalizeReceipt({ transactionHash: 'def', result: 'REVERT', error: new Error('Wallet disconnected') })
   t.equal(failure.status, 'failure')
   t.equal(failure.error?.code, 'WALLET_DISCONNECTED')
+
+  const exhausted = facade.normalizeReceipt({ transactionHash: 'energy', receipt: { result: 'OUT_OF_ENERGY' } })
+  t.equal(exhausted.status, 'failure', 'TRON execution error enums remain confirmed failures')
+
+  const partial = facade.normalizeReceipt({ transactionHash: 'partial', receipt: {} })
+  t.equal(partial.status, 'unknown', 'missing execution evidence remains unknown')
+})
+
+tape('runtimeFacade prioritizes explicit TRON failure and preserves JSON-RPC outcomes', function (t) {
+  const facade = createRuntimeFacade({ kind: 'tvm', environment: 'injected' })
+  for (const receipt of [
+    { receipt: { result: 'INVALID_CODE' } },
+    { result: 'FAILED', receipt: { result: 'DEFAULT' } },
+    { result: 'FAILED', receipt: { result: 'SUCCESS' }, status: true },
+    { status: '0x0' }
+  ]) t.equal(facade.normalizeReceipt(receipt).status, 'failure')
+  t.equal(facade.normalizeReceipt({ status: '0x1' }).status, 'success')
+  t.equal(facade.normalizeReceipt({ receipt: {} }).status, 'unknown')
+  t.end()
 })
 
 tape('runtimeFacade exposes tron trace fallback capability', function (t) {

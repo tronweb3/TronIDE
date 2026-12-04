@@ -21,6 +21,7 @@
       "@remix-project/remix-analyzer": ["libs/remix-analyzer/src/index.ts"],
       "@remix-project/remix-astwalker": ["libs/remix-astwalker/src/index.ts"],
       "@remix-project/remix-debug": ["libs/remix-debug/src/index.ts"],
+      "@remix-project/remix-debug/src/source/sourceMappingDecoder": ["libs/remix-debug/src/source/sourceMappingDecoder.ts"],
       "@remix-project/remix-lib": ["libs/remix-lib/src/index.ts"],
       "@remix-project/remix-simulator": ["libs/remix-simulator/src/index.ts"],
       "@remix-project/remix-solidity": ["libs/remix-solidity/src/index.ts"],
@@ -50,13 +51,14 @@
       "@remix-ui/workspace": ["libs/remix-ui/workspace/src/index.ts"],
       "@remixproject/debugger-plugin": ["apps/debugger/src/index.ts"],
       "@remix-code-reader": ["libs/remix-code-reader/src/index.js"],
-      "@remix-ui/top-header": ["libs/remix-ui/top-header/src/index.ts"],
+      "@remix-code-reader/ai-task-entries": ["libs/remix-code-reader/src/services/aiTaskEntries.js"],
+      "@remix-ui/top-header": ["libs/remix-ui/top-header/src/index.ts"]
     }
   },
   "exclude": ["node_modules", "tmp"],
   "ts-node": {
     "compilerOptions": {
-      "module": "commonjs",
+      "module": "commonjs"
     }
   }
 }

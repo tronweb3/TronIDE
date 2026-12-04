@@ -22,11 +22,33 @@
 import Web3 from 'web3'
 import { rlp, keccak, bufferToHex } from 'ethereumjs-util'
 import { Buffer } from 'buffer'
+import * as tvmjsUtil from '@tvmjs/util'
 import { vm as remixLibVm, execution } from '@remix-project/remix-lib'
+import {
+  snapshotMetadata,
+  validateVMSnapshot,
+  type VMSnapshot
+} from './vm-snapshot'
 const { VM } = require('@tvmjs/vm')
 const { Common, Mainnet } = require('@tvmjs/common')
 const { MerkleStateManager } = require('@tvmjs/statemanager')
 type StorageDump = Record<string, unknown>
+
+// These maps are append/replace-only once a transaction finishes. Copy their
+// indexes at capture AND restore; deep-cloning VM block/result objects would
+// lose their prototypes and byte representations.
+const WEB3_SNAPSHOT_MAPS = ['vmTraces', 'txs', 'txsReceipt', 'storageCache', 'lastProcessedStorageTxHash', 'sha3Preimages', 'txsMapBlock', 'blocks']
+
+export const VM_EXECUTION_PROFILES = Object.freeze({
+  FAST: 'fast',
+  NODE_CONSTRAINTS: 'node-constraints'
+})
+
+export function normalizeVMExecutionProfile (profile: unknown): string {
+  return profile === VM_EXECUTION_PROFILES.NODE_CONSTRAINTS
+    ? VM_EXECUTION_PROFILES.NODE_CONSTRAINTS
+    : VM_EXECUTION_PROFILES.FAST
+}
 
 /*
   extend vm state manager and instanciate VM
@@ -34,52 +56,73 @@ type StorageDump = Record<string, unknown>
 
 class StateManagerCommonStorageDump extends MerkleStateManager {
   keyHashes: { [key: string]: string }
-  constructor () {
+  storageKeys: { [address: string]: { [hash: string]: string } }
+  onAddress?: (address: unknown) => void
+  constructor (onAddress?: (address: unknown) => void) {
     super()
+    this.onAddress = onAddress
     this.keyHashes = {}
+    this.storageKeys = {}
+  }
+
+  getAccount (address) {
+    this.onAddress?.(address)
+    return super.getAccount(address)
+  }
+
+  putAccount (address, account) {
+    this.onAddress?.(address)
+    return super.putAccount(address, account)
+  }
+
+  _addressKey (address) {
+    if (!address) return ''
+    if (address.bytes) return bufferToHex(Buffer.from(address.bytes)).toLowerCase()
+    return String(address).toLowerCase()
+  }
+
+  _trackStorageKey (address, key) {
+    const keyBuf = Buffer.isBuffer(key) ? key : Buffer.from(key as any)
+    const hash = keccak(keyBuf).toString('hex')
+    this.keyHashes[hash] = bufferToHex(keyBuf)
+    const addressKey = this._addressKey(address)
+    if (addressKey) {
+      if (!this.storageKeys[addressKey]) this.storageKeys[addressKey] = {}
+      this.storageKeys[addressKey][hash] = bufferToHex(keyBuf)
+    }
   }
 
   putContractStorage (address, key, value) {
-    const keyBuf = Buffer.isBuffer(key) ? key : Buffer.from(key as any)
-    this.keyHashes[keccak(keyBuf).toString('hex')] = bufferToHex(keyBuf)
+    this._trackStorageKey(address, key)
     return super.putStorage(address, key, value)
   }
 
   putStorage (address, key, value) {
-    const keyBuf = Buffer.isBuffer(key) ? key : Buffer.from(key as any)
-    this.keyHashes[keccak(keyBuf).toString('hex')] = bufferToHex(keyBuf)
+    this._trackStorageKey(address, key)
     return super.putStorage(address, key, value)
   }
 
-  async dumpStorage (address) {
-    let trie
-    try {
-      trie = await this._getStorageTrie(address)
-    } catch (e) {
-      console.log(e)
-      throw e
-    }
+  async getStorage (address, key) {
+    this._trackStorageKey(address, key)
+    return super.getStorage(address, key)
+  }
 
+  async dumpStorage (address) {
+    // Revert clears the trie cache. Resolve the committed account before
+    // looking up its storage, otherwise the upstream lookup caches an empty root.
+    await this.flush()
+    const account = await this.getAccount(address)
+    if (!account) return {}
+    const trie = this._getStorageTrie(address, account)
     const storage = {}
-    try {
-      const valMap = await trie.getValueMap()
-      const values = valMap.values || {}
-      for (const [hashedKey, val] of Object.entries(values)) {
-        const hashedKeyNoPrefix = hashedKey.replace('0x', '')
-        const valBuf = Buffer.from((val as string).replace('0x', ''), 'hex')
-        let decodedVal: string
-        try {
-          decodedVal = '0x' + rlp.decode(valBuf).toString('hex')
-        } catch (e) {
-          decodedVal = val as string
-        }
-        storage[hashedKey] = {
-          key: this.keyHashes[hashedKeyNoPrefix],
-          value: decodedVal
-        }
+    const valMap = await trie.getValueMap()
+    for (const [hashedKey, val] of Object.entries(valMap.values || {})) {
+      const hashedKeyNoPrefix = hashedKey.replace('0x', '')
+      const valBuf = Buffer.from((val as string).replace('0x', ''), 'hex')
+      storage[hashedKey] = {
+        key: this.keyHashes[hashedKeyNoPrefix] || this.storageKeys[this._addressKey(address)]?.[hashedKeyNoPrefix],
+        value: '0x' + rlp.decode(valBuf).toString('hex')
       }
-    } catch (e) {
-      console.error(e)
     }
     return storage
   }
@@ -144,6 +187,7 @@ class StateManagerCommonStorageDump extends MerkleStateManager {
 */
 export class VMContext {
   currentFork: string
+  currentProfile: string
   blockGasLimitDefault: number
   blockGasLimit: number
   customNetWorks
@@ -154,28 +198,41 @@ export class VMContext {
   web3vm
   logsManager
   exeResults
+  knownAddresses: Set<string>
+  snapshots: Map<string, { snapshot: VMSnapshot; runtime: Record<string, unknown> }>
+  snapshotSequence: number
 
-  constructor (fork?) {
+  constructor (fork?, profile?) {
     this.blockGasLimitDefault = 4300000
     this.blockGasLimit = this.blockGasLimitDefault
     this.currentFork = fork || 'tron'
+    this.currentProfile = normalizeVMExecutionProfile(profile)
     // this.currentFork = 'shanghai'
-    this.currentVm = this.createVm(this.currentFork)
+    this.knownAddresses = new Set()
+    this.currentVm = this.createVm(this.currentFork, this.currentProfile)
     this.blocks = {}
     this.latestBlockNumber = 0
     this.txs = {}
     this.exeResults = {}
     this.logsManager = new execution.LogsManager()
+    this.snapshots = new Map()
+    this.snapshotSequence = 0
   }
 
-  createVm (hardfork) {
-    const stateManager = new StateManagerCommonStorageDump()
+  createVm (hardfork, profile = this.currentProfile) {
+    const normalizedProfile = normalizeVMExecutionProfile(profile)
+    // Observe the state boundary, not just top-level transaction recipients:
+    // nested CREATE/CALL and balance transfers also touch portable VM state.
+    const stateManager = new StateManagerCommonStorageDump((address) => this.trackAddress(address))
     const common = new Common({ chain: Mainnet, hardfork })
     const vm = new VM({
       common,
       activatePrecompiles: true,
       stateManager,
-      allowUnlimitedContractSize: true
+      // Fast mode matches the historical IDE behavior. Node-constraints mode
+      // deliberately enables the TVM code-size guard so a local pass cannot
+      // be mistaken for a FullNode deployment guarantee.
+      allowUnlimitedContractSize: normalizedProfile === VM_EXECUTION_PROFILES.FAST
     })
 
     const web3vm = new remixLibVm.Web3VMProvider()
@@ -187,7 +244,7 @@ export class VMContext {
       common,
       stateManager,
       activatePrecompiles: true,
-      allowUnlimitedContractSize: true
+      allowUnlimitedContractSize: normalizedProfile === VM_EXECUTION_PROFILES.FAST
     }).then((initializedVm) => {
       vm.tvm = initializedVm.tvm
       vm.blockchain = initializedVm.blockchain
@@ -203,6 +260,10 @@ export class VMContext {
 
   getCurrentFork () {
     return this.currentFork
+  }
+
+  getCurrentProfile () {
+    return this.currentProfile
   }
 
   web3 () {
@@ -240,5 +301,143 @@ export class VMContext {
 
   trackExecResult (tx, execReult) {
     this.exeResults[tx] = execReult
+  }
+
+  trackAddress (address) {
+    if (!address) return
+    const value = address.bytes ? bufferToHex(Buffer.from(address.bytes)) : String(address)
+    if (/^0x[0-9a-fA-F]{40}$/.test(value)) this.knownAddresses.add(value.toLowerCase())
+  }
+
+  _snapshotId () {
+    this.snapshotSequence += 1
+    return `vm-${Date.now().toString(36)}-${this.snapshotSequence.toString(36)}`
+  }
+
+  _snapshotBlockContext () {
+    return {
+      latestBlockNumber: typeof this.latestBlockNumber === 'string' ? this.latestBlockNumber : String(this.latestBlockNumber || '0x0'),
+      blockCount: Object.keys(this.blocks || {}).length,
+      transactionHashes: Object.keys(this.txs || {}).filter((hash) => /^0x[0-9a-fA-F]{64}$/.test(hash)).slice(0, 4096)
+    }
+  }
+
+  async createSnapshot (label = 'VM snapshot'): Promise<VMSnapshot> {
+    let capture
+    try { capture = await import(/* webpackChunkName: "vm-snapshot-capture" */ './vm-snapshot-capture') } catch (error) {
+      throw Object.assign(new Error('VM snapshot tools could not be loaded. Check your connection and try saving again.'), { code: 'VM_SNAPSHOT_CAPTURE_UNAVAILABLE' })
+    }
+    return capture.captureSnapshot(this, label, WEB3_SNAPSHOT_MAPS)
+  }
+
+  listSnapshots () {
+    return Array.from(this.snapshots.values()).map(({ snapshot }) => snapshotMetadata(snapshot))
+  }
+
+  getSnapshot (id) {
+    const record = this.snapshots.get(String(id || ''))
+    return record ? record.snapshot : null
+  }
+
+  deleteSnapshot (id) {
+    return this.snapshots.delete(String(id || ''))
+  }
+
+  async _importSnapshotState (snapshot: VMSnapshot): Promise<void> {
+    const stateManager: any = this.vm().stateManager
+    await stateManager.setStateRoot(stateManager._trie.EMPTY_TRIE_ROOT)
+    for (const entry of snapshot.accounts) {
+      const address = (tvmjsUtil as any).createAddressFromString(entry.address)
+      const account = new (tvmjsUtil as any).Account()
+      account.balance = BigInt(entry.balance)
+      account.nonce = BigInt(entry.nonce)
+      account.asset = Object.fromEntries(Object.entries(entry.asset || {}).map(([tokenId, value]) => [tokenId, BigInt(value)]))
+      await stateManager.putAccount(address, account)
+      this.trackAddress(entry.address)
+      const code = Buffer.from(entry.code.slice(2), 'hex')
+      if (code.length) await stateManager.putCode(address, code)
+      for (const slot of entry.storage) {
+        await stateManager.putStorage(address, Buffer.from(slot.key.slice(2), 'hex'), Buffer.from(slot.value.slice(2), 'hex'))
+      }
+    }
+    await stateManager.flush()
+  }
+
+  async restoreSnapshot (input: unknown): Promise<{ id: string; mode: 'root' | 'state'; snapshot: VMSnapshot }> {
+    const candidate = typeof input === 'string' ? this.getSnapshot(input) : input
+    const validation = validateVMSnapshot(candidate)
+    if (!validation.valid || !validation.snapshot) throw new Error(validation.errors.join(' '))
+    const snapshot = validation.snapshot
+    if (snapshot.execution.fork !== this.currentFork) throw new Error(`Snapshot fork ${snapshot.execution.fork} does not match the active VM fork ${this.currentFork}.`)
+    if (snapshot.execution.profile !== this.currentProfile) throw new Error(`Snapshot profile ${snapshot.execution.profile} does not match the active VM profile ${this.currentProfile}.`)
+
+    const stateManager: any = this.vm().stateManager
+    // Portable imports rebuild the trie from empty. Keep its committed root
+    // and observation indexes until every account/code/storage write succeeds.
+    const previous = {
+      root: await stateManager.getStateRoot(),
+      knownAddresses: new Set(this.knownAddresses),
+      keyHashes: { ...stateManager.keyHashes },
+      storageKeys: Object.fromEntries(Object.entries(stateManager.storageKeys).map(([address, keys]) => [address, { ...keys as object }])),
+      tokenIds: new Map(stateManager._tokenIds),
+      tokenIdsCache: new Map(stateManager._tokenIdsCache)
+    }
+    let mode: 'root' | 'state' = 'state'
+    try {
+      const root = Buffer.from(snapshot.stateRoot.slice(2), 'hex')
+      if (await stateManager.hasStateRoot(root)) {
+        await stateManager.setStateRoot(root)
+        mode = 'root'
+      } else {
+        await this._importSnapshotState(snapshot)
+      }
+    } catch (error) {
+      try {
+        // Discard pending import cache entries before restoring the old root;
+        // setStateRoot itself flushes, so a failed write must not be replayed.
+        stateManager.clearCaches()
+        await stateManager.setStateRoot(previous.root)
+      } catch (rollbackError) {
+        throw new Error(`Snapshot restore failed: ${error.message}. Previous VM state could not be restored: ${rollbackError.message}`)
+      } finally {
+        this.knownAddresses = previous.knownAddresses
+        stateManager.keyHashes = previous.keyHashes
+        stateManager.storageKeys = previous.storageKeys
+        stateManager._tokenIds = previous.tokenIds
+        stateManager._tokenIdsCache = previous.tokenIdsCache
+      }
+      throw error
+    }
+
+    const record = this.snapshots.get(snapshot.id)
+    if (mode === 'root' && record) {
+      this.blocks = { ...record.runtime.blocks as object }
+      this.txs = { ...record.runtime.txs as object }
+      this.exeResults = { ...record.runtime.exeResults as object }
+      this.knownAddresses = new Set(record.runtime.knownAddresses as string[])
+    } else {
+      this.blocks = {}
+      this.txs = {}
+      this.exeResults = {}
+      this.knownAddresses = new Set(snapshot.accounts.map((account) => account.address.toLowerCase()))
+    }
+    // The debugger and receipt RPCs use a separate cache from VMContext. They
+    // must rewind too, otherwise discarded transactions remain debuggable as
+    // if they still belonged to the restored chain.
+    const web3Runtime = mode === 'root' && record ? record.runtime.web3 : null
+    for (const key of WEB3_SNAPSHOT_MAPS) this.web3()[key] = { ...(web3Runtime && web3Runtime[key]) }
+    this.web3().processingHash = null
+    this.web3().processingAddress = null
+    this.web3().processingIndex = null
+    this.web3().previousDepth = 0
+    this.latestBlockNumber = snapshot.blockContext.latestBlockNumber
+    if (this.logsManager && typeof this.logsManager.clear === 'function') this.logsManager.clear()
+    return { id: snapshot.id, mode, snapshot }
+  }
+
+  async importSnapshot (input: unknown): Promise<{ id: string; mode: 'root' | 'state'; snapshot: VMSnapshot }> {
+    const validation = validateVMSnapshot(input)
+    if (!validation.valid || !validation.snapshot) throw new Error(validation.errors.join(' '))
+    return this.restoreSnapshot(validation.snapshot)
   }
 }

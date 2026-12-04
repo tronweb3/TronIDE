@@ -34,13 +34,22 @@ function sanitize (s) {
   return String(s == null ? '' : s).replace(/[^A-Za-z0-9_$.[\]() ,]/g, '')
 }
 
+// Solidity permits '$'; Mermaid class names require backtick escaping for it.
+const classIdentifier = name => name.includes('$') ? '`' + name + '`' : name
+
 function typeToString (t) {
   if (!t) return 'var'
   switch (t.type) {
     case 'ElementaryTypeName': return t.name || 'var'
     case 'UserDefinedTypeName': return t.namePath || 'var'
-    case 'ArrayTypeName': return typeToString(t.baseTypeName) + '[]'
-    case 'Mapping': return 'mapping' // `mapping(a=>b)` would break mermaid
+    case 'ArrayTypeName': {
+      // Preserve fixed dimensions; don't mislabel an unevaluated constant
+      // expression as a dynamic array or strip its operators into a new value.
+      const length = !t.length ? '' : t.length.number || t.length.name || 'fixed'
+      return typeToString(t.baseTypeName) + '[' + length + ']'
+    }
+    // Square brackets keep this a field, not a Mermaid method or arrow.
+    case 'Mapping': return `mapping[${typeToString(t.keyType)} to ${typeToString(t.valueType)}]`
     case 'FunctionTypeName': return 'function'
     default: return 'var'
   }
@@ -68,15 +77,15 @@ function stereotype (node) {
  * @param {string} source Solidity source (may contain multiple contracts)
  * @returns {string} Mermaid classDiagram text (starts with "classDiagram")
  */
-function solToMermaid (source) {
+function solToMermaidResult (source) {
   const lines = ['classDiagram']
-  if (!source || !source.trim()) return lines.join('\n')
+  if (!source || !source.trim()) return { mermaid: lines.join('\n'), partial: false }
 
   let ast
   try {
     ast = parser.parse(source, { tolerant: true })
   } catch (e) {
-    return lines.join('\n') // syntax errors are the compiler's job; show nothing
+    return { mermaid: lines.join('\n'), partial: true }
   }
 
   const edges = []
@@ -102,21 +111,25 @@ function solToMermaid (source) {
           else if (sub.isFallback) fname = 'fallback'
           else if (sub.isReceiveEther) fname = 'receive'
           fname = sanitize(fname) || 'fn'
-          const params = (sub.parameters || []).map((p) => sanitize(typeToString(p.typeName))).join(', ')
+          const params = (sub.parameters || []).map((p) => sanitize(typeToString(p.typeName) + (p.name ? ' ' + p.name : ''))).join(', ')
           const rets = (sub.returnParameters || []).map((p) => sanitize(typeToString(p.typeName))).join(', ')
-          const retStr = rets ? ' ' + rets : ''
+          const detail = [rets, ['view', 'pure', 'payable'].includes(sub.stateMutability) ? sub.stateMutability : ''].filter(Boolean).join(' ')
+          const retStr = detail ? ' ' + detail : ''
           members.push(`    ${visSymbol(sub.visibility, 'fn')}${fname}(${params})${retStr}`)
+        } else if (sub.type === 'EventDefinition' || sub.type === 'ModifierDefinition') {
+          const params = (sub.parameters || []).map(p => sanitize(typeToString(p.typeName) + (p.name ? ' ' + p.name : ''))).join(', ')
+          members.push(`    ${sub.type === 'EventDefinition' ? '+' : '#'}${sanitize(sub.name)}(${params}) ${sub.type === 'EventDefinition' ? 'event' : 'modifier'}`)
         }
       }
 
-      lines.push(`class ${name} {`)
+      lines.push(`class ${classIdentifier(name)} {`)
       lines.push(...members)
       lines.push('}')
 
       // inheritance edges: Base <|-- Derived
       for (const base of node.baseContracts || []) {
         const bn = sanitize(base.baseName && base.baseName.namePath)
-        if (bn) edges.push(`${bn} <|-- ${name}`)
+        if (bn) edges.push(`${classIdentifier(bn)} <|-- ${classIdentifier(name)}`)
       }
     }
   })
@@ -125,11 +138,15 @@ function solToMermaid (source) {
   const seen = new Set()
   for (const e of edges) { if (!seen.has(e)) { seen.add(e); lines.push(e) } }
 
-  return lines.join('\n')
+  return { mermaid: lines.join('\n'), partial: Boolean(ast.errors?.length) }
+}
+
+function solToMermaid (source) {
+  return solToMermaidResult(source).mermaid
 }
 
 // sanitize is exported for the unit tests only: parseable Solidity identifiers
 // can never carry unsafe characters, so the strip behavior is not reachable
 // through solToMermaid with well-formed input — it guards parser-recovered
 // (tolerant-mode) fragments and must stay pinned directly.
-module.exports = { solToMermaid, sanitize }
+module.exports = { solToMermaid, solToMermaidResult, sanitize }

@@ -36,9 +36,12 @@ class SourceHighlighter {
     this.statementMarker = null
     this.fullLineMarker = null
     this.source = null
+    this.locationGeneration = 0
   }
 
   currentSourceLocation (lineColumnPos, location) {
+    // Discard/hide must also retire a highlight still waiting for file open.
+    this.locationGeneration++
     if (this.statementMarker) this._deps.editor.removeMarker(this.statementMarker, this.source)
     if (this.fullLineMarker) this._deps.editor.removeMarker(this.fullLineMarker, this.source)
     const lastCompilationResult = this._deps.compilerArtefacts.__last
@@ -51,6 +54,7 @@ class SourceHighlighter {
   }
 
   async currentSourceLocationFromfileName (lineColumnPos, filePath, style) {
+    const generation = ++this.locationGeneration
     if (this.statementMarker) this._deps.editor.removeMarker(this.statementMarker, this.source)
     if (this.fullLineMarker) this._deps.editor.removeMarker(this.fullLineMarker, this.source)
     this.statementMarker = null
@@ -62,6 +66,7 @@ class SourceHighlighter {
       // if (!this.source) this.source = this._deps.fileManager.currentFile()
       if (this._deps.fileManager.currentFile() !== this.source) {
         await this._deps.fileManager.open(this.source)
+        if (generation !== this.locationGeneration) return
         this.source = this._deps.fileManager.currentFile()
       }
 

@@ -33,6 +33,7 @@ import * as txIntegerUtils from './execution/txIntegerUtils'
 import * as walletProviderAdapter from './execution/walletProviderAdapter'
 import * as walletAdapterManager from './execution/walletAdapterManager'
 import * as runtimeFacade from './execution/runtimeFacade'
+import * as tronDeploymentValidation from './execution/tron-deployment-validation'
 import * as githubGistSecurity from './workspace/githubGistSecurity'
 import * as searchReplaceSafety from './workspace/searchReplaceSafety'
 import * as pluginSecurity from './workspace/pluginSecurity'
@@ -40,6 +41,7 @@ import * as tronTemplates from './workspace/tronTemplates'
 import * as tronStaticAnalysis from './workspace/tronStaticAnalysis'
 import * as workspaceCapabilities from './workspace/workspaceCapabilities'
 import { TxListener } from './execution/txListener'
+import { resolveContract } from './execution/contractResolver'
 import { TxRunner } from './execution/txRunner'
 import { LogsManager } from './execution/logsManager'
 import { forkAt } from './execution/forkAt'
@@ -66,7 +68,9 @@ const execution = {
   walletProviderAdapter: walletProviderAdapter,
   walletAdapterManager: walletAdapterManager,
   runtimeFacade: runtimeFacade,
+  tronDeploymentValidation: tronDeploymentValidation,
   txListener: TxListener,
+  resolveContract,
   TxRunner: TxRunner,
   TxRunnerWeb3: TxRunnerWeb3,
   TxRunnerVM: TxRunnerVM,

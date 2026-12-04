@@ -19,12 +19,17 @@
 
 const css = require('../tabs/styles/run-tab-styles')
 
-var yo = require('yo-yo')
+const { html: yo, bindAttribute } = require('../../../../../libs/remix-ui/i18n/dom')
+const { uiMessage } = require('../../../../../libs/remix-ui/i18n/runtime')
 // -------------- copyToClipboard ----------------------
 const copy = require('copy-to-clipboard')
 var addTooltip = require('./tooltip')
 module.exports = function copyToClipboard (getContent, tip = '', icon = 'fa-copy') {
-  var copyIcon = yo`<i title="${tip}" class="${css.copyIcon} far ${icon} p-2 tooltip-above ta-copy" data-id="copyToClipboardCopyIcon" aria-hidden="true" data-title="Copy account"></i>`
+  const label = tip || 'Copy value'
+  var copyIcon = yo`<i title="${label}" class="${css.copyIcon} far ${icon} p-2 tooltip-above ta-copy" data-id="copyToClipboardCopyIcon" role="button" tabindex="0" aria-label="${label}" data-title="${label}"></i>`
+  bindAttribute(copyIcon, 'title', label)
+  bindAttribute(copyIcon, 'data-title', label)
+  bindAttribute(copyIcon, 'aria-label', label)
   copyIcon.onclick = (event) => {
     event.stopPropagation()
     var copiableContent
@@ -34,16 +39,22 @@ module.exports = function copyToClipboard (getContent, tip = '', icon = 'fa-copy
       addTooltip(e.message)
       return
     }
-    if (copiableContent) { // module `copy` keeps last copied thing in the memory, so don't show tooltip if nothing is copied, because nothing was added to memory
+    if (copiableContent != null && copiableContent !== '') { // module `copy` keeps last copied thing in the memory, so don't show tooltip if nothing is copied, because nothing was added to memory
       try {
         if (typeof copiableContent !== 'string') {
           copiableContent = JSON.stringify(copiableContent, null, '\t')
         }
       } catch (e) { console.warn('[copy-to-clipboard] failed to stringify content', e) }
-      copy(copiableContent)
-      addTooltip('Copied value to clipboard.')
+      const copied = copy(copiableContent)
+      addTooltip(copied ? uiMessage('Copied value to clipboard.') : uiMessage('Copy failed. Select the text and copy it manually.'))
     } else {
-      addTooltip('Cannot copy empty content!')
+      addTooltip(uiMessage('Cannot copy empty content!'))
+    }
+  }
+  copyIcon.onkeydown = (event) => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault()
+      copyIcon.click()
     }
   }
   return copyIcon

@@ -18,7 +18,8 @@
  */
 
 /* global Element */
-var yo = require('yo-yo')
+const { html: yo, i18nText } = require('../../../../../libs/remix-ui/i18n/dom')
+const { isUiMessage } = require('../../../../../libs/remix-ui/i18n')
 var css = require('./styles/tooltip-styles')
 var modal = require('./modal-dialog-custom')
 
@@ -46,6 +47,7 @@ class Toaster {
   render (tooltipText, actionElement, opts) {
     opts = defaultOptions(opts)
     let canShorten = true
+    if (isUiMessage(tooltipText)) tooltipText = yo`<span>${i18nText(tooltipText)}</span>`
     if (tooltipText instanceof Element) {
       canShorten = false
     } else {
@@ -75,18 +77,18 @@ class Toaster {
         resolve()
       }
       const button = tooltipText.length > 201 ? yo`
-      <button class="btn btn-secondary btn-sm mx-3" style="white-space: nowrap;" onclick=${() => showFullMessage()}>Show full message</button>
+      <button class="btn btn-secondary btn-sm mx-3" style="white-space: nowrap;" onclick=${() => showFullMessage()}>${i18nText('Show full message')}</button>
       ` : ''
 
       this.tooltip = yo`
-        <div data-shared="tooltipPopup" class="${css.tooltip} alert alert-info p-2"  onmouseenter=${() => { over() }} onmouseleave=${() => { out() }}>
+        <div data-shared="tooltipPopup" role="status" aria-live="polite" aria-atomic="true" class="${css.tooltip} alert alert-info p-2"  onmouseenter=${() => { over() }} onmouseleave=${() => { out() }}>
           <span class="px-2">
             ${shortTooltipText}
             ${button}
             ${actionElement}
           </span>
           <span style="align-self: baseline;">
-            <button data-id="tooltipCloseButton" class="fas fa-times btn-info mx-1 p-0" onclick=${() => closeTheToaster(this)}></button>
+            <button type="button" data-id="tooltipCloseButton" data-i18n-aria-label="Close" aria-label="Close" class="fas fa-times btn-info mx-1 p-0" onclick=${() => closeTheToaster(this)}></button>
           </span>
         </div>`
       const timeOut = () => {

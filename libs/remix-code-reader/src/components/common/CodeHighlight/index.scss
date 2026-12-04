@@ -4,6 +4,29 @@
   padding: 0;
   margin: 0;
   margin-right: 0 !important;
+  .ai-code-block { max-width: 100%; }
+  .ai-code-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin: 6px 0;
+    font-size: 12px;
+  }
+  .ai-markdown-table {
+    max-width: 100%;
+    overflow-x: auto;
+    margin: 12px 0;
+    table {
+      border-collapse: collapse;
+      min-width: 100%;
+      th, td {
+        border: 1px solid var(--secondary, #62657f);
+        padding: 6px 10px;
+        white-space: normal;
+      }
+    }
+  }
   ol {
     white-space: normal;
     li {

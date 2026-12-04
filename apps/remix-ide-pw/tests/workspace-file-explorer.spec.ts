@@ -13,7 +13,7 @@ test.describe('Workspace and File Explorer operations', () => {
 
     // Step 1: Create a new workspace named "explorer-workspace"
     await page.locator('[data-id="workspaceCreate"]').click()
-    
+
     // Wait for the modal dialog prompt to appear
     const workspaceInput = page.locator('input[data-id="modalDialogCustomPromptTextCreate"]')
     await workspaceInput.waitFor({ state: 'visible', timeout: 5000 })
@@ -27,6 +27,8 @@ test.describe('Workspace and File Explorer operations', () => {
     await expect(select).toHaveValue('explorer-workspace', { timeout: 15_000 })
 
     // Step 2: Create a new file "my-contract.sol" in the file explorer
+    const rootLabel = page.locator('[data-id="treeViewDivtreeViewItem"] > span > div')
+    await rootLabel.click()
     await page.locator('[data-id="fileExplorerNewFilecreateNewFile"]').click()
 
     // Locate the contenteditable input and type the file name
@@ -81,9 +83,9 @@ contract ExplorerTest {
     const downloadPromise = page.waitForEvent('download')
     await page.locator('[data-id="landingGitPrepare"]').click()
     const download = await downloadPromise
-    
-    expect(download.suggestedFilename()).toBe('tronideBackup.zip')
-    
+
+    expect(download.suggestedFilename()).toMatch(/^tronideBackup-.+-\d{8}T\d{9}Z\.zip$/)
+
     // Save the zip file to a temporary location outside the watched test folder
     const tempZipPath = path.resolve(__dirname, '../../../tmp/temp_backup_test.zip')
     await download.saveAs(tempZipPath)
@@ -93,12 +95,12 @@ contract ExplorerTest {
       // Step 6: Activate restorebackupzip plugin
       const pmIcon = page.locator('#icon-panel div[plugin="pluginManager"]')
       await pmIcon.click()
-      
+
       // Use the plugin search to find restorebackupzip
       const searchInput = page.locator('[data-id="pluginManagerComponentSearchInput"]')
       await searchInput.waitFor({ state: 'visible', timeout: 5000 })
       await searchInput.fill('restorebackupzip')
-      
+
       const activateRestoreBtn = page.locator('[data-id="pluginManagerComponentActivateButtonrestorebackupzip"]')
       await activateRestoreBtn.waitFor({ state: 'visible', timeout: 5000 })
       await activateRestoreBtn.click()
@@ -119,7 +121,8 @@ contract ExplorerTest {
       // Start accepting permission modals in the background/parent page during import
       let importing = true
       const clickPromise = (async () => {
-        while (importing) {
+        while (true) {
+          if (!importing) break
           try {
             const remember = page.locator('#remember')
             const okBtn = page.locator('#modal-ok') // The permission modal OK button inside permissions
@@ -160,7 +163,6 @@ contract ExplorerTest {
       await select.selectOption('explorer-workspace')
       await expect(select).toHaveValue('explorer-workspace', { timeout: 10_000 })
       await expect(page.locator('[data-id="treeViewLitreeViewItemmy-contract.sol"]')).toBeVisible({ timeout: 5000 })
-
     } finally {
       // Clean up the temporary zip file
       if (fs.existsSync(tempZipPath)) {

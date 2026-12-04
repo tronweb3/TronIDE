@@ -17,9 +17,11 @@
  * limitations under the License.
  */
 
+import { I18nText, LanguageSelect } from '../../../i18n/react'
+import { HelpTooltip } from '../../../helper-tooltip/react'
 import React, { useState, useReducer, useEffect } from 'react' // eslint-disable-line
 
-import { enablePersonalModeText, ethereunVMText, generateContractMetadataText, matomoAnalytics, textDark, textSecondary, warnText, wordWrapText } from './constants'
+import { enablePersonalModeText, ethereunVMText, generateContractMetadataText, matomoAnalytics, textDark, warnText, wordWrapText } from './constants'
 
 import './remix-ui-settings.css'
 import { ethereumVM, generateContractMetadat, personal, textWrapEventAction, useMatomoAnalytics } from './settingsAction'
@@ -36,6 +38,31 @@ export interface RemixUiSettingsProps {
 export const RemixUiSettings = (props: RemixUiSettingsProps) => {
   const [, dispatch] = useReducer(settingReducer, initialState)
   const [themeName, setThemeName] = useState('')
+  const [storageInfo, setStorageInfo] = useState(null)
+  const [storageOpen, setStorageOpen] = useState(false)
+
+  useEffect(() => {
+    const onTheme = () => setThemeName(props._deps.themeModule.active)
+    props._deps.themeModule.events.on('themeChanged', onTheme)
+    return () => { props._deps.themeModule.events.off('themeChanged', onTheme) }
+  }, [props._deps.themeModule])
+
+  useEffect(() => {
+    if (!storageOpen) return
+    let current = true
+    setStorageInfo(null)
+    const estimate = navigator.storage?.estimate
+      ? navigator.storage.estimate()
+      : Promise.reject(new Error('Storage estimates unavailable'))
+    estimate.then(value => {
+      if (current) {
+        setStorageInfo(Number.isFinite(value.usage) && Number.isFinite(value.quota)
+          ? { usage: (value.usage / 1048576).toFixed(1), quota: (value.quota / 1048576).toFixed(1) }
+          : { unavailable: true })
+      }
+    }).catch(() => { if (current) setStorageInfo({ unavailable: true }) })
+    return () => { current = false }
+  }, [storageOpen])
 
   useEffect(() => {
     props._deps.themeModule.switchTheme()
@@ -83,14 +110,6 @@ export const RemixUiSettings = (props: RemixUiSettingsProps) => {
     setThemeName(name)
   }
 
-  const getTextClass = (key) => {
-    if (props.config.get(key)) {
-      return textDark
-    } else {
-      return textSecondary
-    }
-  }
-
   const generalConfig = () => {
     const isMetadataChecked = props.config.get('settings/generate-contract-metadata') || false
     const isEthereumVMChecked = props.config.get('settings/always-use-vm') || false
@@ -101,18 +120,18 @@ export const RemixUiSettings = (props: RemixUiSettingsProps) => {
     return (
       <div className="$border-top">
         <div className="card-body pt-3 pb-2">
-          <h6 className="card-title">General settings</h6>
+          <h6 className="card-title"><I18nText message={'General settings'} /></h6>
           <div className="mt-2 custom-control custom-checkbox mb-1">
             <input onChange={onchangeGenerateContractMetadata} id="generatecontractmetadata" data-id="settingsTabGenerateContractMetadata" type="checkbox" className="custom-control-input" name="contractMetadata" checked = { isMetadataChecked }/>
-            <label className={`form-check-label custom-control-label align-middle ${getTextClass('settings/generate-contract-metadata')}`} data-id="settingsTabGenerateContractMetadataLabel" htmlFor="generatecontractmetadata">{generateContractMetadataText}</label>
+            <label className="form-check-label custom-control-label align-middle" data-id="settingsTabGenerateContractMetadataLabel" htmlFor="generatecontractmetadata">{<I18nText message={generateContractMetadataText} />}</label>
           </div>
           <div className="fmt-2 custom-control custom-checkbox mb-1">
             <input onChange={onchangeOption} className="custom-control-input" id="alwaysUseVM" data-id="settingsTabAlwaysUseVM" type="checkbox" name="ethereumVM" checked={ isEthereumVMChecked }/>
-            <label className={`form-check-label custom-control-label align-middle ${getTextClass('settings/always-use-vm')}`} htmlFor="alwaysUseVM">{ethereunVMText}</label>
+            <label className="form-check-label custom-control-label align-middle" htmlFor="alwaysUseVM">{<I18nText message={ethereunVMText} />}</label>
           </div>
           <div className="mt-2 custom-control custom-checkbox mb-1">
             <input id="editorWrap" className="custom-control-input" type="checkbox" onChange={textWrapEvent} checked = { isEditorWrapChecked }/>
-            <label className={`form-check-label custom-control-label align-middle ${getTextClass('settings/text-wrap')}`} htmlFor="editorWrap">{wordWrapText}</label>
+            <label className="form-check-label custom-control-label align-middle" htmlFor="editorWrap">{<I18nText message={wordWrapText} />}</label>
           </div>
         </div>
       </div>
@@ -125,7 +144,7 @@ export const RemixUiSettings = (props: RemixUiSettingsProps) => {
       return themes.map((aTheme, index) => (
         <div className="radio custom-control custom-radio mb-1 form-check" key={index}>
           <input type="radio" onChange={event => { onswitchTheme(event, aTheme.name) }} className="align-middle custom-control-input" name='theme' id={aTheme.name} data-id={`settingsTabTheme${aTheme.name}`} checked = {props._deps.themeModule.active === aTheme.name }/>
-          <label className="form-check-label custom-control-label" data-id={`settingsTabThemeLabel${aTheme.name}`} htmlFor={aTheme.name}>{aTheme.name} ({aTheme.quality})</label>
+          <label className="form-check-label custom-control-label" data-id={`settingsTabThemeLabel${aTheme.name}`} htmlFor={aTheme.name}><I18nText message={aTheme.name} /> (<I18nText message={aTheme.quality} />)</label>
         </div>
       )
       )
@@ -134,10 +153,23 @@ export const RemixUiSettings = (props: RemixUiSettingsProps) => {
 
   return (
     <div>
+      <div className="card-body pt-3 pb-2" data-id="settingsLanguagePanel">
+        <div className="card-title"><label className="mb-0" htmlFor="settingsInterfaceLanguage"><I18nText message='Interface language' /></label><HelpTooltip dataId='interfaceLanguageHelp' message='Changes apply immediately and are remembered on this browser. Code and contract data are not translated.' /></div>
+        <LanguageSelect id="settingsInterfaceLanguage" />
+      </div>
       {generalConfig()}
+      <details className="card-body border-top pt-3 pb-2" data-id="settingsStorage" onToggle={event => setStorageOpen(event.currentTarget.open)}>
+        <summary><I18nText message="Browser storage" /></summary>
+        <div className="small mt-2" data-id="settingsStorageEstimate" role="status">
+          {!storageInfo ? <I18nText message="Checking storage…" /> : storageInfo.unavailable
+            ? <I18nText message="This browser cannot report storage usage." />
+            : <I18nText message="About {usage} MiB used of {quota} MiB available to this site." values={storageInfo} />}
+        </div>
+        <p className="small mt-1 mb-0"><I18nText message="This is a browser estimate for all data on this site, not a reserved allowance. Export important workspaces as backups." /></p>
+      </details>
       <div className="border-top">
         <div className="card-body pt-3 pb-2">
-          <h6 className="card-title">Theme</h6>
+          <h6 className="card-title"><I18nText message={'Theme'} /></h6>
           <div className="card-text themes-container" data-id="settingsTabThemePanel">
             {themes()}
           </div>

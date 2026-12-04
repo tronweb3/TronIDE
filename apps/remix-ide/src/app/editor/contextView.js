@@ -18,7 +18,7 @@
  */
 
 'use strict'
-import { sourceMappingDecoder } from '@remix-project/remix-debug'
+import * as sourceMappingDecoder from '@remix-project/remix-debug/src/source/sourceMappingDecoder'
 const yo = require('yo-yo')
 const globalRegistry = require('../../global/registry')
 

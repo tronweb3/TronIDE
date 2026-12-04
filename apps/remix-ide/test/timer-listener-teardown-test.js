@@ -34,11 +34,13 @@ test('SettingsUI persists and clears polling timers and blockchain listeners', f
 
 test('RunTab tears down SettingsUI when the plugin deactivates', function (t) {
   const source = readSource('app/udapp/run-tab.js')
+  const blockchainSource = readSource('blockchain/blockchain.js')
 
   t.ok(/onDeactivation\s*\(\)\s*{[\s\S]*this\.settingsUI\.destroy\(\)/.test(source), 'RunTab onDeactivation calls SettingsUI.destroy')
   t.ok(/this\._externalEventSubscriptions\s*=\s*\[\]/.test(source), 'RunTab tracks external event subscriptions')
   t.ok(/this\._managerEventSubscriptionsRegistered\s*=\s*false/.test(source), 'RunTab tracks manager listener registration state')
   t.ok(/_registerExternalListener\(this\.blockchain\.events, 'newTransaction', this\._onNewTransaction\)/.test(source), 'RunTab registers newTransaction by reference')
+  t.ok(/txlistener\.event\.register\('newTransaction', \(tx, receipt\) => \{[\s\S]*this\.events\.emit\('newTransaction', tx, receipt\)/.test(blockchainSource), 'Blockchain forwards resolved receipts with newTransaction events')
   t.ok(/_registerExternalListener\(fileManager\.events, 'currentFileChanged', this\._onCurrentFileChanged, 'render'\)/.test(source), 'RunTab registers currentFileChanged by reference')
   t.ok(/this\._externalEventSubscriptions\.forEach\(\(subscription\)\s*=>\s*{[\s\S]*(emitter\.removeListener|emitter\.off)\(eventName, handler\)/.test(source), 'RunTab removes tracked external listeners')
   t.ok(/_clearRenderSubscriptions\s*\(\)\s*{[\s\S]*this\._removeExternalListeners\(\(subscription\)\s*=>\s*subscription\.scope === 'render'\)/.test(source), 'RunTab can remove render-scoped listeners before re-render')
@@ -76,6 +78,7 @@ test('LandingPage removes global and registry listeners on deactivation', functi
   t.ok(/this\._themeHandlers\.forEach\(\(handler\)\s*=>\s*this\._themeEvents\.removeListener\('themeChanged', handler\)\)/.test(source), 'deactivation removes theme handlers')
   t.ok(/this\._fileEventSubscriptions\.forEach/.test(source), 'deactivation iterates file/workspace event subscriptions')
   t.ok(/this\._workspaceStatusTimers\.forEach\(\(timerId\)\s*=>\s*clearTimeout\(timerId\)\)/.test(source), 'deactivation clears scheduled workspace refresh timers')
+  t.ok(/this\._homeActionGate\.clear\(\)/.test(source), 'deactivation clears Home action cooldown timers')
   t.end()
 })
 

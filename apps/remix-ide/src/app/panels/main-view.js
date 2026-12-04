@@ -57,7 +57,7 @@ export class MainView {
   }
 
   showApp (name) {
-    this.fileManager.unselectCurrentFile()
+    this.fileManager.unselectCurrentFile({ reason: 'navigation' })
     this.mainPanel.showContent(name)
     this._view.editor.style.display = 'none'
     this._components.contextView.hide()
@@ -126,19 +126,23 @@ export class MainView {
   }
 
   _terminalTopOffset () {
-    // Default terminal panel height. The previous 150 left only ~118px of
-    // usable area once the 32px menu bar is subtracted, clipping the welcome
-    // banner. A user-dragged size is persisted and takes precedence — but a
-    // stored value of exactly 150 is the legacy default (drag yields arbitrary
-    // pixel values, never precisely 150), so treat it as not customised.
+    // Keep enough terminal history visible without making the editor a narrow
+    // strip when the side and AI panels are open. A user-dragged size is still
+    // persisted and takes precedence; the runtime clamp below protects short
+    // viewports from stale oversized values.
     const stored = this._deps.config.get('terminal-top-offset')
-    return (!stored || stored === 150) ? 250 : stored
+    return (!stored || stored === 150 || stored === 250) ? 220 : stored
   }
 
   _adjustLayout (direction, delta) {
     var limitUp = 0
     var limitDown = 32
-    var containerHeight = window.innerHeight - limitUp // - menu bar containerHeight
+    // The main view lives below the 46px app header. Using window.innerHeight
+    // made editor + terminal taller than their host and clipped the terminal
+    // command line off-screen. Prefer the real host height once it is mounted.
+    const mainPanelHost = document.getElementById('main-panel')
+    const headerHeight = (document.getElementById('header-panel') || {}).offsetHeight || 46
+    var containerHeight = (mainPanelHost && mainPanelHost.clientHeight) || Math.max(0, window.innerHeight - headerHeight - limitUp)
     var self = this
     var layout = self.data._layout[direction]
     if (layout) {
@@ -155,11 +159,18 @@ export class MainView {
     var tmp = delta - limitDown
     delta = tmp > 0 ? tmp : 0
     if (direction === 'top') {
+      // The editor contains its own tab/context chrome, so preserving only a
+      // token-sized main panel still leaves fewer than 15 source lines. Keep a
+      // useful main-panel floor and shrink the terminal first on short screens.
+      const minMainPanelHeight = Math.min(430, Math.max(260, Math.round(containerHeight * 0.62)))
+      const maxTerminalHeight = Math.max(0, containerHeight - minMainPanelHeight)
+      delta = Math.min(delta, maxTerminalHeight)
       var mainPanelHeight = containerHeight - delta
       mainPanelHeight = mainPanelHeight < 0 ? 0 : mainPanelHeight
       self._view.editor.style.height = `${mainPanelHeight}px`
       self._view.mainPanel.style.height = `${mainPanelHeight}px`
       self._view.terminal.style.height = `${delta}px` // - menu bar height
+      self._components.terminal.setExpanded(delta > 0)
       self.editor.resize((document.querySelector('#editorWrap') || {}).checked)
       self._components.terminal.scroll2bottom()
     }

@@ -179,7 +179,7 @@ export interface CompilerState {
     worker: any,
     currentVersion: string| null| undefined,
     optimize: boolean,
-    runs: number,
+    runs: number
     remappings: string[],
     evmVersion: EVMVersion| null,
     language: Language,
@@ -194,20 +194,24 @@ export interface CompilerState {
 export interface SourceWithTarget {
     sources?: Source,
     target?: string | null | undefined
+    /** Compilation request generation used to discard stale async results. */
+    generation?: number
 }
 
 export interface MessageToWorker {
   cmd: string,
   job?: number,
   input?: CompilerInput,
-  data?: string
+  data?: string,
+  integrity?: string
 }
 
 export interface MessageFromWorker {
   cmd: string,
   job?: number,
   missingInputs?: string[],
-  data?: string
+  data?: string,
+  error?: string
 }
 
 export interface visitContractsCallbackParam {

@@ -14,18 +14,17 @@
  * limitations under the License.
  */
 
-import React from 'react';
+import React from 'react'
 
 import './index.scss'
 
-function Toast({
-    content,
-    className
+function Toast ({
+  content,
+  className
 }) {
-
   return (
     <div className={`show ${className}`} id="snackbar">
-        {content || ''}
+      {content || ''}
     </div>
   )
 }

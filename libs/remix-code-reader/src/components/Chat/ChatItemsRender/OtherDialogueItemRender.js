@@ -14,47 +14,57 @@
  * limitations under the License.
  */
 
-import React from 'react';
-import classNames from "classnames";
-import CodeHighlight from '../../common/CodeHighlight';
-import {aiModelName} from '../../Chat/ChatSet';
+import { I18nText } from '../../../../../remix-ui/i18n/react'
+import React from 'react'
+import classNames from 'classnames'
+import CodeHighlight from '../../common/CodeHighlight'
+import { formatAIModelName } from '../../../services/aiModelCatalog.js'
+import { aiResponseNoticeMessage } from '../../../services/aiResponseNotices'
+import { aiResponseErrorMessage } from '../../../services/aiResponseErrors'
 
 const OtherDialogueItemRender = ({
   text,
   gptv,
   error,
+  errorMessageId,
+  responseNoticeId,
+  taskNoticeId,
+  toolOutcomeNotice,
   chatKey,
   toReAnswer,
-  chatList,
-  index,
-  loadingCompleted,
+  isLastChat,
+  loadingCompleted
 }) => {
-  const itemClass = classNames("other-dialogue-item", {
-    "error-item": error === "1",
-  });
+  const itemClass = classNames('other-dialogue-item', {
+    'error-item': error === '1'
+  })
+  const ownedErrorMessage = error === '1' ? aiResponseErrorMessage(errorMessageId) : undefined
+  const notice = aiResponseNoticeMessage(responseNoticeId)
+  const taskNotice = aiResponseNoticeMessage(taskNoticeId)
   return (
     <div className={itemClass} key={chatKey}>
       <div
-        className={`avatar flex-center`}
+        className={'avatar flex-center'}
       >
-        <img src="assets/img/aiAssistant.png"/>
+        <img src="assets/img/aiAssistant.png" alt="" aria-hidden="true"/>
       </div>
       <div className="dialogue-wrapper">
-        {aiModelName[gptv]?<span>{aiModelName[gptv]}</span>:null}
+        {formatAIModelName(gptv) ? <span>{formatAIModelName(gptv)}</span> : null}
         <div className="dialogue">
-          <CodeHighlight isLastChat={index === chatList?.length - 1} text={text} index={index} loadingCompleted={loadingCompleted} />
-          {error === "1" && chatKey === chatList?.length && (
-            <span className="re-answer-wrapper">
-              Then, you can
-              <span onClick={toReAnswer} className="re-answer">
-                try again.
-              </span>
+          {ownedErrorMessage
+            ? <I18nText message={ownedErrorMessage} />
+            : <CodeHighlight isLastChat={isLastChat} text={text} index={chatKey} loadingCompleted={loadingCompleted} />}
+          {toolOutcomeNotice && <div className='ai-response-notice' role='status' data-id='aiWriteOutcome'><I18nText message={toolOutcomeNotice} /></div>}
+          {notice && <div className="ai-response-notice" role="status"><I18nText message={notice} /></div>}
+          {taskNotice && <div className="ai-response-notice" role="status" data-id="aiTaskOutcome"><I18nText message={taskNotice} /></div>}
+          {error === '1' && isLastChat && (
+            <span className="re-answer-wrapper"><I18nText message={'Then, you can'} /><button type="button" onClick={toReAnswer} className="re-answer"><I18nText message={'try again.'} /></button>
             </span>
           )}
         </div>
       </div>
     </div>
-  );
-};
+  )
+}
 
-export default OtherDialogueItemRender;
+export default React.memo(OtherDialogueItemRender)

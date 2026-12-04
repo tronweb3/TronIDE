@@ -1,5 +1,5 @@
 /*
- * Static regression tests for 2026-05-27 audit remediation.
+ * Regression tests for 2026-05-27 audit remediation.
  */
 
 'use strict'
@@ -7,6 +7,7 @@
 var fs = require('fs')
 var path = require('path')
 var test = require('tape')
+var { assertSafeGithubRepoPath } = require('../src/lib/github-file-url')
 
 function readRoot (relativePath) {
   return fs.readFileSync(path.join(__dirname, '..', '..', '..', relativePath), 'utf8')
@@ -20,24 +21,26 @@ function pathExists (relativePath) {
   return fs.existsSync(path.join(__dirname, '..', '..', '..', relativePath))
 }
 
-// The token is tab-scoped: sessionStorage supplies refresh continuity, while
-// localStorage/config remain forbidden so the credential does not outlive the
-// tab. These assertions pin both sides of that contract.
-test('GitHub token survives refresh only in the current tab', function (t) {
+// The browser keeps only a TronIDE BFF session handle. GitHub's access token
+// stays encrypted server-side and must never enter frontend storage or state.
+test('GitHub access uses only an opaque tab-scoped BFF session', function (t) {
   const source = readIdeSource('app/ui/landing-page/landing-page.js')
   const authSource = readIdeSource('lib/github-auth.js')
+  const bffSource = readIdeSource('lib/github-bff.js')
+  const oauthSource = readIdeSource('lib/github-oauth.js')
 
   t.notOk(/localStorage\.setItem\('tronide\.github\.token'/.test(source + authSource), 'GitHub token is never written to localStorage')
-  t.notOk(/localStorage\.setItem\('tronide\.github\.user'/.test(source + authSource), 'GitHub user metadata is never written to localStorage')
-  t.ok(/sessionStorage\.setItem\(key, value\)/.test(authSource), 'GitHub credentials are mirrored to the current tab session')
-  t.ok(/sessionStorage\.getItem\(key\)/.test(authSource), 'GitHub credentials are rehydrated after a refresh')
-  t.ok(/githubAuth\.getToken\(\)/.test(source), 'render mirrors the authoritative tab-session token store (lib/github-auth)')
-  t.notOk(/sessionStorage\.removeItem\('tronide\.github\.token'\)/.test(source), 'Home startup does not erase the refreshed session token')
-  t.notOk(/sessionStorage\.removeItem\('tronide\.github\.user'\)/.test(source), 'Home startup does not erase the refreshed session login')
+  t.notOk(/const TOKEN_KEY|function getToken|function setToken/.test(authSource), 'frontend token store API is removed')
+  t.ok(/const SESSION_KEY = 'tronide\.github\.session'/.test(authSource), 'only a TronIDE BFF session key is persisted')
+  t.ok(/githubAuth\.isConnected\(\)/.test(source), 'Home renders from BFF session state')
+  t.ok(/response = await githubRepositoryRequest\(path, requestOptions\)/.test(source), 'Home routes GitHub REST calls through the BFF')
+  t.notOk(/https:\/\/api\.github\.com/.test(source), 'Home never calls GitHub REST directly')
+  t.ok(/X-TronIDE-Session/.test(bffSource), 'BFF requests use the opaque TronIDE session header')
+  t.notOk(/Authorization|Bearer/.test(bffSource), 'BFF client never creates a GitHub Authorization header')
+  t.notOk(/clientId|authorizeUrl|scope:/.test(oauthSource), 'OAuth client id, scopes, and authorize URL are server-owned')
+  t.notOk(/d\.token|\{ token/.test(oauthSource), 'OAuth popup never consumes or resolves a GitHub token')
   t.ok(/localStorage\.removeItem\('tronide\.github\.token'\)/.test(source), 'startup and disconnect scrub the legacy localStorage token entry')
-  t.ok(/localStorage\.removeItem\('tronide\.github\.user'\)/.test(source), 'startup and disconnect scrub the legacy localStorage user entry')
-  t.notOk(/id="githubTokenRemember"/.test(source), 'the "Remember in this browser" checkbox has been removed from the Connect Token modal')
-  t.ok(/Tokens stay in this browser tab, survive a refresh/.test(source), 'Connect Token modal advertises refresh-safe tab-only storage')
+  t.notOk(/Connect token \(PAT\)|promptPassphrase\('Connect with a GitHub token'/.test(source), 'browser PAT entry is removed')
   t.ok(/sanitizeGithubError/.test(source), 'GitHub error messages flow through a sanitizer before reaching the UI')
   t.ok(/\[redacted\]/.test(source), 'sanitizer redacts token-shaped substrings')
   t.end()
@@ -46,10 +49,11 @@ test('GitHub token survives refresh only in the current tab', function (t) {
 test('GitHub URL parsing rejects path traversal and import/commit assert workspace scope', function (t) {
   const source = readIdeSource('app/ui/landing-page/landing-page.js')
 
-  t.ok(/assertSafeGithubRepoPath/.test(source), 'assertSafeGithubRepoPath helper is defined')
-  t.ok(/Invalid GitHub file path/.test(source), 'assertSafeGithubRepoPath rejects unsafe paths with a documented error')
-  t.ok(/segment === '\.\.'|segment === "\.\."/.test(source), 'assertSafeGithubRepoPath rejects \'..\' segments explicitly')
-  t.ok(/segment === '\.'|segment === "\."/.test(source), 'assertSafeGithubRepoPath rejects single-dot segments explicitly')
+  t.equal(assertSafeGithubRepoPath('contracts/v1.2/Token.sol'), 'contracts/v1.2/Token.sol', 'the shared GitHub path helper accepts a safe path with dots in a name')
+  t.throws(() => assertSafeGithubRepoPath('contracts//Token.sol'), /Invalid GitHub file path/, 'the shared helper rejects an empty segment')
+  t.throws(() => assertSafeGithubRepoPath('contracts/../Token.sol'), /Invalid GitHub file path/, 'the shared helper rejects parent segments')
+  t.throws(() => assertSafeGithubRepoPath('contracts/./Token.sol'), /Invalid GitHub file path/, 'the shared helper rejects single-dot segments')
+  t.ok(/const safeOwner = assertSafeGithubRepoPath\(target\.owner\)\s*const safeRepo = assertSafeGithubRepoPath\(target\.repo\)/.test(source), 'Home applies the shared path guard to both import directory components')
   t.ok(/!localPath\.startsWith\(`github\/\$\{safeOwner\}\/\$\{safeRepo\}\/`\)/.test(source), 'importGithubFileWithToken double-checks the constructed localPath stays under github/<owner>/<repo>/')
   t.ok(/Refusing to write outside the github\/<owner>\/<repo>\/ folder/.test(source), 'localPath guard explains why the write was refused')
   t.end()
@@ -63,7 +67,7 @@ test('Empty catch blocks now emit diagnostics in contract-verification plugin an
   t.ok(/console\.debug\('\[contractVerification\]/.test(verificationSource), 'contract verification plugin emits namespaced debug diagnostics')
   t.notOk(/catch \(error\) \{\}/.test(landingSource), 'home landing page no longer swallows errors silently')
   t.ok(/console\.debug\('\[home\]/.test(landingSource), 'home landing page emits namespaced debug diagnostics')
-  t.ok(/error\.status && error\.status !== 404/.test(landingSource), 'GitHub commit distinguishes 404 (new file) from real auth/permission errors')
+  t.ok(/if \(!error \|\| error\.status !== 404 \|\| \['repository_not_selected', 'installation_required'\]\.includes\(error\.code\)\)\s*\{[^}]*throw error/.test(landingSource), 'GitHub commit allows only a confirmed missing file, not unknown or access-masked failures')
   t.end()
 })
 
@@ -90,17 +94,18 @@ test('patched vulnerable dependencies are pinned in package.json and gist handle
   const handlerSource = readRoot('apps/remix-ide/src/lib/gist-handler.js')
 
   t.equal(packageJson.dependencies['js-cookie'], '3.0.7', 'js-cookie is bumped past CVE-2026-46625 (HIGH)')
-  t.equal(packageJson.dependencies.qs, '6.15.2', 'qs is bumped past CVE-2026-8723 (MODERATE)')
-  t.equal(packageJson.pnpm.overrides.qs, '6.15.2', 'qs override is bumped past CVE-2026-8723')
+  t.equal(packageJson.dependencies.qs, '6.16.1', 'qs is pinned to the current patched release')
+  t.equal(packageJson.pnpm.overrides.qs, '6.16.1', 'qs override keeps transitive users on the patched release')
   t.equal(packageJson.pnpm.overrides.tmp, '0.2.7', 'tmp override is pinned to 0.2.7, clearing CVE-2026-44705 (HIGH) and CVE-2025-54798 (LOW)')
   t.equal(packageJson.pnpm.overrides['js-cookie'], '3.0.7', 'js-cookie override is added to enforce the patched version across transitives')
   t.notOk(packageJson.dependencies.request, 'deprecated request is not a runtime dependency')
   t.notOk(packageJson.devDependencies.request, 'deprecated request is not a dev dependency either')
   t.ok(/js-cookie@3\.0\.7:/.test(lockfile), 'lockfile resolves js-cookie@3.0.7')
-  t.ok(/qs@6\.15\.2:/.test(lockfile), 'lockfile resolves qs@6.15.2')
+  t.ok(/qs@6\.16\.1:/.test(lockfile), 'lockfile resolves qs@6.16.1')
   t.ok(/tmp@0\.2\.7:/.test(lockfile), 'lockfile resolves tmp@0.2.7')
   t.notOk(/require\(['"]request['"]\)/.test(handlerSource), 'gist-handler.js no longer imports the deprecated request module')
-  t.ok(/window\.fetch/.test(handlerSource), 'gist-handler.js fetches gists via window.fetch')
+  t.ok(/githubBff\.githubRequest/.test(handlerSource), 'authenticated gist requests use the BFF')
+  t.ok(/window\.fetch/.test(handlerSource), 'anonymous and raw gist content still use window.fetch')
   t.ok(/redirect:\s*'error'/.test(handlerSource), 'gist-handler.js disables cross-host redirects so CVE-2023-28155-style SSRF is not reachable through this path')
   t.end()
 })

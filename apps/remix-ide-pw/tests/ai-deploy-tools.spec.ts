@@ -1,5 +1,6 @@
 import { test, expect, Page } from '@playwright/test'
-import { dismissWelcomeModal } from './helpers'
+import { gotoHome, toolResultSummary, useBuiltinCompiler } from './helpers'
+import { verifySyntheticToolCapabilities } from './ai-capability-helpers'
 
 // Phase-B AI workspace tools (v2.3.2): deploy / interact / verification.
 // Deploy + read are exercised end-to-end on the JavaScript VM (Tron) — free,
@@ -12,14 +13,14 @@ const VERIFY_ADDR = 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t'
 const VERIFY_PATH = `.verification/Storage-${VERIFY_ADDR}.json`
 
 async function openHome (page: Page) {
-  await page.goto('/')
-  await dismissWelcomeModal(page)
-  await page.locator('[data-id="landingWorkspaceStatus"]').waitFor({ timeout: 30_000 })
+  await gotoHome(page)
 }
 async function setKeyAndGateway (page: Page) {
-  await page.locator('[data-id="aiApiKeyInput"]').fill('sk-gw-shortkey-123')
   await page.locator('[data-id="aiBaseUrlInput"]').fill(GW)
+  await page.locator('[data-id="aiApiKeyInput"]').fill('sk-gw-shortkey-123')
+  await verifySyntheticToolCapabilities(page, GW)
 }
+
 async function ask (page: Page, q: string) {
   await page.locator('.textarea-wrapper textarea').fill(q)
   await page.locator('.textarea-wrapper textarea').press('Enter')
@@ -42,7 +43,7 @@ async function mockToolSequence (
       const sent = JSON.parse(req.postData() || '{}')
       const msg = [...(sent.messages || [])].reverse().find((m: any) => Array.isArray(m.content) && m.content.some((c: any) => c.type === 'tool_result'))
       const block = msg && msg.content.find((c: any) => c.type === 'tool_result')
-      if (block) toolResult = String(block.content)
+      if (block) toolResult = toolResultSummary(block.content)
     } catch (e) { /* first turn */ }
     if (toolResult !== null) {
       cap.results.push(toolResult)
@@ -108,8 +109,10 @@ async function failAsyncWorkspaceReads (page: Page, path: string) {
     const fs = (window as any).remixFileSystem
     const full = `.workspaces/${ws}/${p}`
     const originalReadFile = fs.readFile
+    ;(window as any).__qaFailedWorkspaceReadCount = 0
     fs.readFile = function (target: string, ...args: any[]) {
       if (String(target) === full) {
+        ;(window as any).__qaFailedWorkspaceReadCount++
         const callback = args[args.length - 1]
         if (typeof callback === 'function') {
           queueMicrotask(() => callback(new Error('injected read failure')))
@@ -161,6 +164,7 @@ async function compileStorageOnVM (page: Page) {
   }
   await f.click()
   await page.locator('#icon-panel div[plugin="solidity"]').click()
+  await useBuiltinCompiler(page)
   await page.locator('[data-id="compilerContainerCompileBtn"]').click()
   await expect(page.locator('[data-id="compiledContracts"]')).toContainText('Storage', { timeout: 60_000 })
   // ensure the Deploy & Run env is the JavaScript VM (default), not injected
@@ -168,7 +172,7 @@ async function compileStorageOnVM (page: Page) {
   await page.locator('#selectExEnvOptions').waitFor({ timeout: 15_000 })
   const vmVal = await page.evaluate(() => {
     const sel = document.querySelector('#selectExEnvOptions') as HTMLSelectElement
-    const opt = [...sel.options].find((o) => /javascript vm/i.test(o.textContent || ''))
+    const opt = Array.from(sel.options).find((o) => /javascript vm/i.test(o.textContent || ''))
     return opt ? opt.value : null
   })
   if (vmVal) await page.selectOption('#selectExEnvOptions', vmVal)
@@ -211,7 +215,7 @@ test.describe('AI workspace tools — phase B (deploy / interact / verify)', () 
         const msg = [...(sent.messages || [])].reverse().find((m: any) => Array.isArray(m.content) && m.content.some((c: any) => c.type === 'tool_result'))
         const block = msg && msg.content.find((c: any) => c.type === 'tool_result')
         if (block) {
-          const s = String(block.content)
+          const s = toolResultSummary(block.content)
           cap.results.push(s)
           const m = s.match(/at (0x[0-9a-fA-F]{40}|T[1-9A-HJ-NP-Za-km-z]{33})/)
           if (m) deployedAddr = m[1]
@@ -287,7 +291,7 @@ test.describe('AI workspace tools — phase B (deploy / interact / verify)', () 
         const msg = [...(sent.messages || [])].reverse().find((m: any) => Array.isArray(m.content) && m.content.some((c: any) => c.type === 'tool_result'))
         const block = msg && msg.content.find((c: any) => c.type === 'tool_result')
         if (block) {
-          const s = String(block.content)
+          const s = toolResultSummary(block.content)
           cap.results.push(s)
           const m = s.match(/at (0x[0-9a-fA-F]{40}|T[1-9A-HJ-NP-Za-km-z]{33})/)
           if (m) deployedAddr = m[1]
@@ -364,7 +368,7 @@ test.describe('AI workspace tools — phase B (deploy / interact / verify)', () 
         const msg = [...(sent.messages || [])].reverse().find((m: any) => Array.isArray(m.content) && m.content.some((c: any) => c.type === 'tool_result'))
         const block = msg && msg.content.find((c: any) => c.type === 'tool_result')
         if (block) {
-          const s = String(block.content)
+          const s = toolResultSummary(block.content)
           cap.results.push(s)
           const m = s.match(/at (0x[0-9a-fA-F]{40}|T[1-9A-HJ-NP-Za-km-z]{33})/)
           if (m) deployedAddr = m[1]
@@ -464,7 +468,7 @@ test.describe('AI workspace tools — phase B (deploy / interact / verify)', () 
         const msg = [...(sent.messages || [])].reverse().find((m: any) => Array.isArray(m.content) && m.content.some((c: any) => c.type === 'tool_result'))
         const block = msg && msg.content.find((c: any) => c.type === 'tool_result')
         if (block) {
-          const s = String(block.content)
+          const s = toolResultSummary(block.content)
           cap.results.push(s)
           const m = s.match(/at (0x[0-9a-fA-F]{40}|T[1-9A-HJ-NP-Za-km-z]{33})/)
           if (m) deployedAddr = m[1]
@@ -555,7 +559,7 @@ test.describe('AI workspace tools — phase B (deploy / interact / verify)', () 
         const msg = [...(sent.messages || [])].reverse().find((m: any) => Array.isArray(m.content) && m.content.some((c: any) => c.type === 'tool_result'))
         const block = msg && msg.content.find((c: any) => c.type === 'tool_result')
         if (block) {
-          const s = String(block.content)
+          const s = toolResultSummary(block.content)
           cap.results.push(s)
           const m = s.match(/at (0x[0-9a-fA-F]{40}|T[1-9A-HJ-NP-Za-km-z]{33})/)
           if (m) deployedAddr = m[1]
@@ -646,7 +650,7 @@ test.describe('AI workspace tools — phase B (deploy / interact / verify)', () 
         const msg = [...(sent.messages || [])].reverse().find((m: any) => Array.isArray(m.content) && m.content.some((c: any) => c.type === 'tool_result'))
         const block = msg && msg.content.find((c: any) => c.type === 'tool_result')
         if (block) {
-          const s = String(block.content)
+          const s = toolResultSummary(block.content)
           cap.results.push(s)
           const a = s.match(/at (0x[0-9a-fA-F]{40}|T[1-9A-HJ-NP-Za-km-z]{33})/)
           if (a) deployedAddr = a[1]
@@ -726,7 +730,7 @@ test.describe('AI workspace tools — phase B (deploy / interact / verify)', () 
         const msg = [...(sent.messages || [])].reverse().find((m: any) => Array.isArray(m.content) && m.content.some((c: any) => c.type === 'tool_result'))
         const block = msg && msg.content.find((c: any) => c.type === 'tool_result')
         if (block) {
-          const s = String(block.content)
+          const s = toolResultSummary(block.content)
           cap.results.push(s)
           const a = s.match(/at (0x[0-9a-fA-F]{40}|T[1-9A-HJ-NP-Za-km-z]{33})/)
           if (a) deployedAddr = a[1]
@@ -783,10 +787,10 @@ test.describe('AI workspace tools — phase B (deploy / interact / verify)', () 
     await expect(deployModal).toBeVisible({ timeout: 30_000 })
     await deployModal.locator('.ant-btn-primary').click()
     // first poke: from account 1 — confirm modal shows the chosen sender
-    const pokeFrom = page.locator('.ant-modal-confirm').filter({ hasText: 'From:' })
+    const pokeFrom = page.locator('.ant-modal-confirm:visible').filter({ hasText: acct1 })
     await expect(pokeFrom).toBeVisible({ timeout: 30_000 })
     await pokeFrom.locator('.ant-btn-primary').click()
-    await expect(pokeFrom).toBeHidden({ timeout: 20_000 })
+    await expect(page.locator('.ant-modal-confirm:visible').filter({ hasText: acct1 })).toHaveCount(0, { timeout: 20_000 })
     // second poke: default account (no From line)
     const pokeDefault = page.locator('.ant-modal-confirm').filter({ hasText: /send Recorder\.poke/ })
     await expect(pokeDefault).toBeVisible({ timeout: 30_000 })
@@ -828,17 +832,17 @@ test.describe('AI workspace tools — phase B (deploy / interact / verify)', () 
     expect(cap.results[0]).toMatch(/provide the TRON network.*mainnet.*nile.*shasta/i)
   })
 
-  // TC-AI-TOOL-026: prepare_verification builds the TronScan metadata from the
-  // last compilation, asks before writing it, saves only after approval, and
-  // returns the verify URL. (Submission itself is a manual external step.)
-  test('TC-AI-TOOL-026: prepare_verification confirms, writes metadata and returns the TronScan URL', { tag: '@gate' }, async ({ page }) => {
+  // TC-AI-TOOL-026: prepare_verification builds the local evidence package
+  // from the last compilation, asks before writing it, and saves only after
+  // approval. Public explorer publication is intentionally outside this flow.
+  test('TC-AI-TOOL-026: prepare_verification confirms and writes the local package', { tag: '@gate' }, async ({ page }) => {
     // A real, valid TRON address — prepare_verification only
     // needs a well-formed address; it does not query the chain.
     const cap = await mockToolSequence(page, [{ name: 'prepare_verification', input: { address: VERIFY_ADDR, network: 'nile' } }], 'PREP-DONE')
     await openHome(page)
     await compileStorageOnVM(page)
     await setKeyAndGateway(page)
-    await ask(page, 'Prepare the TronScan verification metadata for my Storage contract.')
+    await ask(page, 'Prepare the local contract verification package for my Storage contract.')
 
     const modal = page.locator('.ant-modal-confirm').filter({ hasText: VERIFY_PATH })
     await expect(modal).toBeVisible({ timeout: 25_000 })
@@ -846,17 +850,15 @@ test.describe('AI workspace tools — phase B (deploy / interact / verify)', () 
     await expect(modal).toContainText('undo_last_change can remove it')
     await expect(page.locator('[data-id="contractVerificationNetworkSelect"]')).toHaveValue('nile')
     await expect(page.locator('[data-id="contractVerificationAddressInput"]')).toHaveValue(VERIFY_ADDR)
-    await expect(page.locator('[data-id="contractVerificationOpenTronScan"]')).toHaveAttribute('href', 'https://nile.tronscan.org/#/contracts/verify')
     // Reaching the modal must not have written anything yet.
     expect(await readWorkspaceFile(page, VERIFY_PATH)).toBeNull()
     await modal.locator('.ant-btn-primary').click()
 
     await expect(page.getByText('PREP-DONE').first()).toBeVisible({ timeout: 25_000 })
-    // the result names the contract, saves a file, and links TronScan
-    expect(cap.results[0]).toMatch(/Verification metadata ready for Storage/)
+    // the result names the contract, saves a file, and explains the local check
+    expect(cap.results[0]).toMatch(/Verification package ready for Storage/)
     expect(cap.results[0]).toMatch(/\.verification\/Storage-[A-Za-z0-9]+\.json/)
-    expect(cap.results[0]).toMatch(/TronScan does not accept this JSON/i)
-    expect(cap.results[0]).toContain('https://nile.tronscan.org/#/contracts/verify')
+    expect(cap.results[0]).toMatch(/run Verify locally/i)
     // the package file was actually written and is valid standard-JSON input
     const saved = await readWorkspaceFile(page, VERIFY_PATH)
     expect(saved).toMatch(/standardJsonInput/)
@@ -879,7 +881,7 @@ test.describe('AI workspace tools — phase B (deploy / interact / verify)', () 
     await modal.locator('.ant-btn').filter({ hasText: 'Reject' }).click()
 
     await expect(page.getByText('PREP-REJECT-DONE').first()).toBeVisible({ timeout: 25_000 })
-    expect(cap.results[0]).toMatch(/rejected saving the verification metadata/i)
+    expect(cap.results[0]).toMatch(/User rejected prepare_verification/i)
     expect(await readWorkspaceFile(page, VERIFY_PATH)).toBeNull()
   })
 
@@ -969,7 +971,12 @@ test.describe('AI workspace tools — phase B (deploy / interact / verify)', () 
         // this case needs to fail. Close only that tab first so the injected
         // provider error exercises the real unreadable-file guard.
         const fileName = VERIFY_PATH.split('/').pop()
-        await page.locator(`remix-tab[id$="${fileName}"] .close`).click()
+        const tab = page.locator(`remix-tab[id$="${fileName}"]`)
+        await tab.locator('.close').click()
+        // Pointer dispatch is not the durable close acknowledgement. Keep the
+        // next mock tool response held until the real save and tab switch end.
+        await expect(tab).toHaveCount(0)
+        await expect(page.locator('#input textarea')).toHaveAttribute('aria-label', 'Code editor: contracts/1_Storage.sol')
         await failAsyncWorkspaceReads(page, VERIFY_PATH)
       }
     })
@@ -984,6 +991,8 @@ test.describe('AI workspace tools — phase B (deploy / interact / verify)', () 
 
     await expect(page.getByText('PREP-READ-GUARD-DONE').first()).toBeVisible({ timeout: 25_000 })
     expect(cap.results[1]).toMatch(/current content.*could not be read.*nothing was deleted/i)
+    expect(await page.evaluate(() => (window as any).__qaFailedWorkspaceReadCount)).toBeGreaterThan(0)
+    await expect(page.locator('.ant-modal-confirm')).toHaveCount(0)
     expect(await readWorkspaceFile(page, VERIFY_PATH)).toMatch(/standardJsonInput/)
   })
 
@@ -1031,7 +1040,7 @@ test.describe('AI workspace tools — phase B (deploy / interact / verify)', () 
     await createModal.locator('.ant-btn-primary').click()
 
     await expect(page.getByText('UNDO-WORKSPACE-GUARD-DONE').first()).toBeVisible({ timeout: 25_000 })
-    expect(cap.results[1]).toMatch(/current workspace could not be determined.*nothing was changed/i)
+    expect(cap.results[1]).toMatch(/current workspace could not be identified.*side effect was blocked/i)
     expect(await readWorkspaceFile(page, path)).toBe('AI-CREATED-IN-KNOWN-WORKSPACE')
   })
 
@@ -1091,7 +1100,8 @@ test.describe('AI workspace tools — phase B (deploy / interact / verify)', () 
     await openHome(page)
     await setKeyAndGateway(page)
     await ask(page, 'hi')
-    await expect(page.getByText('READY').first()).toBeVisible({ timeout: 20_000 })
+    await expect(page.locator('.chat-content-wrapper').getByText('READY', { exact: true })).toBeVisible({ timeout: 20_000 })
+    await expect.poll(() => toolNames.length, { timeout: 20_000 }).toBeGreaterThan(0)
     for (const t of ['list_accounts', 'get_balance', 'list_deployable_contracts', 'deploy_contract', 'read_contract', 'write_contract', 'check_verification', 'prepare_verification']) {
       expect(toolNames, `tool ${t} must be advertised`).toContain(t)
     }

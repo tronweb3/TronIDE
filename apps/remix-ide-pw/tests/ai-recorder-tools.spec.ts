@@ -1,5 +1,7 @@
+import fs from 'node:fs'
 import { test, expect, Page } from '@playwright/test'
-import { dismissWelcomeModal } from './helpers'
+import { dismissWelcomeModal, toolResultSummary, useBuiltinCompiler } from './helpers'
+import { verifySyntheticToolCapabilities } from './ai-capability-helpers'
 
 // save_recording / replay_recording: snapshot the auto-recorded deploy flow to
 // scenario.json, then re-execute it. Deterministic on the JS VM: compile +
@@ -15,8 +17,9 @@ async function openHome (page: Page) {
   await page.locator('[data-id="landingWorkspaceStatus"]').waitFor({ timeout: 30_000 })
 }
 async function setKeyAndGateway (page: Page) {
-  await page.locator('[data-id="aiApiKeyInput"]').fill('sk-gw-shortkey-123')
   await page.locator('[data-id="aiBaseUrlInput"]').fill(GW)
+  await page.locator('[data-id="aiApiKeyInput"]').fill('sk-gw-shortkey-123')
+  await verifySyntheticToolCapabilities(page, GW)
 }
 async function ask (page: Page, q: string) {
   await page.locator('.textarea-wrapper textarea').fill(q)
@@ -31,13 +34,14 @@ async function compileStorageOnVM (page: Page) {
   }
   await f.click()
   await page.locator('#icon-panel div[plugin="solidity"]').click()
+  await useBuiltinCompiler(page)
   await page.locator('[data-id="compilerContainerCompileBtn"]').click()
   await expect(page.locator('[data-id="compiledContracts"]')).toContainText('Storage', { timeout: 60_000 })
   await page.locator('#icon-panel div[plugin="udapp"]').click()
   await page.locator('#selectExEnvOptions').waitFor({ timeout: 15_000 })
   const vmVal = await page.evaluate(() => {
     const sel = document.querySelector('#selectExEnvOptions') as HTMLSelectElement
-    const opt = [...sel.options].find((o) => /javascript vm/i.test(o.textContent || ''))
+    const opt = Array.from(sel.options).find((o) => /javascript vm/i.test(o.textContent || ''))
     return opt ? opt.value : null
   })
   if (vmVal) await page.selectOption('#selectExEnvOptions', vmVal)
@@ -192,7 +196,7 @@ test.describe('AI recorder tools (save / replay)', () => {
         if (Array.isArray(sent.tools)) cap.toolNames = sent.tools.map((t: any) => t.name)
         const msg = [...(sent.messages || [])].reverse().find((m: any) => Array.isArray(m.content) && m.content.some((c: any) => c.type === 'tool_result'))
         const block = msg && msg.content.find((c: any) => c.type === 'tool_result')
-        if (block) cap.results.push(String(block.content))
+        if (block) cap.results.push(toolResultSummary(block.content))
       } catch (e) { /* first turn */ }
       const common = { id: 'm' + calls, type: 'message', role: 'assistant', model: 'claude-opus-4-8', stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } }
       const step = plan[calls]
@@ -273,7 +277,7 @@ test.describe('AI recorder tools (save / replay)', () => {
         const sent = JSON.parse(req.postData() || '{}')
         const msg = [...(sent.messages || [])].reverse().find((m: any) => Array.isArray(m.content) && m.content.some((c: any) => c.type === 'tool_result'))
         const block = msg && msg.content.find((c: any) => c.type === 'tool_result')
-        if (block) { const s = String(block.content); cap.results.push(s); const m = s.match(/at (0x[0-9a-fA-F]{40}|T[1-9A-HJ-NP-Za-km-z]{33})/); if (m) deployedAddr = m[1] }
+        if (block) { const s = toolResultSummary(block.content); cap.results.push(s); const m = s.match(/at (0x[0-9a-fA-F]{40}|T[1-9A-HJ-NP-Za-km-z]{33})/); if (m) deployedAddr = m[1] }
       } catch (e) { /* first turn */ }
       const common = { id: 'm' + calls, type: 'message', role: 'assistant', model: 'claude-opus-4-8', stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } }
       const step = plan[calls]
@@ -316,6 +320,7 @@ test.describe('AI recorder tools (save / replay)', () => {
     await page.locator('#input').waitFor({ timeout: 10_000 })
     await page.evaluate((src) => { const el = document.getElementById('input') as any; el.editor.session.setValue(src) }, source)
     await page.locator('#icon-panel div[plugin="solidity"]').click()
+    await useBuiltinCompiler(page)
     await page.locator('[data-id="compilerContainerCompileBtn"]').click()
     await expect(page.locator('[data-id="compiledContracts"]')).toContainText('Guard', { timeout: 60_000 })
     await page.locator('#icon-panel div[plugin="udapp"]').click()
@@ -363,7 +368,7 @@ test.describe('AI recorder tools (save / replay)', () => {
         const msg = [...(sent.messages || [])].reverse().find((m: any) => Array.isArray(m.content) && m.content.some((c: any) => c.type === 'tool_result'))
         const block = msg && msg.content.find((c: any) => c.type === 'tool_result')
         if (block) {
-          cap.results.push(String(block.content))
+          cap.results.push(toolResultSummary(block.content))
           if (cap.results.length === 1) await failSavedExistsChecks(page, 'scenario.json')
         }
       } catch (e) { /* first turn */ }
@@ -422,7 +427,7 @@ test.describe('AI recorder tools (save / replay)', () => {
         const sent = JSON.parse(req.postData() || '{}')
         const msg = [...(sent.messages || [])].reverse().find((m: any) => Array.isArray(m.content) && m.content.some((c: any) => c.type === 'tool_result'))
         const block = msg && msg.content.find((c: any) => c.type === 'tool_result')
-        if (block) cap.results.push(String(block.content))
+        if (block) cap.results.push(toolResultSummary(block.content))
       } catch (e) { /* first turn */ }
       const common = { id: 'm' + calls, type: 'message', role: 'assistant', model: 'claude-opus-4-8', stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } }
       const step = plan[calls]
@@ -470,7 +475,7 @@ test.describe('AI recorder tools (save / replay)', () => {
     expect(pageErrors).toEqual([])
   })
 
-  test('TC-AI-TOOL-051: save_recording never drifts into another workspace during recorder CAS', { tag: '@gate' }, async ({ page }) => {
+  test('TC-AI-TOOL-051: save_recording never drifts into another workspace during recorder CAS', { tag: '@gate' }, async ({ page }, info) => {
     const pageErrors: string[] = []
     page.on('pageerror', (e) => pageErrors.push(String(e)))
     const cap: { results: string[] } = { results: [] }
@@ -488,7 +493,7 @@ test.describe('AI recorder tools (save / replay)', () => {
         const sent = JSON.parse(req.postData() || '{}')
         const msg = [...(sent.messages || [])].reverse().find((m: any) => Array.isArray(m.content) && m.content.some((c: any) => c.type === 'tool_result'))
         const block = msg && msg.content.find((c: any) => c.type === 'tool_result')
-        if (block) cap.results.push(String(block.content))
+        if (block) cap.results.push(toolResultSummary(block.content))
       } catch (e) { /* first turn */ }
       const common = { id: 'm' + calls, type: 'message', role: 'assistant', model: 'claude-opus-4-8', stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } }
       const step = plan[calls]
@@ -530,13 +535,30 @@ test.describe('AI recorder tools (save / replay)', () => {
     await injectRecorderWorkspaceDrift(page, 'scenario.json', targetWorkspace)
     await saveModal.locator('.ant-btn-primary').click()
 
-    await expect(page.getByText('SAVE-WORKSPACE-DRIFT-DONE').first()).toBeVisible({ timeout: 60_000 })
-    expect(cap.results[1]).toMatch(/workspace changed from .*recording was not written/i)
-    expect(cap.results[2]).toMatch(/Nothing to undo.*no AI file change/i)
+    // The async workspace-change event may abort the model loop, or the mocked
+    // model can finish first. In that ordering the task write lock must reject
+    // undo. Neither ordering may undo the approved save or write to the target.
+    const stopped = page.getByRole('status').filter({ hasText: 'Stopped.' })
+    const completed = page.getByText('SAVE-WORKSPACE-DRIFT-DONE', { exact: false }).first()
+    await expect(stopped.or(completed).first()).toBeVisible()
+    expect(calls).toBeGreaterThanOrEqual(2)
+    expect(calls).toBeLessThanOrEqual(4)
+    expect(cap.results).toHaveLength(calls - 1)
+    if (await completed.isVisible()) {
+      expect(calls).toBe(4)
+      expect(cap.results[2]).toMatch(/Workspace, branch, network, or account changed while the task write lock was held/)
+    }
+    if (cap.results.length > 1) expect(cap.results[1]).toMatch(/Saved the recording to scenario\.json.*workspace "default_workspace"/)
+    if (cap.results.length > 2) expect(cap.results[2]).toMatch(/Workspace, branch, network, or account changed while the task write lock was held/)
+    await expect(page.locator('.ant-modal-confirm').filter({ hasText: 'UNDO its last change' })).toHaveCount(0)
+    await expect.poll(() => readSavedInWorkspace(page, sourceWorkspace, 'scenario.json')).toContain('"transactions"')
     await expect(page.locator('select[data-id="workspacesSelect"]')).toHaveValue(targetWorkspace, { timeout: 15_000 })
-    expect(await readSavedInWorkspace(page, sourceWorkspace, 'scenario.json')).toBe('SHARED-ORIGINAL-SCENARIO')
+    const approvedSave = JSON.parse(await readSavedInWorkspace(page, sourceWorkspace, 'scenario.json'))
+    expect(approvedSave.transactions).toHaveLength(1)
+    expect(approvedSave.transactions[0].record.contractName).toBe('Storage')
     expect(await readSavedInWorkspace(page, targetWorkspace, 'scenario.json')).toBe('SHARED-ORIGINAL-SCENARIO')
     expect(pageErrors).toEqual([])
+    fs.writeFileSync(info.outputPath('workspace-drift-outcome.json'), JSON.stringify({ calls, results: cap.results, sourceWorkspace, targetWorkspace, approvedTransactionCount: approvedSave.transactions.length }, null, 2))
   })
 
   test('TC-AI-TOOL-052: save_recording treats deletion between exists and read as missing', { tag: '@gate' }, async ({ page }) => {
@@ -557,7 +579,7 @@ test.describe('AI recorder tools (save / replay)', () => {
         const sent = JSON.parse(req.postData() || '{}')
         const msg = [...(sent.messages || [])].reverse().find((m: any) => Array.isArray(m.content) && m.content.some((c: any) => c.type === 'tool_result'))
         const block = msg && msg.content.find((c: any) => c.type === 'tool_result')
-        if (block) cap.results.push(String(block.content))
+        if (block) cap.results.push(toolResultSummary(block.content))
       } catch (e) { /* first turn */ }
       const common = { id: 'm' + calls, type: 'message', role: 'assistant', model: 'claude-opus-4-8', stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } }
       const step = plan[calls]

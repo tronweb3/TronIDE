@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 
 <head>
     <meta charset="utf-8">
-    <title>Upload zip to TronIDE</title>
+    <title data-i18n="Upload zip to TronIDE">Upload zip to TronIDE</title>
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/5.15.3/css/all.min.css"
         integrity="sha512-iBBXm8fW90+nuLcSKlbmrPcLa0OT92xO1BIsZ+ywDWZCvqsWgccV3gFoRBv0z+8dLJgyAHIhR35VZc2oM/gI1w=="
@@ -22,22 +22,23 @@
 
 <body>
     <div class="container-fluid">
-        <h1 class="pt-2">Restore TronIDE Backup Zip</h1>
+        <h1 class="pt-2" data-i18n="Restore TronIDE Backup Zip">Restore TronIDE Backup Zip</h1>
         <div class="alert alert-primary">
-            Restore your TronIDE Zip backups to a workspace.
-            <br>This only applies to zip files you created by using the 'Download Backup' in the File Explorer.
+            <span data-i18n="Restore your TronIDE Zip backups to a workspace.">Restore your TronIDE Zip backups to a workspace.</span>
+            <br><span data-i18n="Supports backups downloaded from the header, Home, or File Explorer.">Supports backups downloaded from the header, Home, or File Explorer.</span>
         </div>
 
         <br>
-        <h5>Upload a zip file</h5><br>
-        <div>Workspaces in this zip will be displayed below.</div>
+        <h5><label for="file-input" data-i18n="Upload a zip file">Upload a zip file</label></h5><br>
+        <div data-i18n="Workspaces in this zip will be displayed below.">Workspaces in this zip will be displayed below.</div>
         <input class="btn btn-primary" type="file" id="file-input" accept="application/zip">
+        <div id="restore-status" role="status" aria-live="polite" hidden></div>
         <br><br>
-        <h5 style="display: none;" id="files">Your workspaces</h5>
+        <h5 style="display: none;" id="files" data-i18n="Your workspaces">Your workspaces</h5>
         <ul id="file-list" class="empty">
         </ul>
         <br>
-        <h5 style="display: none;" id="log">Log</h5>
+        <h5 style="display: none;" id="log" data-i18n="Log">Log</h5>
         <ul id="log-entry" class="empty">
         </ul>
 
@@ -46,29 +47,23 @@
     </div>
 
 
-    <!-- Modal -->
-    <div class="modal fade" id="confirmImport" tabindex="-1" role="dialog" aria-labelledby="exampleModalLabel"
-        aria-hidden="true">
-        <div class="modal-dialog" role="document">
-            <div class="modal-content">
-                <div class="modal-header">
-                    <h5 class="modal-title" id="exampleModalLabel">Import this workspace?</h5>
-                    <button type="button" class="close" data-dismiss="modal" aria-label="Close">
-                        <span aria-hidden="true">&times;</span>
-                    </button>
-                </div>
-                <div class="modal-body">
-                    Create this workspace and import the files?
-                </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-secondary" data-dismiss="modal">No</button>
-                    <button type="button" class="btn btn-primary">Yes</button>
-                </div>
-            </div>
-        </div>
-    </div>
-
+    <script src="/runtime.js"></script>
+    <script src="/backup-restore.js"></script>
+    <script type="text/javascript" src="/assets/plugins/restorebackupzip/restore-app.js"></script>
     <script type="text/javascript" src="/assets/plugins/restorebackupzip/bundle.js"></script>
+    <script>
+        // The host can expose the iframe as soon as its document exists. If a
+        // test or user selects a file in that short window, the bundle's
+        // onchange assignment has not been installed yet and the selection
+        // would otherwise be lost. Replay the already-populated input once the
+        // bundle has attached its handler.
+        (function () {
+            var input = document.getElementById('file-input')
+            if (input && input.files && input.files.length && typeof input.onchange === 'function') {
+                input.dispatchEvent(new Event('change', { bubbles: true }))
+            }
+        })()
+    </script>
 </body>
 
 </html>

@@ -2,6 +2,19 @@
     display: flex;
     align-items: center;
   }
+  .debugger-panel-toggle {
+    display: flex;
+    align-items: center;
+    flex: 1;
+    min-width: 0;
+    text-align: left;
+    color: inherit;
+    font: inherit;
+    background: transparent;
+    border: 0;
+    padding: 0;
+    cursor: pointer;
+  }
   .name {
     font-weight: bold;
   }

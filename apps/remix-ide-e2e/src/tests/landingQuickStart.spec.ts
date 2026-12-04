@@ -27,14 +27,20 @@ module.exports = {
   },
 
   'Shows TRON Quick Start entries on the landing page': function (browser: NightwatchBrowser) {
+    const quickStartNewFileInput = '[data-id="filePanelFileExplorerTree"] .remixui_items[contenteditable="true"]'
+
     browser
+      // The workspace menu is intentionally hidden below the desktop breakpoint.
+      // Set the viewport explicitly because direct ChromeDriver runs do not always
+      // preserve the configured window-size capability.
+      .resizeWindow(1440, 900)
       .clickIfPresent('remix-tabs remix-tab#home')
       .waitForElementVisible('*[data-id="landingPageHomeContainer"]', 15000)
       .waitForElementContainsText('*[data-id="landingHeroTitle"]', 'TRON Native Smart Contract IDE', 10000)
       .waitForElementVisible('*[data-id="headerGithubConnect"]', 10000)
       .waitForElementVisible('*[data-id="headerWalletConnect"]', 10000)
-      .assert.containsText('*[data-id="headerGithubConnect"]', 'Connect GitHub')
-      .assert.containsText('*[data-id="headerWalletConnect"]', 'Connect Wallet')
+      .assert.attributeEquals('*[data-id="headerGithubConnect"]', 'title', 'Connect GitHub')
+      .assert.attributeEquals('*[data-id="headerWalletConnect"]', 'title', 'Connect Wallet')
       .waitForElementVisible('*[data-id="quickStartCreateContract"]', 10000)
       .waitForElementVisible('*[data-id="landingDappStarterCard"]', 10000)
       .waitForElementVisible('*[data-id="landingOpenGlobalSearchButton"]', 10000)
@@ -53,7 +59,19 @@ module.exports = {
       .waitForElementVisible('*[data-id="quickStartCreateContract"]', 10000)
       .click('*[data-id="quickStartCreateContract"]')
       .assert.containsText('h6[data-id="sidePanelSwapitTitle"]', 'FILE EXPLORERS')
-      .waitForElementVisible('*[data-id="fileExplorerNewFilecreateNewFile"]', 10000)
+      // Quick Start starts file creation immediately, so the toolbar button is
+      // replaced by the focused, pre-filled inline filename editor.
+      .waitForElementVisible(quickStartNewFileInput, 10000)
+      .waitUntil(function () {
+        return new Promise((resolve) => {
+          browser.execute(function () {
+            const input = document.querySelector('[data-id="filePanelFileExplorerTree"] .remixui_items[contenteditable="true"]')
+            return Boolean(input && document.activeElement === input && input.textContent.trim() === 'NewContract.sol')
+          }, [], (result) => resolve(Boolean(result && result.value)))
+        })
+      }, 10000, 100)
+      // Leave the shared default workspace untouched after verifying the flow.
+      .sendKeys(quickStartNewFileInput, browser.Keys.ESCAPE)
       .end()
   }
 }

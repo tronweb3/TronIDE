@@ -23,7 +23,7 @@ import EventEmitter from 'events'
 class TestEditorValue extends EventEmitter {
   command (this: NightwatchBrowser, testvalue: string): NightwatchBrowser {
     this.api.getEditorValue((value) => {
-      this.api.assert.equal(testvalue, value)
+      this.api.assert.equal(value, testvalue)
       this.emit('complete')
     })
     return this

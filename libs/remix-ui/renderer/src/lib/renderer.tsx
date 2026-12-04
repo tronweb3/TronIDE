@@ -17,7 +17,9 @@
  * limitations under the License.
  */
 
+import { I18nElement } from '../../../i18n/react'
 import React, { useEffect, useState } from 'react' //eslint-disable-line
+import { diagnosticPosition, diagnosticEditorColumn } from './diagnostic-position'
 import './renderer.css'
 interface RendererProps {
   message: any;
@@ -53,14 +55,14 @@ export const Renderer = ({ message, opt = {}, editor, config, fileManager, plugi
     // ^ e.g:
     // browser/gm.sol: Warning: Source file does not specify required compiler version! Consider adding "pragma solidity ^0.6.12
     // https://github.com/OpenZeppelin/openzeppelin-contracts/blob/release-v3.2.0/contracts/introspection/IERC1820Registry.sol:3:1: ParserError: Source file requires different compiler version (current compiler is 0.7.4+commit.3f05b770.Emscripten.clang) - note that nightly builds are considered to be strictly less than the released version
-    let positionDetails = getPositionDetails(text)
+    let positionDetails = diagnosticPosition(text)
     const options = opt
 
     if (!positionDetails.errFile || (opt.errorType && opt.errorType === positionDetails.errFile)) {
       // Updated error reported includes '-->' before file details
       const errorDetails = text.split('-->')
       // errorDetails[1] will have file details
-      if (errorDetails.length > 1) positionDetails = getPositionDetails(errorDetails[1])
+      if (errorDetails.length > 1) positionDetails = diagnosticPosition(errorDetails[1])
     }
     options.errLine = positionDetails.errLine
     options.errCol = positionDetails.errCol
@@ -69,7 +71,7 @@ export const Renderer = ({ message, opt = {}, editor, config, fileManager, plugi
     if (!opt.noAnnotations && opt.errFile) {
       addAnnotation(opt.errFile, {
         row: opt.errLine,
-        column: opt.errCol,
+        column: Math.max(-1, diagnosticEditorColumn(editor.get?.(opt.errFile), opt.errLine, opt.errCol) - 1),
         text: text,
         type: opt.type
       })
@@ -79,23 +81,6 @@ export const Renderer = ({ message, opt = {}, editor, config, fileManager, plugi
     setEditorOptions(options)
     setClose(false)
   }, [message])
-
-  const getPositionDetails = (msg: any) => {
-    const result = { } as Record<string, number | string>
-
-    // To handle some compiler warning without location like SPDX license warning etc
-    if (!msg.includes(':')) return { errLine: -1, errCol: -1, errFile: msg }
-
-    // extract line / column
-    let pos = msg.match(/^(.*?):([0-9]*?):([0-9]*?)?/)
-    result.errLine = pos ? parseInt(pos[2]) - 1 : -1
-    result.errCol = pos ? parseInt(pos[3]) : -1
-
-    // extract file
-    pos = msg.match(/^(https:.*?|http:.*?|.*?):/)
-    result.errFile = pos ? pos[1] : ''
-    return result
-  }
 
   const addAnnotation = (file, error) => {
     if (file === config.get('currentFile')) {
@@ -130,6 +115,7 @@ export const Renderer = ({ message, opt = {}, editor, config, fileManager, plugi
   }
 
   const _errorClick = (errFile, errLine, errCol) => {
+    const jump = () => editor.gotoLine(errLine, diagnosticEditorColumn(editor.get?.(errFile), errLine, errCol))
     if (errFile !== config.get('currentFile')) {
       // TODO: refactor with this._components.contextView.jumpTo
       const provider = fileManager.fileProviderOf(errFile)
@@ -140,25 +126,30 @@ export const Renderer = ({ message, opt = {}, editor, config, fileManager, plugi
         // instead of surfacing as an uncaught runtime error (dev-overlay crash).
         provider.exists(errFile).then((exist) => {
           if (!exist) return
-          return Promise.resolve(fileManager.open(errFile)).then(() => editor.gotoLine(errLine, errCol))
+          return Promise.resolve(fileManager.open(errFile)).then(jump)
         }).catch(error => {
           if (error) return console.log(error)
         })
       }
     } else {
-      editor.gotoLine(errLine, errCol)
+      jump()
     }
   }
+
+  const sourceAction = <button type="button" className="diagnostic-source-action" data-id="rendererSource" onClick={event => {
+    event.stopPropagation()
+    handleErrorClick(editorOptions)
+  }}>{messageText}</button>
 
   return (
     <>
       {
         messageText && !close && (
           <div className={`sol ${editorOptions.type} ${classList}`} data-id={editorOptions.errFile} onClick={() => handleErrorClick(editorOptions)}>
-            { editorOptions.useSpan ? <span> { messageText } </span> : <pre><span>{ messageText }</span></pre> }
-            <div className="ai-explain" data-id="rendererExplain" title="Explain this error with AI" onClick={handleExplain}>
-              <i className="fas fa-magic"></i>
-            </div>
+            { editorOptions.useSpan ? <span>{sourceAction}</span> : <pre>{sourceAction}</pre> }
+            <I18nElement as={'button'} type="button" i18nAttrs={['title', 'aria-label']} className="ai-explain" data-id="rendererExplain" title="Explain this error with AI" aria-label="Explain this error with AI" onClick={handleExplain}>
+              <i className="fas fa-magic" aria-hidden="true"></i>
+            </I18nElement>
             <div className="close" data-id="renderer" onClick={handleClose}>
               <i className="fas fa-times"></i>
             </div>

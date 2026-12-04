@@ -68,7 +68,9 @@ var css = csjs`
     border: hidden;
   }
   .inputFolder {
-    width: 80%;
+    flex: 1;
+    min-width: 0;
+    width: 0;
   }
 `
 module.exports = css

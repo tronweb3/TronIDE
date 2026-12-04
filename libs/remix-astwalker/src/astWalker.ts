@@ -61,7 +61,7 @@ export function isYulAstNode (node: Record<string, unknown>): boolean {
 export class AstWalker extends EventEmitter {
   manageCallback (
     node: AstNode,
-    callback: Record<string, unknown> | Function // eslint-disable-line @typescript-eslint/ban-types
+    callback: Record<string, unknown> | Function
   ): any {
     // FIXME: we shouldn't be doing this callback determination type on each AST node,
     // since the callback function is set once per walk.
@@ -193,7 +193,7 @@ export class AstWalker extends EventEmitter {
     return this.normalizeNodes(nodes)
   }
 
-  // eslint-disable-next-line @typescript-eslint/ban-types, @typescript-eslint/explicit-module-boundary-types
+  // eslint-disable-next-line @typescript-eslint/explicit-module-boundary-types
   walk (ast: AstNode, callback?: Function | Record<string, unknown>) {
     if (ast) {
       const children: AstNode[] = this.getASTNodeChildren(ast)
@@ -213,10 +213,12 @@ export class AstWalker extends EventEmitter {
           }
         }
       } else {
+        // TypeScript 3.9 in the analyzer cannot resolve the Node emitter's generic rest arguments.
+        const emitter = this as this & { emit (event: 'node', node: AstNode): boolean }
         if (children?.length) {
           for (const k in children) {
             const child = children[k]
-            this.emit('node', child)
+            emitter.emit('node', child)
             this.walk(child)
           }
         }
@@ -224,7 +226,7 @@ export class AstWalker extends EventEmitter {
     }
   }
 
-  // eslint-disable-next-line @typescript-eslint/ban-types, @typescript-eslint/explicit-module-boundary-types
+  // eslint-disable-next-line @typescript-eslint/explicit-module-boundary-types
   walkFullInternal (ast: AstNode, callback: Function) {
     if (isAstNode(ast) || isYulAstNode(ast)) {
       // console.log(`XXX id ${ast.id}, nodeType: ${ast.nodeType}, src: ${ast.src}`);
@@ -252,7 +254,7 @@ export class AstWalker extends EventEmitter {
     if (isAstNode(ast) || isYulAstNode(ast)) return this.walkFullInternal(ast, callback)
   }
 
-  // eslint-disable-next-line @typescript-eslint/ban-types, @typescript-eslint/explicit-module-boundary-types
+  // eslint-disable-next-line @typescript-eslint/explicit-module-boundary-types
   walkAstList (sourcesList: Node, cb?: Function) {
     if (cb) {
       if (sourcesList.ast) {

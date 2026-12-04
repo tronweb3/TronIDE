@@ -11,6 +11,7 @@ export const TX_FIELD_LABELS = {
 
 export const SAFE_INTEGER_RANGE_LABEL = 'safe integer range (2^53-1)'
 export const TRC10_MIN_TOKEN_ID = 1000001
+export const TRC10_TOKEN_ID_REQUIRED = 'Enter a valid Token ID when Token value is greater than 0.'
 
 const SAFE_INTEGER_MAX = new BN(Number.MAX_SAFE_INTEGER.toString(), 10)
 const DECIMAL_INTEGER_PATTERN = /^\d+$/
@@ -48,6 +49,19 @@ function toBN (value: any): BN {
   }
 }
 
+// Convert the display unit without ever coercing an amount through Number.
+export function parseTransactionValueToSun (rawValue: string, unit: 'sun' | 'trx' = 'sun'): string {
+  const text = rawValue === '' ? '0' : String(rawValue)
+  const pattern = unit === 'trx' ? /^\d+(?:\.\d{1,6})?$/ : /^\d+$/
+  if (!pattern.test(text)) {
+    throw new Error(unit === 'trx' ? 'Enter a non-negative TRX amount with up to 6 decimal places.' : 'Transaction value must be a non-negative integer.')
+  }
+  const [whole, fraction = ''] = text.split('.')
+  const value = unit === 'trx' ? BigInt(whole) * BigInt(1000000) + BigInt(fraction.padEnd(6, '0')) : BigInt(whole)
+  if (value >= (BigInt(1) << BigInt(256))) throw new Error('Transaction value exceeds the uint256 range.')
+  return value.toString()
+}
+
 export function formatSafeIntegerRangeError (
   fieldName: string,
   resolution = 'Please use a smaller value.'
@@ -73,7 +87,7 @@ export function validateTrc10Inputs (tokenId: BN | string | number, tokenValue: 
   }
 
   if (tokenValueBN.gtn(0) && tokenIdBN.lt(trc10MinTokenIdBN)) {
-    return 'invalid argument'
+    return TRC10_TOKEN_ID_REQUIRED
   }
 
   if (tokenIdBN.gtn(0) && tokenValueBN.lten(0)) {

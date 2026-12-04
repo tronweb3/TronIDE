@@ -1,5 +1,5 @@
 import { test, expect, Page } from '@playwright/test'
-import { gotoHome, readSavedFile } from './helpers'
+import { gotoHome, readSavedFile, useBuiltinCompiler } from './helpers'
 
 // TC-SA-001 (v2.3.2): the Solidity Static Analysis panel renders with the
 // "Hide results from imported libraries" control (on by default) and does not
@@ -16,6 +16,115 @@ async function openStaticAnalysis (page: Page) {
 }
 
 test.describe('Solidity Static Analysis panel', () => {
+  test('QA-B01: edits and compiler failures invalidate analysis until a fresh successful compile', { tag: '@gate' }, async ({ page }) => {
+    await gotoHome(page)
+    const file = page.locator('[data-id="treeViewLitreeViewItemcontracts/1_Storage.sol"]')
+    if (!await file.isVisible()) await page.locator('[data-id="treeViewLitreeViewItemcontracts"]').click()
+    await file.click()
+    const clean = '// SPDX-License-Identifier: MIT\npragma solidity ^0.8.0;\ncontract Clean {}\n'
+    await page.locator('#input').evaluate((el: any, text) => el.editor.session.setValue(text), clean)
+    await page.locator('#icon-panel div[plugin="solidity"]').click()
+    await useBuiltinCompiler(page)
+    await page.locator('[data-id="compilerContainerCompileBtn"]').click()
+    await expect(page.locator('[data-id="compiledContracts"]')).toContainText('Clean', { timeout: 60_000 })
+    await openStaticAnalysis(page)
+    const status = page.locator('[data-id="staticAnalysisRunStatus"]')
+    const run = page.locator('#staticanalysisButton button')
+    await expect(status).toContainText('completed')
+    await page.locator('#input').evaluate((el: any, text) => el.editor.session.setValue(text + 'invalid syntax probe'), clean)
+    await expect(run).toBeDisabled()
+    await expect(status).toHaveCount(0)
+    await page.locator('#icon-panel div[plugin="solidity"]').click()
+    await page.locator('[data-id="compilerContainerCompileBtn"]').click()
+    await expect(page.locator('#compileTabView')).toContainText('ParserError', { timeout: 60_000 })
+    await openStaticAnalysis(page)
+    await expect(run).toBeDisabled()
+    await expect(status).toHaveCount(0)
+    await expect(page.locator('[data-id="staticAnalysisDisabledReason"]')).toContainText('Compile 1_Storage.sol first')
+    await page.locator('#input').evaluate((el: any, text) => el.editor.session.setValue(text), clean)
+    await expect(run).toBeDisabled()
+    await page.locator('#icon-panel div[plugin="solidity"]').click()
+    await page.locator('[data-id="compilerContainerCompileBtn"]').click()
+    await expect(page.locator('[data-id="compiledContracts"]')).toContainText('Clean', { timeout: 60_000 })
+    await openStaticAnalysis(page)
+    await expect(run).toBeEnabled()
+    await expect(status).toContainText('completed')
+  })
+
+  test('CF-003: every clean analysis run leaves a visible, distinct completion result', async ({ page }) => {
+    await gotoHome(page)
+    const file = page.locator('[data-id="treeViewLitreeViewItemcontracts/1_Storage.sol"]')
+    if (!await file.isVisible()) await page.locator('[data-id="treeViewLitreeViewItemcontracts"]').click()
+    await file.click()
+    await page.locator('#input').evaluate((el: any) => el.editor.session.setValue('// SPDX-License-Identifier: MIT\npragma solidity ^0.8.0;\ncontract Clean {}\n'))
+    await page.locator('#icon-panel div[plugin="solidity"]').click()
+    await useBuiltinCompiler(page)
+    await page.locator('[data-id="compilerContainerCompileBtn"]').click()
+    await expect(page.locator('[data-id="compiledContracts"]')).toContainText('Clean', { timeout: 60_000 })
+    await openStaticAnalysis(page)
+    const status = page.locator('[data-id="staticAnalysisRunStatus"]')
+    await expect(status).toContainText('completed. No findings from the selected checks.')
+    const initialRun = await status.getAttribute('data-run-id')
+    await page.locator('#staticanalysisButton button').click()
+    await expect(status).toContainText('completed. No findings from the selected checks.')
+    await expect(status).not.toHaveAttribute('data-run-id', initialRun!)
+    await expect(status).toBeInViewport()
+    const nextRun = await status.getAttribute('data-run-id')
+    await page.locator('#staticanalysisButton button').click()
+    await expect(status).not.toHaveAttribute('data-run-id', nextRun!)
+    await expect(status).toContainText('completed. No findings from the selected checks.')
+  })
+
+  test('CF-003: analyzer failures are not reported as clean, and late callbacks cannot publish for another file', async ({ page }) => {
+    await gotoHome(page)
+    const file = page.locator('[data-id="treeViewLitreeViewItemcontracts/1_Storage.sol"]')
+    if (!await file.isVisible()) await page.locator('[data-id="treeViewLitreeViewItemcontracts"]').click()
+    await file.click()
+    await page.locator('#icon-panel div[plugin="solidity"]').click()
+    await useBuiltinCompiler(page)
+    await page.locator('[data-id="compilerContainerCompileBtn"]').click()
+    await expect(page.locator('[data-id="compiledContracts"]')).toContainText('Storage', { timeout: 60_000 })
+    await openStaticAnalysis(page)
+    const status = page.locator('[data-id="staticAnalysisRunStatus"]')
+    await expect(status).toContainText('completed')
+
+    // Fault-inject only the external analyzer boundary. The component, Run
+    // button, callback handling, file events and status rendering remain real.
+    await status.evaluate((el: any) => {
+      const key = Object.keys(el).find(key => key.startsWith('__reactFiber$'))!
+      for (let fiber = el[key]; fiber; fiber = fiber.return) {
+        for (let hook = fiber.memoizedState; hook && typeof hook === 'object'; hook = hook.next) {
+          const runner = hook.memoizedState
+          if (runner && typeof runner.run === 'function' && typeof runner.modules === 'function') {
+            ;(window as any).__qaAnalyzer = runner
+            runner.run = (_result: any, _categories: any, callback: any) => callback([{ name: 'Fixture check', error: 'Fixture failure' }])
+            return
+          }
+        }
+      }
+      throw new Error('Analyzer boundary unavailable for failure injection')
+    })
+    const run = page.locator('#staticanalysisButton button')
+    await run.click()
+    await expect(status).toContainText('could not complete all checks')
+    await expect(status).not.toContainText('No findings')
+    await page.evaluate(() => { (window as any).__qaAnalyzer.run = () => { throw new Error('Fixture exception') } })
+    await run.click()
+    await expect(status).toContainText('could not complete all checks')
+
+    await page.evaluate(() => { (window as any).__qaAnalyzer.run = (_r: any, _c: any, callback: any) => { (window as any).__qaLateAnalysis = callback } })
+    await run.click()
+    await expect(status).toContainText('is running')
+    await expect(run).toBeDisabled()
+    await page.locator('#icon-panel div[plugin="filePanel"]').click()
+    await page.locator('[data-id="treeViewLitreeViewItemcontracts/2_Owner.sol"]').click()
+    await openStaticAnalysis(page)
+    await expect(status).toHaveCount(0)
+    await page.evaluate(() => { (window as any).__qaLateAnalysis([]) })
+    await expect(status).toHaveCount(0)
+    await expect(page.locator('[data-id="staticAnalysisDisabledReason"]')).toContainText('Compile 2_Owner.sol first')
+  })
+
   test('TC-SA-001: the panel renders with the hide-library toggle and no crash', { tag: '@gate' }, async ({ page }) => {
     const errors: string[] = []
     page.on('pageerror', (e) => errors.push(e.message))
@@ -26,9 +135,15 @@ test.describe('Solidity Static Analysis panel', () => {
     const toggle = page.locator('#hideLibraryWarningsCheckbox')
     await expect(toggle).toBeVisible({ timeout: 15_000 })
     await expect(toggle).toBeChecked()
+    await expect(toggle).toHaveAccessibleName('Hide results from imported libraries')
+    await expect(page.locator('#autorunstaticanalysis')).toHaveAccessibleName('Autorun')
+    await expect(page.locator('#checkAllEntries')).toHaveAccessibleName('Select all')
     await expect(page.getByText('Hide results from imported libraries')).toBeVisible()
     // Core controls still render alongside it.
     await expect(page.getByText('Select all')).toBeVisible()
+    await expect(page.locator('#staticanalysisButton button')).toBeDisabled()
+    await expect(page.locator('[data-id="staticAnalysisDisabledReason"]'))
+      .toContainText('Open a Solidity (.sol) file and compile it first')
 
     // Toggling it off/on must not crash the panel (no compilation loaded, so the
     // re-run is a no-op, but the effect + render path is exercised). The Bootstrap
@@ -40,6 +155,40 @@ test.describe('Solidity Static Analysis panel', () => {
     await expect(toggle).toBeChecked()
 
     expect(errors, 'the static analysis panel must render without an uncaught error').toEqual([])
+  })
+
+  // TC-SA-005: compiling the active file before opening the panel must still
+  // leave the analyzer runnable. The panel used to lose the file-manager
+  // context during initialization, so Run stayed disabled until the user
+  // clicked the file a second time.
+  test('TC-SA-005: Run remains enabled for the active file after a prior compile', { tag: '@gate' }, async ({ page }) => {
+    await gotoHome(page)
+    const file = page.locator('[data-id="treeViewLitreeViewItemcontracts/1_Storage.sol"]')
+    if (!await file.isVisible().catch(() => false)) {
+      const folder = page.locator('[data-id="treeViewLitreeViewItemcontracts"]')
+      await folder.waitFor({ state: 'visible', timeout: 15_000 })
+      await folder.click()
+    }
+    await file.click()
+    await page.locator('#input').waitFor({ timeout: 10_000 })
+
+    await page.locator('#icon-panel div[plugin="solidity"]').click()
+    await useBuiltinCompiler(page)
+    await page.locator('[data-id="compilerContainerCompileBtn"]').click()
+    await expect(page.locator('[data-id="compiledContracts"]')).toContainText('Storage', { timeout: 60_000 })
+
+    await openStaticAnalysis(page)
+    await expect(page.locator('#staticanalysisButton button')).toBeEnabled({ timeout: 20_000 })
+    await expect(page.locator('[data-id="staticAnalysisDisabledReason"]')).toHaveCount(0)
+
+    // A disabled Run button must always explain the next action. Deselecting
+    // every built-in category is valid, but should not look like a dead panel.
+    await page.getByText('Select all', { exact: true }).click()
+    await expect(page.locator('#staticanalysisButton button')).toBeDisabled()
+    await expect(page.locator('[data-id="staticAnalysisDisabledReason"]'))
+      .toContainText('Select at least one analysis category to enable Run')
+    await page.getByText('Select all', { exact: true }).click()
+    await expect(page.locator('#staticanalysisButton button')).toBeEnabled()
   })
 
   // TC-SA-002 (v2.3.2): the panel shows a per-category summary bar, and the
@@ -78,6 +227,7 @@ test.describe('Solidity Static Analysis panel', () => {
     // last one), and autorun then analyzes on that event.
     await openStaticAnalysis(page)
     await page.locator('#icon-panel div[plugin="solidity"]').click()
+    await useBuiltinCompiler(page)
     await page.locator('[data-id="compilerContainerCompileBtn"]').click()
     await expect(page.locator('[data-id="compiledContracts"]')).toContainText('Mixed', { timeout: 60_000 })
     await openStaticAnalysis(page)
@@ -137,6 +287,7 @@ test.describe('Solidity Static Analysis panel', () => {
     })
     await openStaticAnalysis(page)
     await page.locator('#icon-panel div[plugin="solidity"]').click()
+    await useBuiltinCompiler(page)
     await page.locator('[data-id="compilerContainerCompileBtn"]').click()
     await expect(page.locator('[data-id="compiledContracts"]')).toContainText('Mixed', { timeout: 60_000 })
   }

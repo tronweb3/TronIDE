@@ -108,6 +108,13 @@ var css = csjs`
     vertical-align: middle;
     padding: 0;
   }
+  .parameterToggle {
+    border: 0;
+    background: transparent;
+    color: inherit;
+    padding: 0;
+    cursor: pointer;
+  }
   .cActionsWrapper {
     border-top-left-radius: 0;
     border-bottom-left-radius: 0.25rem;
@@ -153,18 +160,18 @@ var css = csjs`
     border-top-left-radius: 0;
     border-bottom-left-radius: 0;
   }
-  .contractProperty button {
+  .contractProperty button:not(.parameterToggle) {
     min-width: 100px;
     width: 100px;
     margin:0;
     word-break: inherit;
   }
-  .contractProperty button:disabled {
+  .contractProperty button:not(.parameterToggle):disabled {
     cursor: not-allowed;
     background-color: white;
     border-color: lightgray;
   }
-  .contractProperty.constant button {
+  .contractProperty.constant button:not(.parameterToggle) {
     min-width: 100px;
     width: 100px;
     margin:0;
@@ -202,6 +209,7 @@ var css = csjs`
     margin-bottom: 8px;
   }
   .multiHeader {
+    width: 100%;
     display: flex;
     justify-content: space-between;
     align-items: center;

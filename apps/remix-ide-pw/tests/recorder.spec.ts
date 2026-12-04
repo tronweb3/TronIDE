@@ -1,7 +1,8 @@
 import { test, expect, Page } from '@playwright/test'
-import { dismissWelcomeModal, readSavedFile } from './helpers'
+import { dismissWelcomeModal, ensureSidePanel, expandRunModule, readSavedFile, useBuiltinCompiler } from './helpers'
 import * as fs from 'fs'
 import JSZip from 'jszip'
+import * as vm from 'node:vm'
 // Pure, IDE-free translation module — exercised directly in Node (no browser).
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const tronboxExport = require('../../remix-ide/src/app/tabs/runTab/model/tronbox-export.js')
@@ -23,6 +24,7 @@ async function recordAndSaveScenario (page: Page) {
   }
   await storageFile.click()
   await page.locator('#icon-panel div[plugin="solidity"]').click()
+  await useBuiltinCompiler(page)
   await page.locator('*[data-id="compilerContainerCompileBtn"]').click()
   await expect(page.locator('*[data-id="compiledContracts"]')).toContainText('Storage', { timeout: 30_000 })
 
@@ -42,7 +44,7 @@ async function recordAndSaveScenario (page: Page) {
   const recorderCard = page.locator('div[class*="cardContainer"]').filter({ hasText: 'Transactions recorded' })
   await recorderCard.locator('i[class*="arrow"]').first().click()
 
-  await page.locator('i.savetransaction').click()
+  await page.locator('button.savetransaction').click()
   const okBtn = page.locator('#modal-footer-ok')
   await expect(okBtn).toBeVisible({ timeout: 10_000 })
   await okBtn.click()
@@ -66,7 +68,7 @@ test.describe('Transaction recorder', () => {
 
     // ...then replay the scenario (scenario.json is the current file). Replaying on
     // the VM auto-proceeds (no Main-net confirmation modal).
-    await page.locator('i.runtransaction').click()
+    await page.locator('button.runtransaction').click()
 
     // The deploy from the scenario re-creates the instance.
     await expect(page.locator('.instance').first()).toBeVisible({ timeout: 30_000 })
@@ -84,9 +86,101 @@ test.describe('Transaction recorder', () => {
 
     // Replay immediately (no file navigation in between) — it must re-run the
     // saved scenario, not error on a stale/empty current file.
-    await page.locator('i.runtransaction').click()
+    await page.locator('button.runtransaction').click()
     await expect(page.locator('.instance').first()).toBeVisible({ timeout: 30_000 })
     await expect(page.locator('#journal')).not.toContainText(/a json content must be provided|scenario file is required/i)
+  })
+
+  test('TC-REC-009: saved Recorder scenario replays after browser remount without snapshot restore', { tag: '@gate' }, async ({ page }) => {
+    test.setTimeout(120_000)
+    await recordAndSaveScenario(page)
+    const scenarioPath = 'contracts/scenario.json'
+    const savedScenario = () => readSavedFile(page, scenarioPath)
+    expect(JSON.parse(await savedScenario()).transactions).toHaveLength(2)
+
+    // A workspace autosave can still be queued after the Recorder confirms
+    // its own file write. Await the public storage barrier before remounting so
+    // this checks durable workspace recovery instead of reloading while a
+    // workspace write is still pending.
+    await page.evaluate(async () => {
+      const storage = (window as any).tronideWorkspaceStorage
+      if (storage?.whenIdle) await storage.whenIdle()
+    })
+
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    // Reload restores the active editor, not necessarily Home. Wait for the
+    // file provider and durable scenario rather than a hidden landing marker.
+    await expect(page.getByRole('textbox', { name: 'Code editor: contracts/scenario.json', exact: true })).toBeVisible({ timeout: 30_000 })
+    await expect.poll(async () => {
+      try { return JSON.parse(await savedScenario()).transactions?.length ?? 0 } catch { return 0 }
+    }, { timeout: 15_000 }).toBe(2)
+    await ensureSidePanel(page, 'filePanel', '[data-id="filePanelFileExplorerTree"]')
+    const scenarioFile = page.locator('span[data-path$="scenario.json"]').first()
+    if (!await scenarioFile.isVisible()) await page.locator('[data-id="treeViewLitreeViewItemcontracts"]').click()
+    await scenarioFile.click()
+    await ensureSidePanel(page, 'udapp', '#runTabView')
+    const recorderCard = page.locator('div[class*="cardContainer"]').filter({ hasText: 'Transactions recorded' })
+    await recorderCard.locator('i[class*="arrow"]').first().click()
+    await recorderCard.locator('button.runtransaction').click()
+
+    const replayed = page.locator('.instance').first()
+    await expect(page.locator('[data-id="recorderDeployFlowStep"][data-status="success"]')).toHaveCount(2)
+    await expect(replayed).toBeVisible({ timeout: 30_000 })
+    await replayed.locator('[data-id="universalDappUiTitleExpander"]').click()
+    await replayed.getByRole('button', { name: 'retrieve', exact: true }).click()
+    await expect(replayed.locator('[data-contract-call-result="read"]')).toContainText('42', { timeout: 15_000 })
+  })
+
+  test('TC-REC-008: saved Recorder scenario replays after browser remount and VM snapshot restore', { tag: '@gate' }, async ({ page }) => {
+    test.setTimeout(120_000)
+    await recordAndSaveScenario(page)
+
+    const scenarioPath = 'contracts/scenario.json'
+    const savedScenario = () => readSavedFile(page, scenarioPath)
+    await expect.poll(async () => {
+      try { return Boolean(JSON.parse(await savedScenario()).transactions) } catch { return false }
+    }, { timeout: 15_000 }).toBe(true)
+    expect(JSON.parse(await savedScenario()).transactions).toHaveLength(2)
+
+    const snapshots = page.locator('[data-id="vmSnapshotsCard"]')
+    await expandRunModule(page, 'vmSnapshotsCard')
+    await snapshots.locator('[data-id="vmSnapshotLabel"]').fill('recorder-remount-state')
+    await snapshots.locator('[data-id="vmSnapshotCreate"]').click()
+    await expect(snapshots.locator('[data-id="vmSnapshotRow"]').filter({ hasText: 'recorder-remount-state' })).toHaveCount(1)
+
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await ensureSidePanel(page, 'udapp', '#runTabView')
+    await expect.poll(async () => {
+      try { return JSON.parse(await savedScenario()).transactions?.length ?? 0 } catch { return 0 }
+    }, { timeout: 15_000 }).toBe(2)
+    await page.locator('#selectExEnvOptions').selectOption({ label: 'JavaScript VM (Tron)' })
+    await expandRunModule(page, 'vmSnapshotsCard')
+    await snapshots.locator('[data-id="vmSnapshotRefresh"]').click()
+    const restoredSnapshot = snapshots.locator('[data-id="vmSnapshotRow"]').filter({ hasText: 'recorder-remount-state' })
+    await expect(restoredSnapshot).toHaveCount(1)
+    page.once('dialog', dialog => dialog.accept())
+    await restoredSnapshot.locator('[data-id="vmSnapshotRestore"]').click()
+    await expect(page.locator('[data-shared="tooltipPopup"]').filter({ hasText: /restored/i }).first()).toBeVisible({ timeout: 10_000 })
+    await expect(page.locator('.instance')).toHaveCount(0)
+    await expect(page.locator('[title="The number of recorded transactions"]')).toHaveText('0')
+
+    await ensureSidePanel(page, 'filePanel', '[data-id="filePanelFileExplorerTree"]')
+    const scenarioFile = page.locator('span[data-path$="scenario.json"]').first()
+    if (!await scenarioFile.isVisible()) await page.locator('[data-id="treeViewLitreeViewItemcontracts"]').click()
+    await expect(scenarioFile).toBeVisible({ timeout: 15_000 })
+    await scenarioFile.click()
+    await ensureSidePanel(page, 'udapp', '#runTabView')
+    const recorderCard = page.locator('div[class*="cardContainer"]').filter({ hasText: 'Transactions recorded' })
+    await recorderCard.locator('i[class*="arrow"]').first().click()
+    await expect(recorderCard.locator('button.runtransaction')).toBeVisible()
+    await recorderCard.locator('button.runtransaction').click()
+
+    const replayed = page.locator('.instance').first()
+    await expect(page.locator('[data-id="recorderDeployFlowStep"][data-status="success"]')).toHaveCount(2)
+    await expect(replayed).toBeVisible({ timeout: 30_000 })
+    await replayed.locator('[data-id="universalDappUiTitleExpander"]').click()
+    await replayed.getByRole('button', { name: 'retrieve', exact: true }).click()
+    await expect(replayed.locator('[data-contract-call-result="read"]')).toContainText('42', { timeout: 15_000 })
   })
 
   test('TC-DEPLOY-001: address book lists deployed contracts, clears with instances, repopulates on replay', async ({ page }) => {
@@ -117,7 +211,7 @@ test.describe('Transaction recorder', () => {
     // Replaying the saved scenario repopulates the book — and the entry must
     // survive the recorder's own end-of-run cleanup (run() calls clearAll()
     // right after the last tx, which must not wipe the addresses it deployed).
-    await page.locator('i.runtransaction').click()
+    await page.locator('button.runtransaction').click()
     await expect(page.locator('.instance').first()).toBeVisible({ timeout: 30_000 })
     await expect(entries).toHaveCount(1, { timeout: 15_000 })
     await expect(entries.first().locator('[data-id="recorderAddressBookName"]')).toHaveText('Storage')
@@ -162,21 +256,32 @@ test.describe('Transaction recorder', () => {
     await instance.locator('button[title^="giveRightToVote - "]', { hasText: 'giveRightToVote' }).click()
     await expect(page.locator('[title="The number of recorded transactions"]')).toHaveText('3', { timeout: 15_000 })
 
-    // Save the scenario, clear instances, replay.
+    // Save an explicitly filtered copy without changing the live recording.
     const recorderCard = page.locator('div[class*="cardContainer"]').filter({ hasText: 'Transactions recorded' })
     await recorderCard.locator('i[class*="arrow"]').first().click()
-    await page.locator('i.savetransaction').click()
+    await page.locator('button.savetransaction').click()
+    await expect(page.locator('[data-id="recorderExcludeFailed"]')).not.toBeChecked()
+    await page.locator('[data-id="recorderExcludeFailed"]').check()
+    await page.locator('#prompt_text').fill('/filtered.json')
+    await page.locator('#modal-footer-ok').click()
+    const filtered = JSON.parse(await readSavedFile(page, 'filtered.json'))
+    expect(filtered.transactions).toHaveLength(2)
+    expect(filtered.transactions.every(tx => tx.record.failed !== true)).toBe(true)
+    await expect(page.locator('[title="The number of recorded transactions"]')).toHaveText('3')
+    // Default save still includes the failed transaction, so replay must stop.
+    await page.locator('button.savetransaction').click()
+    await expect(page.locator('[data-id="recorderExcludeFailed"]')).not.toBeChecked()
     const okBtn = page.locator('#modal-footer-ok')
     await expect(okBtn).toBeVisible({ timeout: 10_000 })
     await okBtn.click()
     await page.locator('*[data-id="deployAndRunClearInstances"]').click()
     await expect(page.locator('.instance')).toHaveCount(0, { timeout: 10_000 })
 
-    await page.locator('i.runtransaction').click()
+    await page.locator('button.runtransaction').click()
 
     // The flow lists all three steps; the deploy succeeds, the replayed
     // vote(99) reverts again and the flow stops there — failed row
-    // highlighted, the third step never executed (stays pending).
+    // highlighted, the third step never executed (explicitly not run).
     const steps = page.locator('[data-id="recorderDeployFlowStep"]')
     await expect(steps).toHaveCount(3, { timeout: 30_000 })
     await expect(steps.nth(0)).toHaveAttribute('data-status', 'success', { timeout: 30_000 })
@@ -184,7 +289,12 @@ test.describe('Transaction recorder', () => {
     await expect(steps.nth(1)).toHaveAttribute('data-status', 'failed', { timeout: 30_000 })
     await expect(steps.nth(1)).toHaveClass(/alert-danger/)
     await page.waitForTimeout(1_500) // a wrongly-continuing flow would reach step 3 here
-    await expect(steps.nth(2)).toHaveAttribute('data-status', 'pending')
+    await expect(steps.nth(2)).toHaveAttribute('data-status', 'not-run')
+    await expect(page.locator('[data-id="recorderDeployFlowSummary"]')).toContainText('Replay stopped at step 2/3. 1 step(s) not run.')
+    await page.getByRole('combobox', { name: 'Interface language' }).selectOption('zh-CN')
+    await expect(steps.nth(0)).toContainText('部署 Ballot')
+    await expect(steps.nth(2)).toContainText('未执行')
+    await expect(page.locator('[data-id="recorderDeployFlowSummary"]')).toContainText('回放在第 2/3 步停止，后续 1 步未执行。')
 
     // No silent half-success: the address book keeps the deploy that DID land.
     const entries = page.locator('[data-id="recorderAddressBookEntry"]')
@@ -211,7 +321,7 @@ test.describe('Transaction recorder', () => {
     const zip = await JSZip.loadAsync(fs.readFileSync(zipPath as string))
 
     // Official tronbox-init scaffolding plus the workspace sources.
-    for (const name of ['tronbox-config.js', 'README.md', 'sample-env',
+    for (const name of ['tronbox-config.js', 'README.md', 'sample-env', '.gitignore',
       'migrations/1_initial_migration.js', 'migrations/2_deploy_contracts.js',
       'contracts/Migrations.sol', 'contracts/1_Storage.sol']) {
       expect(zip.file(name), `${name} missing from the export`).toBeTruthy()
@@ -223,10 +333,22 @@ test.describe('Transaction recorder', () => {
     // then replay store("42") against it.
     const migration = await zip.file('migrations/2_deploy_contracts.js')!.async('string')
     expect(migration).toContain("artifacts.require('Storage')")
-    expect(migration).toContain('await deployer.deploy(Storage)')
+    expect(migration).toContain('await deployer.deploy(Storage, { feeLimit: 400000000 })')
     expect(migration).toContain('await Storage.deployed()')
-    expect(migration).toContain('.store("42")')
+    expect(migration).toContain('.store("42", { feeLimit: 400000000 })')
     expect(migration).not.toContain('TODO')
+
+    // A substring assertion also matches commented-out deploys. Execute the
+    // downloaded migration with an in-memory deployer to prove both steps run.
+    const calls: unknown[][] = []
+    const Storage = { deployed: async () => ({ store: async (value: string) => { calls.push(['store', value]) } }) }
+    const sandbox = { module: { exports: {} as any }, artifacts: { require: () => Storage } }
+    vm.runInNewContext(migration, sandbox, { timeout: 1000 })
+    await sandbox.module.exports({ deploy: async () => { calls.push(['deploy']) } })
+    expect(calls).toEqual([['deploy'], ['store', '42']])
+    const scenario = JSON.parse(await page.locator('#input').evaluate((el: any) => el.editor.session.getValue()))
+    expect(scenario.transactions).toHaveLength(2)
+    for (const entry of scenario.transactions) expect(entry.record).not.toHaveProperty('cancelState')
 
     // The config carries the Tron networks and pins a concrete solc version.
     const config = await zip.file('tronbox-config.js')!.async('string')
@@ -243,9 +365,10 @@ test.describe('Transaction recorder', () => {
     // clear /* TODO: unresolved reference ... */ marker, matching the
     // to-target path.
     const scenario = {
+      abis: { owned: [{ type: 'function', name: 'setOwner', inputs: [{ type: 'address' }] }] },
       transactions: [
         { timestamp: '100', record: { type: 'constructor', contractName: 'Owned', parameters: [] } },
-        { timestamp: '200', record: { type: 'function', name: 'setOwner', to: 'created{100}', parameters: ['created{999}'] } }
+        { timestamp: '200', record: { type: 'function', name: 'setOwner', abi: 'owned', inputs: '(address)', to: 'created{100}', parameters: ['created{999}'] } }
       ]
     }
     const migration = tronboxExport.scenarioToMigration(scenario)
@@ -313,7 +436,7 @@ test.describe('Transaction recorder', () => {
     // Save again right away. fileProvider.set supports both callback and
     // Promise completion; the recorder must resolve each save exactly once
     // (non-clashing name, single prompt, no duplicate/late dialogs).
-    await page.locator('i.savetransaction').click()
+    await page.locator('button.savetransaction').click()
     const okBtn = page.locator('#modal-footer-ok')
     await expect(okBtn).toHaveCount(1, { timeout: 10_000 })
     await okBtn.click()
@@ -356,7 +479,7 @@ test.describe('Transaction recorder', () => {
     await page.locator('remix-tab[id$="1_Storage.sol"] .close').click()
     const recorderCard = page.locator('div[class*="cardContainer"]').filter({ hasText: 'Transactions recorded' })
     await recorderCard.locator('i[class*="arrow"]').first().click()
-    await page.locator('i.savetransaction').click()
+    await page.locator('button.savetransaction').click()
     const okBtn = page.locator('#modal-footer-ok')
     await expect(okBtn).toBeVisible({ timeout: 10_000 })
     await okBtn.click()
@@ -386,7 +509,7 @@ test.describe('Transaction recorder', () => {
     // rebind (base58/hex round-trip) so the replayed instance works end-to-end.
     await page.locator('*[data-id="deployAndRunClearInstances"]').click()
     await expect(page.locator('.instance')).toHaveCount(0, { timeout: 10_000 })
-    await page.locator('i.runtransaction').click()
+    await page.locator('button.runtransaction').click()
     const replayed = page.locator('.instance').first()
     await expect(replayed).toBeVisible({ timeout: 30_000 })
     await replayed.locator('[data-id="universalDappUiTitleExpander"]').click()
@@ -426,7 +549,7 @@ test.describe('Transaction recorder', () => {
     // failure — preserved, not silently dropped; nothing uncaught.
     const recorderCard = page.locator('div[class*="cardContainer"]').filter({ hasText: 'Transactions recorded' })
     await recorderCard.locator('i[class*="arrow"]').first().click()
-    await page.locator('i.savetransaction').click()
+    await page.locator('button.savetransaction').click()
     const okBtn = page.locator('#modal-footer-ok')
     await expect(okBtn).toBeVisible({ timeout: 10_000 })
     await okBtn.click()
@@ -434,7 +557,7 @@ test.describe('Transaction recorder', () => {
     await expect(page.locator('.instance')).toHaveCount(0, { timeout: 10_000 })
     const journalBefore = ((await page.locator('#journal').textContent()) || '').length
 
-    await page.locator('i.runtransaction').click()
+    await page.locator('button.runtransaction').click()
     await expect(page.locator('.instance').first()).toBeVisible({ timeout: 30_000 })
     await expect
       .poll(async () => (((await page.locator('#journal').textContent()) || '').slice(journalBefore)), { timeout: 30_000 })
@@ -498,8 +621,11 @@ test.describe('Transaction recorder', () => {
     })
     expect(out3).toContain('await deployer.deploy(MathLib);')
     expect(out3).toContain('// await deployer.link(MathLib, Consumer);')
-    expect(out3).toContain('// await deployer.deploy(Consumer);')
-    expect(out3).toContain('callValue=5')
+    // A constructor callValue is now emitted as the explicit TronBox options
+    // object. Keep the reverted fence assertion aligned with the generated
+    // syntax instead of the pre-options deployer form.
+    expect(out3).toContain('// await deployer.deploy(Consumer, { callValue: 5 });')
+    expect(out3).toContain('callValue: 5')
     // no LIVE link or Consumer-deploy lines survive the fence
     expect((out3.match(/^\s*await deployer\.link\(/gm) || []).length).toBe(0)
     expect((out3.match(/^\s*await deployer\.deploy\(Consumer/gm) || []).length).toBe(0)
@@ -542,7 +668,7 @@ test.describe('Transaction recorder', () => {
 
     const recorderCard = page.locator('div[class*="cardContainer"]').filter({ hasText: 'Transactions recorded' })
     await recorderCard.locator('i[class*="arrow"]').first().click()
-    await page.locator('i.savetransaction').click()
+    await page.locator('button.savetransaction').click()
     const okBtn = page.locator('#modal-footer-ok')
     await expect(okBtn).toBeVisible({ timeout: 10_000 })
     await okBtn.click()

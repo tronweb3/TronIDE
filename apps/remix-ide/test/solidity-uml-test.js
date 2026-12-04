@@ -18,14 +18,14 @@
  * Pure parser tests for solToMermaid(). The Playwright suite covers render +
  * inheritance + the no-contract path in the browser; these pin the text output
  * for the edge cases that are awkward to assert through Mermaid — interface /
- * library / abstract stereotypes, mapping-type collapsing, syntax-error
+ * library / abstract stereotypes, mapping key/value types, syntax-error
  * tolerance, and identifier sanitization (the XSS-relevant bit).
  */
 
 'use strict'
 
 var test = require('tape')
-var { solToMermaid, sanitize } = require('../src/app/tabs/solidity-uml')
+var { solToMermaid, solToMermaidResult, sanitize } = require('../src/app/tabs/solidity-uml')
 
 test('solToMermaid: empty / whitespace source -> bare header', function (t) {
   t.equal(solToMermaid(''), 'classDiagram')
@@ -56,8 +56,8 @@ test('solToMermaid: contract with state vars + function, visibility symbols', fu
   t.ok(out.indexOf('class Token {') !== -1, 'class block present')
   t.ok(out.indexOf('+uint256 total') !== -1, 'public state -> +')
   t.ok(out.indexOf('-address owner') !== -1, 'private state -> -')
-  t.ok(out.indexOf('+transfer(address, uint256) bool') !== -1, 'public fn -> + with return')
-  t.ok(out.indexOf('#_burn(uint256)') !== -1, 'internal fn -> #')
+  t.ok(out.indexOf('+transfer(address to, uint256 amt) bool') !== -1, 'public fn -> + with return')
+  t.ok(out.indexOf('#_burn(uint256 amt)') !== -1, 'internal fn -> #')
   t.end()
 })
 
@@ -68,9 +68,10 @@ test('solToMermaid: interface / library / abstract stereotypes', function (t) {
   t.end()
 })
 
-test('solToMermaid: mapping type collapses to "mapping" (would break mermaid)', function (t) {
-  var out = solToMermaid('contract M { mapping(address => uint256) public balances; }')
-  t.ok(out.indexOf('mapping balances') !== -1, 'mapping rendered as bare keyword')
+test('solToMermaid: mapping key/value types stay readable without Mermaid arrows', function (t) {
+  var out = solToMermaid('contract M { mapping(address => uint256) public balances; mapping(uint256 => mapping(address => uint256[2])) private nested; }')
+  t.ok(out.includes('mapping[address to uint256] balances'), 'key/value types remain visible')
+  t.ok(out.includes('mapping[uint256 to mapping[address to uint256[2]]] nested'), 'nested mapping and fixed arrays remain distinct')
   t.equal(out.indexOf('=>'), -1, 'no arrow leaks into output')
   t.end()
 })
@@ -78,6 +79,15 @@ test('solToMermaid: mapping type collapses to "mapping" (would break mermaid)', 
 test('solToMermaid: array type renders []', function (t) {
   var out = solToMermaid('contract Arr { address[] public holders; }')
   t.ok(out.indexOf('address[] holders') !== -1)
+  t.end()
+})
+
+test('solToMermaid: fixed dimensions remain distinct from dynamic arrays', function (t) {
+  var out = solToMermaid('contract Arr { uint256[2][] private pairs; uint256[] private dynamicItems; uint256[2*3] private computed; function take(uint256[3] memory x) public returns(uint256[3] memory) {} }')
+  t.ok(out.includes('uint256[2][] pairs'), 'nested fixed and dynamic dimensions')
+  t.ok(out.includes('uint256[] dynamicItems'), 'dynamic dimension stays dynamic')
+  t.ok(out.includes('take(uint256[3] x) uint256[3]'), 'inputs and outputs preserve fixed length')
+  t.ok(out.includes('uint256[fixed] computed'), 'unevaluated expression is fixed, not [] or the incorrect [23]')
   t.end()
 })
 
@@ -116,12 +126,12 @@ test('solToMermaid: identifier sanitization strips unsafe chars', function (t) {
   t.equal(sanitize('safe_Name$1[](), .'), 'safe_Name$1[](), .', 'the documented safe subset passes through untouched')
   t.equal(sanitize(null), '', 'nullish input collapses to an empty string')
   // …and pin PRESENCE through the real pipeline: a parseable contract renders
-  // its sanitized members, and the mapping type collapses to the safe literal
+  // its sanitized members, and the mapping types use safe square brackets
   // (never `mapping(a=>b)`, which would break mermaid).
   var out = solToMermaid('contract Safe { uint256[] public xs; mapping(address => uint256) public m; }')
   t.ok(out.indexOf('class Safe') !== -1, 'parseable contract renders its class (non-vacuous)')
   t.ok(out.indexOf('uint256[] xs') !== -1, 'safe array type reaches the member line intact')
-  t.ok(out.indexOf('mapping m') !== -1, 'mapping member renders via the safe literal')
+  t.ok(out.indexOf('mapping[address to uint256] m') !== -1, 'mapping member renders without losing its types')
   t.equal(out.indexOf('=>'), -1, 'no mermaid-breaking arrow in the diagram text')
   t.end()
 })
@@ -130,5 +140,17 @@ test('solToMermaid: source with no contract -> bare header (no class)', function
   var out = solToMermaid('pragma solidity ^0.8.0;\n// just a comment')
   t.equal(out.indexOf('class '), -1, 'no class block')
   t.equal(out.split('\n')[0], 'classDiagram')
+  t.end()
+})
+
+
+test('solToMermaid: distinguish incomplete source and preserve member details', t => {
+  const valid = solToMermaidResult('contract A { event Changed(uint256 value); modifier onlyOwner() { _; } function read(uint256 key) public view returns(uint256) { return key; } }')
+  t.equal(valid.partial, false)
+  t.match(valid.mermaid, /Changed\(uint256 value\) event/)
+  t.match(valid.mermaid, /onlyOwner\(\) modifier/)
+  t.match(valid.mermaid, /read\(uint256 key\) uint256 view/)
+  t.equal(solToMermaidResult('contract Broken { function foo(').partial, true)
+  t.equal(solToMermaidResult('pragma solidity ^0.8.20;').partial, false)
   t.end()
 })

@@ -20,6 +20,7 @@
 'use strict'
 import { NightwatchBrowser } from 'nightwatch'
 import init from '../helpers/init'
+import { utils } from 'ethers'
 
 module.exports = {
   before: function (browser: NightwatchBrowser, done: VoidFunction) {
@@ -30,18 +31,18 @@ module.exports = {
   },
 
   'Execute Simple Contract and Test Terminal': function (browser: NightwatchBrowser) {
-    browser.testContracts('Untitled.sol', sources[0]['Untitled.sol'], ['TestContract'])
+    browser.testContracts('Untitled.sol', sources[0]['Untitled.sol'], ['TestContract'], 'builtin')
       .clickLaunchIcon('udapp')
       .selectAccount('0xCA35b7d915458EF540aDe6068dFe2F44E8fa733c') // this account will be used for this test suite
       .click('#runTabView button[class^="instanceButton"]')
-      .waitForElementPresent('.instance:nth-of-type(2)')
-      .click('.instance:nth-of-type(2) > div > button')
+      .waitForElementPresent('*[data-shared="universalDappUiInstance"]')
+      .click('*[data-shared="universalDappUiInstance"] [data-id="universalDappUiTitleExpander"]')
       .click('#runTabView .instance div[class^="title"]')
       .click('#runTabView .instance div[class^="title"]')
       .clickFunction('f - transact (not payable)')
       .testFunction('last',
         {
-          status: 'true Transaction mined and execution succeed',
+          status: 'true Transaction mined and execution succeeded',
           'decoded output': { 0: 'uint256: 8' }
         })
       .pause(500)
@@ -49,7 +50,7 @@ module.exports = {
       .clickFunction('g - transact (not payable)')
       .testFunction('last',
         {
-          status: 'true Transaction mined and execution succeed',
+          status: 'true Transaction mined and execution succeeded',
           'decoded output': {
             0: 'uint256: 345',
             1: 'string: comment_comment_',
@@ -61,15 +62,15 @@ module.exports = {
   },
 
   'Test Complex Return Values': function (browser: NightwatchBrowser) {
-    browser.testContracts('returnValues.sol', sources[1]['returnValues.sol'], ['testReturnValues'])
+    browser.testContracts('returnValues.sol', sources[1]['returnValues.sol'], ['testReturnValues'], 'builtin')
       .clickLaunchIcon('udapp')
       .click('#runTabView button[class^="instanceButton"]')
-      .waitForElementPresent('.instance:nth-of-type(2)')
-      .click('.instance:nth-of-type(2) > div > button')
+      .waitForElementPresent('*[data-shared="universalDappUiInstance"]')
+      .click('*[data-shared="universalDappUiInstance"] [data-id="universalDappUiTitleExpander"]')
       .clickFunction('retunValues1 - transact (not payable)')
       .testFunction('last',
         {
-          status: 'true Transaction mined and execution succeed',
+          status: 'true Transaction mined and execution succeeded',
           'decoded output': {
             0: 'bool: _b true',
             1: 'uint256: _u 345',
@@ -80,7 +81,7 @@ module.exports = {
       .clickFunction('retunValues2 - transact (not payable)')
       .testFunction('last',
         {
-          status: 'true Transaction mined and execution succeed',
+          status: 'true Transaction mined and execution succeeded',
           'decoded output': {
             0: 'bytes1: _b 0x12',
             1: 'bytes2: _b2 0x1223',
@@ -97,7 +98,7 @@ module.exports = {
       .clickFunction('retunValues3 - transact (not payable)')
       .testFunction('last',
         {
-          status: 'true Transaction mined and execution succeed',
+          status: 'true Transaction mined and execution succeeded',
           'decoded output': {
             0: 'uint8: _en 2',
             1: 'int256[5][]: _a1 1,-45,-78,56,60,-1,42,334,-45455,-446,1,10,-5435,45,-7'
@@ -106,15 +107,15 @@ module.exports = {
   },
 
   'Test Complex Input Values': function (browser: NightwatchBrowser) {
-    browser.testContracts('inputValues.sol', sources[2]['inputValues.sol'], ['test'])
+    browser.testContracts('inputValues.sol', sources[2]['inputValues.sol'], ['test'], 'builtin')
       .clickLaunchIcon('udapp')
       .click('#runTabView button[class^="instanceButton"]')
-      .waitForElementPresent('.instance:nth-of-type(2)')
-      .click('.instance:nth-of-type(2) > div > button')
+      .waitForElementPresent('*[data-shared="universalDappUiInstance"]')
+      .click('*[data-shared="universalDappUiInstance"] [data-id="universalDappUiTitleExpander"]')
       .clickFunction('inputValue1 - transact (not payable)', { types: 'uint256 _u, int256 _i, string _str', values: '"2343242", "-4324324", "string _ string _  string _  string _  string _  string _  string _  string _  string _  string _"' })
       .testFunction('last',
         {
-          status: 'true Transaction mined and execution succeed',
+          status: 'true Transaction mined and execution succeeded',
           'decoded output': {
             0: 'uint256: _uret 2343242',
             1: 'int256: _iret -4324324',
@@ -124,47 +125,69 @@ module.exports = {
       .pause(500)
       .clickFunction('inputValue2 - transact (not payable)', { types: 'uint256[3] _n, bytes8[4] _b8', values: '[1,2,3], ["0x1234000000000000", "0x1234000000000000","0x1234000000000000","0x1234000000000000"]' })
       .testFunction('last', {
-        status: 'true Transaction mined and execution succeed',
+        status: 'true Transaction mined and execution succeeded',
         'decoded output': {
           0: 'uint256[3]: _nret 1,2,3',
           1: 'bytes8[4]: _b8ret 0x1234000000000000,0x1234000000000000,0x1234000000000000,0x1234000000000000'
         },
         logs: [
           {
-            from: '0x8c1eD7e19abAa9f23c476dA86Dc1577F1Ef401f5',
-            topic: '0xd30981760edbf605bda8689e945f622877f230c9a77cbfbd448aa4b7d8ac6e7f',
+            from: 'TNk6Ywj4HySvwCrWAjNiyK5wxwFtJE9uBC',
             event: 'event1',
             args: {
-              0: '-123',
-              1: '123',
-              2: {
+              '_i (int256)': '-123',
+              '_u (uint256)': '123',
+              '_str (string)': {
                 _isIndexed: true,
                 hash: '0x9c22ff5f21f0b81b113e63f7db6da94fedef11b2119b4088b89664fb9a3cb658'
               },
-              3: '0x12340000',
-              4: 'test _ test _ test _ test test _ test test _ test test _ test test _ test test _ test test _ test '
+              '_b (bytes4)': '0x12340000',
+              '_notIndexed (string)': 'test _ test _ test _ test test _ test test _ test test _ test test _ test test _ test test _ test '
             }
           }
         ]
+      })
+      .perform((done) => {
+        browser.getLastTransactionHash((hash) => {
+          const logCell = `[data-id="txLoggerTableLogs${hash}"]`
+          browser.click(`${logCell} details summary`)
+            .waitForElementVisible(`${logCell} details pre`)
+            .getText(`${logCell} details pre`, (result) => {
+              const raw = JSON.parse(result.value as string)
+              browser.assert.equal(raw.length, 1, 'exactly one raw event is retained')
+              browser.assert.equal(raw[0].address.toLowerCase(), '0x8c1ed7e19abaa9f23c476da86dc1577f1ef401f5', 'raw event address is unchanged')
+              browser.assert.deepEqual(raw[0].topics, [
+                '0xd30981760edbf605bda8689e945f622877f230c9a77cbfbd448aa4b7d8ac6e7f',
+                utils.hexZeroPad('0x7b', 32),
+                '0x9c22ff5f21f0b81b113e63f7db6da94fedef11b2119b4088b89664fb9a3cb658'
+              ], 'raw signature and indexed event topics are unchanged')
+              browser.assert.equal(raw[0].data, utils.defaultAbiCoder.encode(
+                ['int256', 'bytes4', 'string'],
+                [-123, '0x12340000', 'test _ test _ test _ test test _ test test _ test test _ test test _ test test _ test test _ test ']
+              ), 'raw non-indexed event bytes are unchanged')
+            }).perform(() => done())
+        })
       })
       .click('*[data-id="deployAndRunClearInstances"]')
   },
 
   'Should Compile and Deploy a contract which has an event declaring a function as parameter': function (browser: NightwatchBrowser) {
-    browser.testContracts('eventFunctionInput.sol', sources[3]['eventFunctionInput.sol'], ['C'])
+    browser.testContracts('eventFunctionInput.sol', sources[3]['eventFunctionInput.sol'], ['C'], 'builtin')
       .clickLaunchIcon('udapp')
       .selectAccount('0xCA35b7d915458EF540aDe6068dFe2F44E8fa733c') // this account will be used for this test suite
       .click('#runTabView button[class^="instanceButton"]')
-      .waitForElementPresent('.instance:nth-of-type(2)')
+      .waitForElementPresent('*[data-shared="universalDappUiInstance"]')
+      .click('*[data-id="deployAndRunClearInstances"]')
   },
 
   'Should Compile and Deploy a contract which define a custom error, the error should be logged in the terminal': function (browser: NightwatchBrowser) {
-    browser.testContracts('customError.sol', sources[4]['customError.sol'], ['C'])
+    browser.testContracts('customError.sol', sources[4]['customError.sol'], ['C'], 'builtin')
       .clickLaunchIcon('udapp')
       .selectAccount('0xCA35b7d915458EF540aDe6068dFe2F44E8fa733c') // this account will be used for this test suite
+      .click('*[data-id="deployAndRunClearInstances"]')
       .click('#runTabView button[class^="instanceButton"]')
-      .waitForElementPresent('.instance:nth-of-type(3)')
-      .click('.instance:nth-of-type(3) > div > button')
+      .waitForElementPresent('*[data-shared="universalDappUiInstance"]')
+      .click('*[data-shared="universalDappUiInstance"] [data-id="universalDappUiTitleExpander"]')
       .clickFunction('g - transact (not payable)')
       .journalLastChildIncludes('[VM (Tron)]')
       .journalLastChildIncludes('to: C.g()')

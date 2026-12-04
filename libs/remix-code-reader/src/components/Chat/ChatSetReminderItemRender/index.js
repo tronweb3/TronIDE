@@ -14,32 +14,36 @@
  * limitations under the License.
  */
 
-import React, { Component } from "react";
-import "./index.css";
+import { I18nText } from '../../../../../remix-ui/i18n/react'
+import React, { Component } from 'react'
+import './index.css'
 // import { injectIntl } from "react-intl";
-import IconComponent from "../../common/IconComponent";
+import IconComponent from '../../common/IconComponent'
 // import { tu, tv } from "@/utils/i18n";
 
 class ChatSetReminderItemRender extends Component {
-  render() {
-    const {reminder,toReAnswer}=this.props;
+  render () {
+    const { reminder, toReAnswer } = this.props
+    // This field can also contain provider errors. Translate only our exact
+    // missing-key guidance, including older persisted system reminders.
+    const ownedReminder = reminder === 'Open TRON IDE AI Assistant settings and add an API key (not required for local Ollama).'
     return (
       <div className="other-dialogue-item chat-set-reminder-item">
-        <div className={`avatar flex-center`}>
+        <div className={'avatar flex-center'}>
           {/* <IconComponent className="tron-icon" icon="#icon-AI" /> */}
-          <img src="assets/img/aiAssistant.png"/>
+          <img src="assets/img/aiAssistant.png" alt="" aria-hidden="true"/>
         </div>
         <div className="dialogue-wrapper">
           <div className="dialogue">
             {/* <span className="finger" role="img" aria-label="Finger">👈</span> */}
-            <span className="need-set-input-item">{reminder}</span>
-            <span>{"Then, you can"}</span>
-            <span className="re-submit" onClick={toReAnswer}>{"try again."}</span>
+            <span className="need-set-input-item">{ownedReminder ? <I18nText message={reminder} /> : reminder}</span>
+            <span>{<I18nText message={'Then, you can'} />}</span>
+            <button type="button" className="re-submit" onClick={toReAnswer}>{<I18nText message={'try again.'} />}</button>
           </div>
         </div>
       </div>
-    );
+    )
   }
 }
 
-export default ChatSetReminderItemRender
+export default React.memo(ChatSetReminderItemRender)
