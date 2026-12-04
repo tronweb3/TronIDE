@@ -82,6 +82,7 @@ test('Remix 2.2.0 home parity records edge, security, accessibility, and blocked
   var landingSource = fs.readFileSync(landingSourcePath, 'utf8')
   var contractVerificationSource = fs.readFileSync(contractVerificationSourcePath, 'utf8')
   var contractVerifierSource = fs.readFileSync(contractVerifierSourcePath, 'utf8')
+  var walletQuickActionSource = landingSource.slice(landingSource.indexOf('const walletQuickAction ='), landingSource.indexOf('const renderExecutionStatus ='))
 
   t.ok(landingSource.indexOf('connectWithGithubOAuth') !== -1 && landingSource.indexOf('GitHub authorization is handled by the TronIDE BFF') !== -1, 'GitHub OAuth and the BFF credential boundary are explicit')
   t.ok(landingSource.indexOf('never receives or stores the GitHub access token') !== -1, 'account auth documents the server-side GitHub credential boundary')
@@ -91,7 +92,11 @@ test('Remix 2.2.0 home parity records edge, security, accessibility, and blocked
   t.ok(landingSource.indexOf('rel="noopener noreferrer"') !== -1, 'external links use noopener noreferrer')
   t.ok(landingSource.indexOf('data-id="landingVerificationTabLookup"') !== -1 && landingSource.indexOf('Verify against a TRON FullNode') !== -1, 'verification lookup stays local to an official FullNode')
   t.ok(landingSource.indexOf('aria-label="Quick actions"') !== -1, 'quick action grid has an accessible region label')
-  t.ok(landingSource.indexOf('data-id="landingWalletConnectEntry"') !== -1 && landingSource.indexOf('Connect TronLink, then choose Nile or Mainnet in Deploy & Run') !== -1, 'Start building exposes a wallet/deploy entry')
+  t.ok(/data-id="landingWalletConnectEntry"[^\n]*runHomeAction\(event, 'wallet-connect', connectWalletFromHome\)/.test(landingSource) &&
+    walletQuickActionSource.includes("title: 'Connect Wallet'") &&
+    walletQuickActionSource.includes("title: 'Open Deploy & Run'") &&
+    walletQuickActionSource.includes('Choose a network in TronLink, then select Injected TronWeb in Deploy & Run.'),
+    'Start building exposes connection and deploy actions with wallet network guidance')
   t.ok(landingSource.indexOf('alt="TRON IDE"') !== -1, 'brand image has alt text')
   t.equal(landingSource.indexOf('$' + '{renderWalkthroughsPanel()}'), -1, 'walkthrough panel is hidden from the Home layout')
   t.ok(contractVerificationSource.indexOf('TRON FullNode') !== -1 && contractVerifierSource.indexOf('eth_getCode') !== -1, 'verification uses the TRON FullNode runtime-code boundary')
@@ -206,8 +211,12 @@ test('Remix 2.2.0 home parity constrains user input, logs, performance, and resp
   t.ok(cssSource.indexOf('grid-template-columns: minmax(0, 1fr);') !== -1, 'desktop layout keeps the default Home content focused in a single column')
   t.equal(landingSource.indexOf('const renderTopProductBar'), -1, 'landing page no longer renders a duplicate product header')
   t.ok(topHeaderSource.indexOf("data-id='headerGithubConnect'") !== -1 && topHeaderSource.indexOf('connectGithub') !== -1 && topHeaderSource.indexOf("plugin.call('home', 'connectGithub')") !== -1, 'header shares the Home OAuth flow without changing the editor tab')
-  t.ok(topHeaderSource.indexOf('landingAdvancedToolsToggle') !== -1 && topHeaderSource.indexOf('landingAdvancedToolsContent') !== -1, 'header GitHub action expands advanced tools before opening the token panel')
-  t.ok(topHeaderSource.indexOf('landingGithubOAuthConnect') !== -1 && landingSource.indexOf('data-id="landingGithubOAuthConnect"') !== -1, 'header GitHub action clicks a connect control that actually exists on the landing page')
+  t.ok(/data-id='headerGithubConnect'[\s\S]*?onClick=\{githubState\.connected \? \(\) => setGithubMenuOpen\(!githubMenuOpen\) : connectGithub\}/.test(topHeaderSource),
+    'header GitHub button starts OAuth when disconnected and opens the account menu when connected')
+  t.ok(!/landingAdvancedToolsToggle|landingGithubOAuthConnect/.test(topHeaderSource) &&
+    /this\._connectGithubOAuth = \(\) => runHomeAction\(null, 'github-oauth-connect', connectGithubOAuth\)/.test(landingSource) &&
+    /data-id="landingGithubOAuthConnect"[^\n]*runHomeAction\(event, 'github-oauth-connect', connectGithubOAuth\)/.test(landingSource),
+    'header and Home reuse the same OAuth gate without relying on a visible Advanced Tools control')
   t.ok(topHeaderSource.indexOf("data-id='headerWalletConnect'") !== -1 && topHeaderSource.indexOf('connectWallet') !== -1, 'real header wallet action invokes the wallet connection flow')
   t.ok(topHeaderSource.indexOf("data-id='headerLayoutToggles'") !== -1 && topHeaderSource.indexOf("data-id='headerToggleSidePanel'") !== -1 && topHeaderSource.indexOf("data-id='headerToggleBottomPanel'") !== -1 && topHeaderSource.indexOf("data-id='headerToggleAiPanel'") !== -1, 'real header exposes side, bottom, and AI panel layout toggles')
   t.ok(topHeaderSource.indexOf("data-id='headerWorkspaceMenu'") !== -1 && topHeaderSource.indexOf("data-id='headerCreateWorkspace'") !== -1 && topHeaderSource.indexOf("data-id='headerBackupWorkspace'") !== -1 && topHeaderSource.indexOf("data-id='headerRestoreWorkspace'") !== -1 && topHeaderSource.indexOf("data-id='headerConnectLocalhost'") !== -1, 'real header exposes workspace create, backup, restore, and localhost actions')
@@ -359,7 +368,7 @@ test('TronIDE v2.3.0 roadmap section 3 traceability maps every short-term item a
   t.end()
 })
 
-test('TronIDE v2.3.2 README states TRON scope, Nile validation, and external boundaries', function (t) {
+test('TronIDE README states the current TRON scope, Nile validation, and external boundaries', function (t) {
   var readmeSource = fs.readFileSync(rootReadmePath, 'utf8')
   var requiredReadmeCopy = [
     'TRON-oriented fork of the Remix Project',
@@ -367,7 +376,7 @@ test('TronIDE v2.3.2 README states TRON scope, Nile validation, and external bou
     'install TronLink in your browser, unlock it, and switch to Nile',
     'Mainnet is not required for release validation',
     'Use Nile/testnet for validation; do not treat mainnet deployment as a release pass criterion',
-    '### v2.3.2 scope notes',
+    '### Current scope',
     'GitHub connect via an OAuth popup',
     'Contract Verification',
     'Public explorer source publication and receipts remain outside the local verifier'
@@ -376,7 +385,7 @@ test('TronIDE v2.3.2 README states TRON scope, Nile validation, and external bou
     return readmeSource.indexOf(item) === -1
   })
 
-  t.deepEqual(missingReadmeCopy, [], 'README describes v2.3.0 TRON-oriented scope and does not overclaim unavailable features')
+  t.deepEqual(missingReadmeCopy, [], 'README describes the TRON-oriented scope without overclaiming unavailable features')
   t.end()
 })
 
@@ -386,7 +395,7 @@ test('Remix 2.2.0 home parity keeps interactive controls accessible and named', 
   var requiredLabels = [
     'aria-label="Create workspace"',
     'aria-label="Open TRON DApp template"',
-    'data-id="landingWalletConnectEntry" aria-label=$' + '{wallet.title}',
+    'data-id="landingWalletConnectEntry" data-i18n-aria-label=$' + '{wallet.title} aria-label=$' + '{wallet.title}',
     'aria-label="Open all plugins"',
     'data-id="landingVerificationTabLookup"'
   ]
