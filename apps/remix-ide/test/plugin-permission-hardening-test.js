@@ -445,6 +445,7 @@ test('FileManager denies every exposed capability before provider access or side
     { method: 'getProviderByName', run: (manager) => manager.getProviderByName('workspace'), hook: 'getProvider', silentDeny: true },
     { method: 'saveCurrentFileChecked', run: (manager) => manager.saveCurrentFileChecked(), hook: '_saveCurrentFileChecked' },
     { method: 'captureWorkspaceMutationContext', run: (manager) => manager.captureWorkspaceMutationContext('contracts/A.sol'), hook: '_captureWorkspaceMutationContext' },
+    { method: 'captureFileDisclosureContext', run: (manager) => manager.captureFileDisclosureContext('contracts/A.sol'), hook: 'fileProviderOf', stateProperty: '_fileDisclosureSession' },
     { method: 'beginWorkspaceRewrite', run: (manager) => manager.beginWorkspaceRewrite(), hook: '_beginWorkspaceRewrite' },
     { method: 'endWorkspaceRewrite', run: (manager) => manager.endWorkspaceRewrite(1), hook: '_endWorkspaceRewrite' },
     { method: 'syncEditor', run: (manager) => manager.syncEditor('contracts/A.sol'), hook: '_syncEditor' },

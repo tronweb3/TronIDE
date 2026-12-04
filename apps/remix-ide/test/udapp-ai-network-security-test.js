@@ -39,7 +39,7 @@ function loadRunTab () {
     'yo-yo': function () { return {} },
     '@tvmjs/util': {},
     'ethereumjs-util': { BN: function () {} },
-    web3: function () {},
+    web3: { utils: require('web3').utils },
     '@remix-project/remix-lib': {
       execution: {
         walletProviderAdapter: {
@@ -186,10 +186,24 @@ function invokeTransactionApi (target, method) {
   return target.aiRunScenario({ path: 'scenario.json' })
 }
 
-test('AI transaction metadata pins an explicit zero value instead of reading panel state', function (t) {
+async function assertTransactionDenied (t, target, method, reason, scenario) {
+  const result = invokeTransactionApi(target, method)
+  if (method === 'aiRunScenario') {
+    const error = await rejection(result)
+    t.ok(error && reason.test(error.message), scenario)
+    return
+  }
+  const { ok, code, phase, nothingSent, message } = await result
+  t.deepEqual({ ok, code, phase, nothingSent }, { ok: false, code: 'NOT_READY', phase: 'before_submission', nothingSent: true }, scenario)
+  t.match(message, reason, scenario + ': reports the expected denial reason')
+}
+
+test('AI transaction metadata pins explicit zero TRX and TRC10 values instead of reading panel state', function (t) {
   var subject = Object.create(RunTab.prototype)
-  t.deepEqual(subject._aiTxMeta({}), { value: '0' }, 'an omitted AI value is explicit zero')
-  t.deepEqual(subject._aiTxMeta({ value: '0' }), { value: '0' }, 'an explicit zero stays explicit')
+  t.deepEqual(subject._aiTxMeta({}), { value: '0', tokenId: '0x0', tokenValue: '0x0' }, 'omitted values are explicit zero transfers')
+  t.deepEqual(subject._aiTxMeta({ value: '0', tokenId: '0', tokenValue: '0' }), { value: '0', tokenId: '0x0', tokenValue: '0x0' }, 'explicit zero stays explicit')
+  t.throws(() => subject._aiTxMeta({ value: '-1' }), /cannot be negative/, 'a negative SUN value is rejected rather than interpreted as zero')
+  t.deepEqual(subject._aiTxMeta({ value: '1' }), { value: '1', tokenId: '0x0', tokenValue: '0x0' }, 'a positive SUN amount does not inherit panel token values')
   t.deepEqual(subject._aiTxMeta({ tokenId: '1000001', tokenValue: '1' }), { value: '0', tokenId: '0xf4241', tokenValue: '0x1' }, 'token-only calls cannot inherit panel TRX value')
   t.end()
 })
@@ -289,6 +303,31 @@ global.window = { _paq: [] }
 var RunTab = loadRunTab()
 global.window = previousWindow
 
+test('Babel-transformed AI ABI lookup preserves actual matches and rejects ambiguity', function (t) {
+  const subject = Object.create(RunTab.prototype)
+  const view = { type: 'function', name: 'value', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] }
+  const overload = { ...view, inputs: [{ type: 'uint256' }] }
+  t.equal(subject._aiResolveMethod([view], 'missing'), null, 'zero matching methods leaves no target')
+  t.deepEqual(subject._aiResolveMethod([view], 'value'), view, 'one match retains the real ABI and its read-only classification')
+  t.throws(() => subject._aiResolveMethod([view, overload], 'value'), /overloaded/, 'multiple matches require the full signature')
+  t.deepEqual(subject._aiResolveMethod([view, overload], 'value(uint256)'), overload, 'the full signature selects the intended overload')
+  t.end()
+})
+
+test('Babel-transformed AI ABI comparison distinguishes conflicting compiled interfaces', function (t) {
+  const subject = Object.create(RunTab.prototype)
+  const view = { type: 'function', name: 'value', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] }
+  const first = [view, { ...view, name: 'other' }]
+  const second = [first[1], { ...view, outputs: [{ type: 'uint256', name: 'result' }] }]
+  subject.compilersArtefacts = {
+    __last: { visitContracts: visit => [first, second].forEach(abi => visit({ name: 'Shared', object: { abi } })) }
+  }
+  t.equal(subject._aiResolveCallTarget({ contractName: 'Shared' }).abi, first, 'equivalent methods allow reordered entries and named outputs')
+  second[1] = { ...view, stateMutability: 'nonpayable' }
+  t.throws(() => subject._aiResolveCallTarget({ contractName: 'Shared' }), /Multiple source files/, 'different mutability needs an explicit ABI')
+  t.end()
+})
+
 test('provider context epoch tracks injected rebinds, in-place host changes, VM, and custom providers', function (t) {
   var savedWindow = global.window
   var firstInjected = { fullNode: { host: 'https://nile.trongrid.io' } }
@@ -347,8 +386,7 @@ test('external AI transaction APIs deny main, custom, and unknown networks befor
       // The write-call path must not reach tx metadata/account/event state.
       subject.target._aiTxMeta = function () { subject.state.transactionTouches++; return {} }
       subject.target._aiResolveFrom = async function () { subject.state.transactionTouches++; return undefined }
-      var error = await rejection(invokeTransactionApi(subject.target, method))
-      t.ok(error && /allowed only on JavaScript VM, Nile, or Shasta/.test(error.message), method + ' denies ' + network.label)
+      await assertTransactionDenied(t, subject.target, method, /allowed only on JavaScript VM, Nile, or Shasta/, method + ' denies ' + network.label)
       t.equal(subject.state.transactionTouches, 0, method + ' touches no transaction/replay state on ' + network.label)
       t.deepEqual(subject.state.permissionCalls, [method], method + ' asks permission before the network check')
       t.equal(subject.state.networkProbes, 1, method + ' probes the active network once')
@@ -360,8 +398,7 @@ test('external AI transaction APIs deny main, custom, and unknown networks befor
 test('external AI transaction APIs stop at permission denial before probing the network', async function (t) {
   for (const method of ['aiDeploy', 'aiCallMethod', 'aiRunScenario']) {
     var subject = harness(RunTab, { permission: false, network: { name: 'TRON', id: 'nile' } })
-    var error = await rejection(invokeTransactionApi(subject.target, method))
-    t.ok(error && new RegExp('Permission denied ' + method).test(error.message), method + ' reports permission denial')
+    await assertTransactionDenied(t, subject.target, method, new RegExp('Permission denied ' + method), method + ' reports permission denial')
     t.equal(subject.state.profileReads, 0, method + ' does not read caller trust after permission denial')
     t.equal(subject.state.networkProbes, 0, method + ' does not probe the network after permission denial')
     t.equal(subject.state.transactionTouches, 0, method + ' cannot touch transaction/replay state after permission denial')

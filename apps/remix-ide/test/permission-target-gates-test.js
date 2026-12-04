@@ -342,8 +342,8 @@ test('udapp denies every exposed wallet, transaction, account, and AI API before
     { method: 'getSettings', args: [] },
     { method: 'setEnvironmentMode', args: ['vm'] },
     { method: 'aiListContracts', args: [] },
-    { method: 'aiDeploy', args: [{}] },
-    { method: 'aiCallMethod', args: [{}] },
+    { method: 'aiDeploy', args: [{}], returnsNotReady: true },
+    { method: 'aiCallMethod', args: [{}], returnsNotReady: true },
     { method: 'aiListAccounts', args: [] },
     { method: 'aiGetBalance', args: [{}] },
     { method: 'aiGetEnvironment', args: [] },
@@ -376,8 +376,15 @@ test('udapp denies every exposed wallet, transaction, account, and AI API before
   for (const entry of cases) {
     var denied = deniedTarget(RunTab)
     var result = RunTab.prototype[entry.method].apply(denied.proxy, entry.args)
-    var error = await rejection(result)
-    t.ok(error && new RegExp('Permission denied ' + entry.method).test(error.message), entry.method + ' rejects a denied caller')
+    var reason = new RegExp('Permission denied ' + entry.method)
+    if (entry.returnsNotReady) {
+      const { ok, code, phase, nothingSent, message } = await result
+      t.deepEqual({ ok, code, phase, nothingSent }, { ok: false, code: 'NOT_READY', phase: 'before_submission', nothingSent: true }, entry.method + ' reports denial before submission')
+      t.match(message, reason, entry.method + ' preserves the permission denial reason')
+    } else {
+      var error = await rejection(result)
+      t.ok(error && reason.test(error.message), entry.method + ' rejects a denied caller')
+    }
     t.deepEqual(denied.target.permissionCalls, [entry.method], entry.method + ' asks exactly once for itself')
     t.equal(denied.touches(), 0, entry.method + ' denial happens before wallet/account/transaction access')
   }

@@ -1650,7 +1650,8 @@ export class RunTab extends ViewPlugin {
       if (previous && semantics(previous) !== semantics(normalized)) throw new Error(`Function "${signature}" has conflicting ABI definitions. Pass an unambiguous ABI.`)
       if (!previous) unique.set(signature, normalized)
     }
-    const matches = [...unique.values()]
+    // Materialize the iterator without relying on Babel's array-only spread.
+    const matches = Array.from(unique.values())
     if (matches.length > 1) throw new Error(`Function "${method}" is overloaded. Use its full signature, for example ${Web3.utils._jsonInterfaceMethodToString(matches[0])}.`)
     return matches[0] || null
   }
@@ -1679,7 +1680,7 @@ export class RunTab extends ViewPlugin {
             if (functions.has(signature) && functions.get(signature) !== behavior) throw new Error(`Function "${signature}" has conflicting ABI definitions. Pass an unambiguous ABI.`)
             functions.set(signature, behavior)
           }
-          return JSON.stringify([...functions].sort())
+          return JSON.stringify(Array.from(functions).sort())
         }
         const identity = callableIdentity(matches[0])
         if (matches.slice(1).some(match => callableIdentity(match) !== identity)) throw new Error(`Multiple source files define "${contractName}". Pass the intended contract's ABI explicitly.`)

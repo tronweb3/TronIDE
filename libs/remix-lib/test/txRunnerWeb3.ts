@@ -981,10 +981,12 @@ tape('non-final node broadcast responses preserve the original signed identity a
         let sends = 0
         const hash = 'd'.repeat(64)
         const expiration = Date.now() + 60000
-        const { error, result } = await runInTronWithStub({ trx: {
-          sign: async () => ({ txID: hash, raw_data: { expiration }, signature: ['synthetic'] }),
-          sendRawTransaction: async () => { sends++; return { result: false, code, txid: 'e'.repeat(64) } }
-        } }, deploy ? { to: null } : {})
+        const { error, result } = await runInTronWithStub({
+          trx: {
+            sign: async () => ({ txID: hash, raw_data: { expiration }, signature: ['synthetic'] }),
+            sendRawTransaction: async () => { sends++; return { result: false, code, txid: 'e'.repeat(64) } }
+          }
+        }, deploy ? { to: null } : {})
         st.match(String(error), /submission is unconfirmed/)
         st.notOk(/try again/i.test(String(error)))
         st.equal(result?.transactionHash, '0x' + hash, 'node response cannot replace the signed hash')
@@ -1065,14 +1067,18 @@ tape('QA203 actual injected runner normalizes node logs without mutating the res
   t.end()
 })
 
-for (const creation of [false, true]) tape(`QA258 ${creation ? 'deploy' : 'write'} pre-sign wallet refusal includes explicit no-broadcast evidence`, async function (t) {
-  let broadcasts = 0
-  const { error, result } = await runInTronWithStub({ trx: {
-    sign: async () => { throw Object.assign(new Error('User rejected the request.'), { code: 'USER_REJECTED' }) },
-    sendRawTransaction: async () => { broadcasts++; throw new Error('must not broadcast') }
-  } }, { ...(creation ? { to: undefined } : {}) })
-  t.equal(broadcasts, 0)
-  t.equal(error, 'Transaction cancelled: declined in wallet. Nothing was broadcast.')
-  t.deepEqual(result, { walletRejected: true, broadcastStarted: false, nothingSent: true })
-  t.end()
-})
+for (const creation of [false, true]) {
+  tape(`QA258 ${creation ? 'deploy' : 'write'} pre-sign wallet refusal includes explicit no-broadcast evidence`, async function (t) {
+    let broadcasts = 0
+    const { error, result } = await runInTronWithStub({
+      trx: {
+        sign: async () => { throw Object.assign(new Error('User rejected the request.'), { code: 'USER_REJECTED' }) },
+        sendRawTransaction: async () => { broadcasts++; throw new Error('must not broadcast') }
+      }
+    }, { ...(creation ? { to: undefined } : {}) })
+    t.equal(broadcasts, 0)
+    t.equal(error, 'Transaction cancelled: declined in wallet. Nothing was broadcast.')
+    t.deepEqual(result, { walletRejected: true, broadcastStarted: false, nothingSent: true })
+    t.end()
+  })
+}

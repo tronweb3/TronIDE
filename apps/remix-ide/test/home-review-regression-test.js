@@ -68,7 +68,7 @@ test('Home controls expose keyboard activation and Solidity failures stay failed
   t.ok(/<button type="button" class=\$\{css\.loadChip\} data-i18n-aria-label=\$\{actionLabel\} aria-label=\$\{actionLabel\}/.test(landingSource), 'plugin cards expose a dedicated keyboard-focusable Open control')
   t.ok(/event\.key !== 'Enter' && event\.key !== ' '/.test(landingSource), 'Home custom controls handle Enter and Space')
   t.ok(/landingExploreAllPluginsButton[\s\S]*onkeydown=/.test(landingSource), 'Explore all plugins handles keyboard events')
-  t.ok(/tooltip\(error\.message \|\| error\)\n\s*return\n\s*}\n\s*this\.verticalIcons\.select\('solidity'\)/.test(landingSource), 'Solidity activation does not claim success after failure')
+  t.ok(/tooltip\(homeActionErrorMessage\(error\)\)\n\s*return\n\s*}\n\s*this\.verticalIcons\.select\('solidity'\)/.test(landingSource), 'Solidity activation does not claim success after reporting failure')
   t.ok(/className='homeIcon' role='button' tabIndex=\{0\}/.test(headerSource), 'Header Home icon is keyboard accessible')
   t.ok(/role='button' tabIndex=\{0\} aria-label='Show TRON IDE AI Assistant'/.test(headerSource), 'AI show control is keyboard accessible')
   t.end()

@@ -194,7 +194,7 @@ jobs:
 
   e2e-gate:
     name: Required Playwright release gate
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -254,11 +254,12 @@ jobs:
       - name: Run real remixd filesystem integration gate
         env:
           NODE_OPTIONS: --max-old-space-size=4096
+          E2E_READY_TIMEOUT_SECONDS: '300'
         run: pnpm e2e:remixd
 
   e2e-smoke:
     name: Playwright full regression
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     # The complete suite remains informational; the deterministic @gate subset
     # above is the required release check.

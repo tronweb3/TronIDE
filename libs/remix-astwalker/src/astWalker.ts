@@ -213,10 +213,12 @@ export class AstWalker extends EventEmitter {
           }
         }
       } else {
+        // TypeScript 3.9 in the analyzer cannot resolve the Node emitter's generic rest arguments.
+        const emitter = this as this & { emit (event: 'node', node: AstNode): boolean }
         if (children?.length) {
           for (const k in children) {
             const child = children[k]
-            this.emit('node', child)
+            emitter.emit('node', child)
             this.walk(child)
           }
         }

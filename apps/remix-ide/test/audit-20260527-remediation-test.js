@@ -1,5 +1,5 @@
 /*
- * Static regression tests for 2026-05-27 audit remediation.
+ * Regression tests for 2026-05-27 audit remediation.
  */
 
 'use strict'
@@ -7,6 +7,7 @@
 var fs = require('fs')
 var path = require('path')
 var test = require('tape')
+var { assertSafeGithubRepoPath } = require('../src/lib/github-file-url')
 
 function readRoot (relativePath) {
   return fs.readFileSync(path.join(__dirname, '..', '..', '..', relativePath), 'utf8')
@@ -32,7 +33,7 @@ test('GitHub access uses only an opaque tab-scoped BFF session', function (t) {
   t.notOk(/const TOKEN_KEY|function getToken|function setToken/.test(authSource), 'frontend token store API is removed')
   t.ok(/const SESSION_KEY = 'tronide\.github\.session'/.test(authSource), 'only a TronIDE BFF session key is persisted')
   t.ok(/githubAuth\.isConnected\(\)/.test(source), 'Home renders from BFF session state')
-  t.ok(/githubRepositoryRequest\(path, options\)/.test(source), 'Home routes GitHub REST calls through the BFF')
+  t.ok(/response = await githubRepositoryRequest\(path, requestOptions\)/.test(source), 'Home routes GitHub REST calls through the BFF')
   t.notOk(/https:\/\/api\.github\.com/.test(source), 'Home never calls GitHub REST directly')
   t.ok(/X-TronIDE-Session/.test(bffSource), 'BFF requests use the opaque TronIDE session header')
   t.notOk(/Authorization|Bearer/.test(bffSource), 'BFF client never creates a GitHub Authorization header')
@@ -48,10 +49,11 @@ test('GitHub access uses only an opaque tab-scoped BFF session', function (t) {
 test('GitHub URL parsing rejects path traversal and import/commit assert workspace scope', function (t) {
   const source = readIdeSource('app/ui/landing-page/landing-page.js')
 
-  t.ok(/assertSafeGithubRepoPath/.test(source), 'assertSafeGithubRepoPath helper is defined')
-  t.ok(/Invalid GitHub file path/.test(source), 'assertSafeGithubRepoPath rejects unsafe paths with a documented error')
-  t.ok(/segment === '\.\.'|segment === "\.\."/.test(source), 'assertSafeGithubRepoPath rejects \'..\' segments explicitly')
-  t.ok(/segment === '\.'|segment === "\."/.test(source), 'assertSafeGithubRepoPath rejects single-dot segments explicitly')
+  t.equal(assertSafeGithubRepoPath('contracts/v1.2/Token.sol'), 'contracts/v1.2/Token.sol', 'the shared GitHub path helper accepts a safe path with dots in a name')
+  t.throws(() => assertSafeGithubRepoPath('contracts//Token.sol'), /Invalid GitHub file path/, 'the shared helper rejects an empty segment')
+  t.throws(() => assertSafeGithubRepoPath('contracts/../Token.sol'), /Invalid GitHub file path/, 'the shared helper rejects parent segments')
+  t.throws(() => assertSafeGithubRepoPath('contracts/./Token.sol'), /Invalid GitHub file path/, 'the shared helper rejects single-dot segments')
+  t.ok(/const safeOwner = assertSafeGithubRepoPath\(target\.owner\)\s*const safeRepo = assertSafeGithubRepoPath\(target\.repo\)/.test(source), 'Home applies the shared path guard to both import directory components')
   t.ok(/!localPath\.startsWith\(`github\/\$\{safeOwner\}\/\$\{safeRepo\}\/`\)/.test(source), 'importGithubFileWithToken double-checks the constructed localPath stays under github/<owner>/<repo>/')
   t.ok(/Refusing to write outside the github\/<owner>\/<repo>\/ folder/.test(source), 'localPath guard explains why the write was refused')
   t.end()
@@ -65,7 +67,7 @@ test('Empty catch blocks now emit diagnostics in contract-verification plugin an
   t.ok(/console\.debug\('\[contractVerification\]/.test(verificationSource), 'contract verification plugin emits namespaced debug diagnostics')
   t.notOk(/catch \(error\) \{\}/.test(landingSource), 'home landing page no longer swallows errors silently')
   t.ok(/console\.debug\('\[home\]/.test(landingSource), 'home landing page emits namespaced debug diagnostics')
-  t.ok(/error\.status && error\.status !== 404/.test(landingSource), 'GitHub commit distinguishes 404 (new file) from real auth/permission errors')
+  t.ok(/if \(!error \|\| error\.status !== 404 \|\| \['repository_not_selected', 'installation_required'\]\.includes\(error\.code\)\)\s*\{[^}]*throw error/.test(landingSource), 'GitHub commit allows only a confirmed missing file, not unknown or access-masked failures')
   t.end()
 })
 

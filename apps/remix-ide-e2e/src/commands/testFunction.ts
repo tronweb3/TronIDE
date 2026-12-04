@@ -40,7 +40,7 @@ const normalizeDecodedValue = (value: unknown): unknown => {
 class TestFunction extends EventEmitter {
   command (this: NightwatchBrowser, txHash: string, expectedValue: NightwatchTestFunctionExpectedInput): NightwatchBrowser {
     const browser = this.api
-    const logs = {}
+    const logs: Record<string, unknown> = {}
     const setLog = (index: number, value: string) => {
       logs[Object.keys(logs)[index]] = typeof value === 'string' ? value.indexOf('Copy value to clipboard') ? value.split('\n').shift().trim() : value.trim() : value
     }
@@ -111,7 +111,7 @@ class TestFunction extends EventEmitter {
             // Events now have separate decoded and raw views. Read only the
             // decoded <pre>, not clipboard labels or the collapsed raw JSON.
             browser.getText(`[data-id="txLoggerTableLogs${txHash}"] > pre`, (result) => {
-              logs['logs'] = result.value
+              logs.logs = result.value
             })
           })
           .perform(() => done())
@@ -121,7 +121,7 @@ class TestFunction extends EventEmitter {
           let equal = false
 
           try {
-            const receivedValue = JSON.parse(logs[key])
+            const receivedValue = JSON.parse(logs[key] as string)
 
             equal = deepequal(normalizeDecodedValue(receivedValue), normalizeDecodedValue(expectedValue[key]))
           } catch {
