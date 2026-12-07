@@ -17,7 +17,7 @@
  * limitations under the License.
  */
 
-const yo = require('yo-yo')
+const { html: yo, i18nText } = require('../../../../../libs/remix-ui/i18n/dom')
 const remixLib = require('@remix-project/remix-lib')
 const confirmDialog = require('./confirmDialog')
 const modalCustom = require('./modal-dialog-custom')
@@ -43,8 +43,7 @@ const continueCb = function (error, continueTxExecution, cancelCb) {
     modalDialog(
       'Gas estimation failed',
       yo`
-        <div>Gas estimation errored with the following message (see below).
-        The transaction execution will likely fail. Do you want to force sending? <br>${msg}</div>
+        <div>${i18nText('Gas estimation errored with the following message (see below). The transaction execution will likely fail. Do you want to force sending?')} <br>${msg}</div>
       `,
       {
         label: 'Send Transaction',

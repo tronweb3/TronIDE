@@ -24,7 +24,7 @@ import StepDetail from './step-detail' // eslint-disable-line
 import SolidityState from './solidity-state' // eslint-disable-line
 import SolidityLocals from './solidity-locals' // eslint-disable-line
 
-export const VmDebuggerHead = ({ vmDebugger: { registerEvent, triggerEvent } }) => {
+export const VmDebuggerHead = ({ vmDebugger: { registerEvent, triggerEvent, compilationUnavailable } }) => {
   const [functionPanel, setFunctionPanel] = useState(null)
   const [stepDetail, setStepDetail] = useState({
     'vm trace step': '-',
@@ -45,10 +45,9 @@ export const VmDebuggerHead = ({ vmDebugger: { registerEvent, triggerEvent } }) 
 
   useEffect(() => {
     registerEvent && registerEvent('functionsStackUpdate', (stack) => {
-      if (stack === null || stack.length === 0) return
       const functions = []
 
-      for (const func of stack) {
+      for (const func of stack || []) {
         functions.push(func.functionDefinition.name + '(' + func.inputs.join(', ') + ')')
       }
       setFunctionPanel(() => functions)
@@ -94,24 +93,16 @@ export const VmDebuggerHead = ({ vmDebugger: { registerEvent, triggerEvent } }) 
       })
     })
     registerEvent && registerEvent('solidityState', (calldata) => {
-      setSolidityState(() => {
-        return { ...solidityState, calldata }
-      })
+      setSolidityState(prev => ({ ...prev, calldata }))
     })
     registerEvent && registerEvent('solidityStateMessage', (message) => {
-      setSolidityState(() => {
-        return { ...solidityState, message }
-      })
+      setSolidityState(prev => ({ ...prev, message }))
     })
     registerEvent && registerEvent('solidityLocals', (calldata) => {
-      setSolidityLocals(() => {
-        return { ...solidityLocals, calldata }
-      })
+      setSolidityLocals(prev => ({ ...prev, calldata }))
     })
     registerEvent && registerEvent('solidityLocalsMessage', (message) => {
-      setSolidityLocals(() => {
-        return { ...solidityLocals, message }
-      })
+      setSolidityLocals(prev => ({ ...prev, message }))
     })
   }, [registerEvent])
 
@@ -120,7 +111,7 @@ export const VmDebuggerHead = ({ vmDebugger: { registerEvent, triggerEvent } }) 
       <div className='d-flex flex-column'>
         <div className='w-100'>
           <FunctionPanel data={functionPanel} />
-          <SolidityLocals data={solidityLocals.calldata} message={solidityLocals.message} registerEvent={registerEvent} triggerEvent={triggerEvent} />
+          <SolidityLocals data={solidityLocals.calldata} message={solidityLocals.message || (compilationUnavailable ? "Can't display locals. reason: compilation result might not have been provided" : '')} registerEvent={registerEvent} triggerEvent={triggerEvent} />
           <SolidityState calldata={solidityState.calldata} message={solidityState.message} />
         </div>
         <div className='w-100'><CodeListView registerEvent={registerEvent} /></div>

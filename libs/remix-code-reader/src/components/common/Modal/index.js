@@ -19,26 +19,27 @@
  * @since: 2022-09-23 10:38:18
  * @message: 新UI规范下的公共modal组件
  */
-import React from "react";
+import { I18nText } from '../../../../../remix-ui/i18n/react'
+import React from 'react'
 // import { injectIntl } from "react-intl";
 
-import { Modal } from 'antd';
-import IconComponent from "../IconComponent";
+import Modal from 'antd/lib/modal'
+import IconComponent from '../IconComponent'
 
-import "./index.css";
+import './index.css'
 
 const CommonModal = (props) => {
   const {
     intl, wrapClassName = '', width = 500, title = null, footerFixed = false, footerTip = '', showCloseIcon = true,
     open = true, onCancel = () => { }, maskClosable = false, footer = null, loading = false, closeIconClass = '', contentLoading = false,
     children, onOk = () => { }, canSubmit = true, cancelText = '', cancelTextFunc, okText = '', centered = true, ...rest
-  } = props;
+  } = props
 
   // loading 防连点
   const handleConfirm = () => {
-    if (!canSubmit) return;
-    if (loading) return;
-    onOk();
+    if (!canSubmit) return
+    if (loading) return
+    onOk()
   }
 
   return (
@@ -48,7 +49,7 @@ const CommonModal = (props) => {
       title={title}
       onCancel={onCancel}
       closeIcon={showCloseIcon && <IconComponent className={`tron-icon tron-font-size-14px tron-font-default-color ${closeIconClass}`} icon='#icon-close-colorless' />}
-      wrapClassName={`common-modal ${wrapClassName} ${footerFixed?'common-modal-footer-fixed':''}`}
+      wrapClassName={`common-modal ${wrapClassName} ${footerFixed ? 'common-modal-footer-fixed' : ''}`}
       centered={centered}
       maskClosable={maskClosable}
       footer={null}
@@ -69,30 +70,33 @@ const CommonModal = (props) => {
         footer
           ? (
             <>
-            <div className="btns common-modal-footer-wrapper">
-              <span
-                onClick={cancelTextFunc || onCancel}
-                className="cancel-btn"
-              >
-                {cancelText || 'cancel'}
-              </span>
-              <span
-                onClick={handleConfirm}
-                className={`confirm-btn ${!canSubmit ? 'disabled-btn' : ''}`}
-              >
-                {okText || 'ok' }
-                {loading && <IconComponent className='tron-icon loading-icon tron-font-size-16px' icon="#icon-loading" />}
-              </span>
-            </div>
-            {
-              footerTip
-            }
+              <div className="btns common-modal-footer-wrapper">
+                <button
+                  type="button"
+                  onClick={cancelTextFunc || onCancel}
+                  className="cancel-btn"
+                >
+                  {cancelText || <I18nText message={'cancel'} />}
+                </button>
+                <button
+                  type="button"
+                  disabled={!canSubmit || loading}
+                  onClick={handleConfirm}
+                  className={`confirm-btn ${!canSubmit ? 'disabled-btn' : ''}`}
+                >
+                  {okText || <I18nText message={'ok'} /> }
+                  {loading && <IconComponent className='tron-icon loading-icon tron-font-size-16px' icon="#icon-loading" />}
+                </button>
+              </div>
+              {
+                footerTip
+              }
             </>
           )
           : null
       }
     </Modal>
   )
-};
+}
 
 export default CommonModal

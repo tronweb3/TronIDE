@@ -18,7 +18,7 @@ const DEEP_LINK_LIMITS = Object.freeze({
   })
 })
 
-function decodeBase64Utf8 (payload) {
+function decodeBase64Utf8 (payload, options = {}) {
   if (typeof payload !== 'string' || payload.length === 0) {
     throw new Error('The encoded Base64 payload is empty.')
   }
@@ -31,7 +31,7 @@ function decodeBase64Utf8 (payload) {
   }
 
   const bytes = Uint8Array.from(raw, (character) => character.charCodeAt(0))
-  return new TextDecoder().decode(bytes)
+  return new TextDecoder('utf-8', options).decode(bytes)
 }
 
 function encodeBase64Utf8 (value) {

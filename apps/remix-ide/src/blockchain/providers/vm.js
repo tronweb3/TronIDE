@@ -28,6 +28,7 @@ class VMProvider {
   constructor (executionContext) {
     this.executionContext = executionContext
     this.fork = null
+    this.profile = null
   }
 
   getAccounts (cb) {
@@ -41,19 +42,21 @@ class VMProvider {
 
   resetEnvironment ({ preserveState = false } = {}) {
     const fork = this.executionContext.getCurrentFork()
+    const profile = this.executionContext.getCurrentVMProfile ? this.executionContext.getCurrentVMProfile() : 'fast'
     // Switching to Injected TronWeb and back must not silently destroy the
     // in-memory chain. Reuse the existing simulator when the VM fork is
     // unchanged so terminal transaction hashes remain debuggable. A full app
     // initialization still calls this without preserveState and creates a
     // fresh VM, which keeps reload/reset semantics intact.
-    if (preserveState && this.RemixSimulatorProvider && this.web3 && this.fork === fork) {
+    if (preserveState && this.RemixSimulatorProvider && this.web3 && this.fork === fork && this.profile === profile) {
       this.executionContext.setWeb3('vm', this.web3)
       return
     }
 
     this.accounts = {}
     this.fork = fork
-    this.RemixSimulatorProvider = new Provider({ fork })
+    this.profile = profile
+    this.RemixSimulatorProvider = new Provider({ fork, profile })
     this.RemixSimulatorProvider.init().catch(err => {
       console.error('Failed to initialize RemixSimulatorProvider:', err)
     })
@@ -114,6 +117,36 @@ class VMProvider {
 
   getProvider () {
     return 'vm'
+  }
+
+  async createSnapshot (label) {
+    if (!this.RemixSimulatorProvider) throw new Error('JavaScript VM is not initialized.')
+    return this.RemixSimulatorProvider.createSnapshot(label)
+  }
+
+  async listSnapshots () {
+    if (!this.RemixSimulatorProvider) return []
+    return this.RemixSimulatorProvider.listSnapshots()
+  }
+
+  async getSnapshot (id) {
+    if (!this.RemixSimulatorProvider) return null
+    return this.RemixSimulatorProvider.getSnapshot(id)
+  }
+
+  async restoreSnapshot (snapshotOrId) {
+    if (!this.RemixSimulatorProvider) throw new Error('JavaScript VM is not initialized.')
+    return this.RemixSimulatorProvider.restoreSnapshot(snapshotOrId)
+  }
+
+  async importSnapshot (snapshot) {
+    if (!this.RemixSimulatorProvider) throw new Error('JavaScript VM is not initialized.')
+    return this.RemixSimulatorProvider.importSnapshot(snapshot)
+  }
+
+  deleteSnapshot (id) {
+    if (!this.RemixSimulatorProvider) return false
+    return this.RemixSimulatorProvider.deleteSnapshot(id)
   }
 }
 

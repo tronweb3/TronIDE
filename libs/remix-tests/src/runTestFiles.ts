@@ -25,7 +25,7 @@ import colors from 'colors'
 import Web3 from 'web3'
 
 import { compileFileOrFiles } from './compiler'
-import { deployAll } from './deployer'
+import { contractIdentity, deployAll } from './deployer'
 
 /**
  * @dev run test contract files (used for CLI)
@@ -95,7 +95,7 @@ export function runTestFiles (filepath: string, isDirectory: boolean, web3: Web3
       })
     },
     function determineTestContractsToRun (compilationResult: compilationInterface, contracts: any, next) {
-      const contractsToTest: string[] = []
+      const contractsToTest: { filename: string, name: string }[] = []
       const contractsToTestDetails: any[] = []
       const gatherContractsFrom = function (filename: string) {
         if (!filename.endsWith('_test.sol')) {
@@ -103,7 +103,7 @@ export function runTestFiles (filepath: string, isDirectory: boolean, web3: Web3
         }
         try {
           Object.keys(compilationResult[filename]).forEach(contractName => {
-            contractsToTest.push(contractName)
+            contractsToTest.push({ filename, name: contractName })
             contractsToTestDetails.push(compilationResult[filename][contractName])
           })
         } catch (e) {
@@ -119,7 +119,7 @@ export function runTestFiles (filepath: string, isDirectory: boolean, web3: Web3
       }
       next(null, contractsToTest, contractsToTestDetails, contracts)
     },
-    function runTests (contractsToTest: string[], contractsToTestDetails: any[], contracts: any, next) {
+    function runTests (contractsToTest: { filename: string, name: string }[], contractsToTestDetails: any[], contracts: any, next) {
       let totalPassing = 0
       let totalFailing = 0
       let totalTime = 0
@@ -143,10 +143,10 @@ export function runTestFiles (filepath: string, isDirectory: boolean, web3: Web3
         cb()
       }
 
-      async.eachOfLimit(contractsToTest, 1, (contractName: string, index, cb) => {
+      async.eachOfLimit(contractsToTest, 1, ({ filename, name }, index, cb) => {
         try {
-          const fileAST: AstNode = sourceASTs[contracts[contractName]['filename']]
-          runTest(contractName, contracts[contractName], contractsToTestDetails[index], fileAST, { accounts }, _testCallback, (err, result) => {
+          const fileAST: AstNode = sourceASTs[filename]
+          runTest(name, contracts[contractIdentity(filename, name)], contractsToTestDetails[index], fileAST, { accounts }, _testCallback, (err, result) => {
             if (err) {
               console.log(err)
               return cb(err)

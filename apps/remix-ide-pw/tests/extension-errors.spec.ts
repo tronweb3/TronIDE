@@ -97,4 +97,28 @@ test.describe('Wallet-extension error suppression', () => {
     const appError = await errorPrevented(page, 'boom', 'http://localhost:18080/main.js')
     expect(appError).toBe(false)
   })
+
+  test('TC-EXTERR-004: repeated copies of one extension error log only one warning', async ({ page }) => {
+    await openHome(page)
+
+    const warningCount = await page.evaluate(() => {
+      const originalWarn = console.warn
+      const warnings: unknown[][] = []
+      console.warn = (...args: unknown[]) => warnings.push(args)
+      try {
+        for (let index = 0; index < 3; index++) {
+          const reason: any = new Error('Failed to connect to MetaMask')
+          reason.stack = 'Error: Failed to connect to MetaMask\n    at connect (chrome-extension://wallet/scripts/inpage.js:1:1)'
+          const promise = Promise.reject(reason)
+          promise.catch(() => {})
+          window.dispatchEvent(new PromiseRejectionEvent('unhandledrejection', { promise, reason, cancelable: true }))
+        }
+      } finally {
+        console.warn = originalWarn
+      }
+      return warnings.filter((args) => String(args[0] || '').includes('Suppressed a wallet-extension')).length
+    })
+
+    expect(warningCount).toBe(1)
+  })
 })

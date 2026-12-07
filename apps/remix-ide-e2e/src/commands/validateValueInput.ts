@@ -26,14 +26,17 @@ class ValidateValueInput extends EventEmitter {
     browser.perform((done) => {
       browser.clearValue(selector)
         .setValue(selector, valueTosSet)
+        // Commit through the public control: oninput validates the draft,
+        // whereas blur/change normalizes an empty committed value to zero.
+        .sendKeys(selector, browser.Keys.TAB)
         .execute(function (selector) {
           const elem = document.querySelector(selector) as HTMLInputElement
           return elem.value
-        }, [selector], function (result) {
+        }, [selector], (result) => {
           browser.assert.equal(result.value, expectedValue)
+          done()
+          this.emit('complete')
         })
-      done()
-      this.emit('complete')
     })
     return this
   }

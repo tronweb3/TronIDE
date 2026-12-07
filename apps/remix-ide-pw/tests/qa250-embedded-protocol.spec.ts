@@ -1,0 +1,27 @@
+import { test, expect } from '@playwright/test'
+import { gotoHome, ensureFilePanel, treeItem, useBuiltinCompiler } from './helpers'
+
+test('QA250 #69 actual template factory is blocked in VM before an instance or transaction', async ({ page }, testInfo) => {
+  await gotoHome(page)
+  await page.locator('[data-id="workspaceCreate"]').click()
+  await page.locator('input[data-id="modalDialogCustomPromptTextCreate"]').fill('qa250-embedded-protocol')
+  await page.locator('select[data-id="modalDialogCustomSelectTemplate"]').selectOption('prague-osaka-compatibility')
+  await page.locator('[data-id="workspacesModalDialog-modal-footer-ok-react"]').click()
+  await expect(page.locator('select[data-id="workspacesSelect"]')).toHaveValue('qa250-embedded-protocol')
+  await ensureFilePanel(page)
+  await page.locator(treeItem('tests')).click()
+  await page.locator(treeItem('tests/P256Verifier_test.sol')).click()
+  await expect(page.locator('remix-tab[id$="P256Verifier_test.sol"]')).toBeVisible()
+  await page.locator('#icon-panel div[plugin="solidity"]').click()
+  await useBuiltinCompiler(page)
+  await page.locator('[data-id="compilerContainerCompileBtn"]').click()
+  await expect(page.locator('[data-id="compiledContracts"]')).toContainText('P256VerifierTest', { timeout: 30_000 })
+  await page.locator('#icon-panel div[plugin="udapp"]').click()
+  await page.locator('#runTabView select[class^="contractNames"]').selectOption('P256VerifierTest')
+  await page.locator('#runTabView button').filter({ hasText: /^Deploy$/ }).first().click()
+  await expect(page.locator('[data-id="protocolCapabilitiesMessage"]')).toContainText('requires OSAKA')
+  await expect(page.locator('[data-shared="tooltipPopup"]').filter({ hasText: 'Deployment blocked:' })).toBeVisible()
+  await expect(page.locator('.instance, *[data-id^="instance"]')).toHaveCount(0)
+  expect(await page.evaluate(() => Boolean((window as any).__tronideLastDeployment))).toBe(false)
+  await page.screenshot({ path: testInfo.outputPath('embedded-factory-blocked.png') })
+})

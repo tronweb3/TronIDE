@@ -37,12 +37,14 @@
       border-radius: 6px;
       background: var(--header-control-bg);
       color: var(--header-control-text);
+      text-decoration: none;
       cursor: pointer;
       &:hover,
       &:focus{
         border-color: var(--header-control-hover-border);
         background: var(--header-control-hover-bg);
         color: var(--header-control-text);
+        text-decoration: none;
         outline: none;
       }
       i{
@@ -87,11 +89,27 @@
     margin-right: 12px;
     font-size: 14px;
     line-height: 1;
+    font-family: inherit;
     color: var(--ai-text);
+    background: transparent;
     border: 1px solid var(--ai-input-border);
     padding: 6px 10px;
     border-radius: 4px;
+    text-decoration: none;
+    cursor: pointer;
+    &:hover,
+    &:focus-visible {
+      border-color: var(--ai-text);
+      color: var(--ai-title);
+      text-decoration: none;
+    }
   }
+
+.top-header-wrapper .header-workspace-dropdown {
+  max-height: calc(100vh - 56px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
 
 .top-header-wrapper .ai-show-btn{
     margin-right: 10px;
@@ -100,4 +118,133 @@
     cursor: pointer;
     vertical-align: middle;
     margin-top: 2px;
+}
+
+@media (max-width: 768px) {
+  .top-header-wrapper {
+    width: 100vw;
+    overflow: visible;
+  }
+  .top-header-wrapper > .d-flex:first-child {
+    flex: 0 0 42px;
+    min-width: 42px;
+    overflow: hidden;
+  }
+  .top-header-wrapper .homeIcon {
+    width: 38px;
+    margin-left: 2px;
+    overflow: hidden;
+  }
+  .top-header-wrapper .homeIcon svg {
+    width: 120px;
+    max-width: none;
+  }
+  .top-header-wrapper .header-version,
+  .top-header-wrapper .header-workspace-menu,
+  .top-header-wrapper .header-help-actions,
+  .top-header-wrapper .ai-show-btn {
+    display: none !important;
+  }
+  .top-header-wrapper .header-layout-toggles {
+    gap: 4px;
+    margin-right: 4px;
+  }
+  .top-header-wrapper .header-right-cluster {
+    flex: 1 1 auto;
+    justify-content: flex-end;
+    max-width: none;
+    min-width: 0;
+    margin-left: 0;
+  }
+  .top-header-wrapper .header-actions {
+    gap: 4px;
+    margin-right: 4px;
+  }
+  .top-header-wrapper .header-action-btn,
+  .top-header-wrapper .settings-icon-wrapper {
+    width: 32px;
+    min-width: 32px;
+    max-width: 32px;
+    height: 30px;
+    margin: 0;
+    padding: 0;
+  }
+  .top-header-wrapper .header-action-btn > span:not(.header-action-icon) {
+    display: none;
+  }
+  .top-header-wrapper .header-github-menu,
+  .top-header-wrapper .header-wallet-menu,
+  .top-header-wrapper .header-wallet-connect-prompt,
+  .top-header-wrapper .header-notifications-dropdown {
+    position: fixed;
+    top: 44px;
+    right: 6px;
+    left: 6px;
+    width: auto;
+    max-width: none;
+  }
+}
+
+/* Reuse the workspace control for compact context, without adding a panel. */
+.top-header-wrapper .header-compact-network { display: none; }
+@media (max-width: 1200px) {
+  .top-header-wrapper .header-workspace-menu {
+    display: block;
+    min-width: 60px;
+    max-width: 180px;
+    margin: 0 6px;
+  }
+  .top-header-wrapper .header-workspace-trigger {
+    flex-direction: column;
+    gap: 0;
+    padding: 0 4px;
+    font-size: 11px;
+    line-height: 14px;
+  }
+  .top-header-wrapper .header-workspace-trigger > i { display: none; }
+  .top-header-wrapper .workspace-name { max-width: 100%; }
+  .top-header-wrapper .header-compact-network {
+    display: block;
+    font-size: 10px;
+    font-weight: normal;
+    color: var(--header-control-muted);
+  }
+  .top-header-wrapper .header-workspace-dropdown {
+    position: fixed;
+    top: 44px;
+    left: 6px;
+    right: 6px;
+    width: auto;
+    max-height: calc(100vh - 54px);
+    overflow-y: auto;
+  }
+}
+@media (max-width: 768px) {
+  .top-header-wrapper .header-workspace-menu {
+    display: block !important;
+    flex: 1 1 auto;
+    max-width: 100px;
+    min-width: 44px;
+    margin: 0 3px;
+  }
+  .top-header-wrapper .header-right-cluster { flex: 0 0 auto; }
+}
+
+/* The activity-bar AI button already provides the same action. Reclaim only
+   that duplicate at the narrowest reflow width, keeping wallet/notifications
+   on screen without shrinking their touch targets or hiding workspace context. */
+@media (max-width: 360px) {
+  .top-header-wrapper .header-layout-toggles {
+    gap: 2px;
+    margin-right: 2px;
+  }
+  .top-header-wrapper [data-id="headerToggleAiPanel"] {
+    display: none;
+  }
+}
+
+/* Layout hints contain no controls and must not intercept adjacent actions. */
+.ant-tooltip.header-layout-tooltip,
+.ant-tooltip.header-layout-tooltip .ant-tooltip-inner {
+  pointer-events: none;
 }

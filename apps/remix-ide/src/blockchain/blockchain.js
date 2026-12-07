@@ -26,9 +26,22 @@ import VMProvider from './providers/vm.js'
 import InjectedProvider from './providers/injected.js'
 import NodeProvider from './providers/node.js'
 import { util, execution, EventManager, helpers } from '@remix-project/remix-lib'
+const {
+  guardPluginTransactionCommit,
+  inheritExternalPluginTransaction,
+  verifyPluginTransactionNetwork
+} = require('./transaction-network-security')
 const { txFormat, txExecution, typeConversion, txListener: Txlistener, TxRunner, TxRunnerWeb3, txHelper } = execution
+const walletProviderAdapter = execution.walletProviderAdapter
 const { txResultHelper: resultToRemixTx } = helpers
 const { createRuntimeFacade } = execution.runtimeFacade
+
+const { compilerSnapshot } = require('../app/tabs/runTab/model/recorded-compiler')
+const { isWalletRejectedBeforeBroadcast, isCompatibilityRejectedBeforeBroadcast, isPreflightRejectedBeforeBroadcast } = require('../app/ui/transaction-status')
+const { captureWorkspaceOutputId } = require('../app/lib/workspace-output-scopes')
+const { bindTransactionAttempt } = require('../app/lib/transaction-attempt-context')
+
+const { captureDeploymentRequest } = require('./deployment-operation-context')
 
 const ZERO_BN = new BN('0', 10)
 const NETWORK_STATUS_POLL_INTERVAL = 30000
@@ -43,6 +56,7 @@ class Blockchain {
     this.config = config
     const web3Runner = new TxRunnerWeb3({
       config: this.config,
+      getProviderContextEpoch: () => this.executionContext.getProviderContextEpoch(),
       detectNetwork: (cb) => {
         this.executionContext.detectNetwork(cb)
       },
@@ -121,7 +135,8 @@ class Blockchain {
           this._lastInjectedHost = undefined
           return
         }
-        const tronWeb = window.tronWeb || this.executionContext.web3()
+        const injected = walletProviderAdapter.getInjectedWalletProvider(window)
+        const tronWeb = injected.tronWeb || this.executionContext.web3()
         const host = (tronWeb && tronWeb.fullNode && tronWeb.fullNode.host) || ''
         if (!host) return
         if (this._lastInjectedHost === undefined) {
@@ -130,6 +145,11 @@ class Blockchain {
         }
         if (host === this._lastInjectedHost) return
         this._lastInjectedHost = host
+        // Record the transition before refreshing. Even if the wallet returns
+        // to the prior host before a transaction-status poll finishes, the
+        // monotonic context epoch still proves that its RPC evidence crossed a
+        // provider transition.
+        this.executionContext.getProviderContextEpoch()
         this.executionContext.invalidateNetworkDetectionCache()
         this._refreshNetworkStatus()
       }, 1000)
@@ -171,6 +191,10 @@ class Blockchain {
     return this.networkStatus
   }
 
+  getProviderContextEpoch () {
+    return this.executionContext.getProviderContextEpoch()
+  }
+
   setupProviders () {
     this.providers = {}
     this.providers.vm = new VMProvider(this.executionContext)
@@ -205,46 +229,154 @@ class Blockchain {
   // callers (the AI tools) pass amounts here; UI flows omit it and keep
   // reading the Deploy & Run fields. Libraries deploy value-less either way.
   deployContractAndLibraries (selectedContract, args, contractMetadata, compilerContracts, callbacks, confirmationCb, txMeta) {
-    const { continueCb, promptCb, statusCb, finalCb } = callbacks
-    const constructor = selectedContract.getConstructorInterface()
-    txFormat.buildData(selectedContract.name, selectedContract.object, compilerContracts, true, constructor, args, (error, data) => {
-      if (error) return statusCb(`creation of ${selectedContract.name} errored: ` + error)
+    const statusCb = bindTransactionAttempt(callbacks.statusCb)
+    const execute = operation => {
+      if (operation) txMeta = operation.meta
+      const { continueCb, promptCb, finalCb } = callbacks
+      let completed = false
+      let librarySubmissionPossible = false
+      let libraryFailureResult
+      const finish = (error, contract, address, result) => {
+        if (completed) return
+        completed = true
+        if (operation) ({ error, result } = operation.finish(error, result))
+        // The runner's no-broadcast proof covers one transaction, not libraries
+        // already submitted by this higher-level deployment operation.
+        if (error && librarySubmissionPossible && result?.nothingSent === true) result = { ...result, priorTransactions: true }
+        return finalCb(error, contract, address, result)
+      }
+      const constructor = operation ? operation.constructor : selectedContract.getConstructorInterface()
+      try { operation?.beforeBuild() } catch (error) {
+        return finish(error, undefined, undefined, { compatibilityRejected: true, broadcastStarted: false, nothingSent: true })
+      }
+      try {
+        txFormat.buildData(selectedContract.name, selectedContract.object, compilerContracts, true, constructor, operation ? operation.args : args, (error, data) => {
+          if (completed) return
+          if (error) {
+            statusCb(`creation of ${selectedContract.name} errored: ` + error)
+            return finish(error, undefined, undefined, libraryFailureResult)
+          }
 
-      statusCb(`creation of ${selectedContract.name} pending...`)
-      this.createContract(selectedContract, data, continueCb, promptCb, confirmationCb, finalCb, txMeta)
-    }, statusCb, (data, runTxCallback) => {
-      // called for libraries deployment
-      this.runTx(data, confirmationCb, continueCb, promptCb, runTxCallback)
-    })
+          statusCb(`creation of ${selectedContract.name} pending...`)
+          try {
+            if (operation) operation.bind(data, true)
+          } catch (error) { return finish(error, undefined, undefined, { compatibilityRejected: true, broadcastStarted: false, nothingSent: true }) }
+          try { this.createContract(selectedContract, data, continueCb, promptCb, confirmationCb, finish, txMeta, statusCb) } catch (error) { finish(error) }
+        }, statusCb, (data, runTxCallback) => {
+          if (completed) return
+          // called for libraries deployment
+          if (data) {
+            // Only the main constructor receives the captured payment.
+            data.value = '0'
+            data.tokenId = '0x0'
+            data.tokenValue = '0x0'
+            inheritExternalPluginTransaction(txMeta, data)
+            data.cancelState = txMeta && txMeta.cancelState
+            data.compatibilityApprovalExpiresAt = txMeta && txMeta.compatibilityApprovalExpiresAt
+            if (data.data) data.data.compiler = compilerSnapshot(selectedContract.metadata)
+          }
+          try {
+            if (operation) operation.bind(data.data, false)
+          } catch (error) {
+            libraryFailureResult = { compatibilityRejected: true, broadcastStarted: false, nothingSent: true }
+            return runTxCallback(error, libraryFailureResult)
+          }
+          const prior = librarySubmissionPossible
+          librarySubmissionPossible = true // a throwing runner cannot prove no submission
+          let libraryCompleted = false
+          try {
+            this.runTx(data, confirmationCb, continueCb, promptCb, (error, result, ...rest) => {
+              if (completed || libraryCompleted) return
+              libraryCompleted = true
+              const possible = !error || (!isWalletRejectedBeforeBroadcast(result) && !isCompatibilityRejectedBeforeBroadcast(result) && !isPreflightRejectedBeforeBroadcast(result))
+              librarySubmissionPossible = prior || possible
+              try { operation?.libraryResult(data.data, error, result, possible) } catch (failure) { error = failure }
+              if (error) libraryFailureResult = result
+              runTxCallback(error, result, ...rest)
+            })
+          } catch (error) {
+            operation?.libraryResult(data.data, error, undefined, true)
+            finish(error)
+          }
+        })
+      } catch (error) { finish(error) }
+    }
+    if (!selectedContract.object?.evm?.bytecode?.object?.includes('_')) return execute(null)
+    const rejected = error => {
+      statusCb(`creation of ${selectedContract.name} errored: ${error.message || error}`)
+      callbacks.finalCb(error, undefined, undefined, { compatibilityRejected: true, broadcastStarted: false, nothingSent: true })
+    }
+    try {
+      const request = this.transactionContextAPI?.validateDeploymentCompatibility
+        ? captureDeploymentRequest(this, selectedContract, args, compilerContracts, txMeta) : null
+      return import(/* webpackChunkName: "library-deployment-operation" */ './deployment-operation.js')
+        .then(async module => {
+          txMeta = await module.captureDeploymentPayment(this, request?.meta || txMeta, () => request?.assertCurrent())
+          return request ? module.prepareDeploymentOperation(this, txFormat, selectedContract, compilerContracts, { ...request, meta: txMeta }) : null
+        })
+        .then(execute, rejected)
+    } catch (error) { rejected(error) }
   }
 
-  deployContractWithLibrary (selectedContract, args, contractMetadata, compilerContracts, callbacks, confirmationCb) {
-    const { continueCb, promptCb, statusCb, finalCb } = callbacks
-    const constructor = selectedContract.getConstructorInterface()
-    txFormat.encodeConstructorCallAndLinkLibraries(selectedContract.object, args, constructor, contractMetadata.linkReferences, selectedContract.bytecodeLinkReferences, (error, data) => {
-      if (error) return statusCb(`creation of ${selectedContract.name} errored: ` + (error.message ? error.message : error))
-
-      statusCb(`creation of ${selectedContract.name} pending...`)
-      this.createContract(selectedContract, data, continueCb, promptCb, confirmationCb, finalCb)
-    })
+  deployContractWithLibrary (selectedContract, args, contractMetadata, compilerContracts, callbacks, confirmationCb, txMeta = null) {
+    const { continueCb, promptCb, finalCb } = callbacks
+    const statusCb = bindTransactionAttempt(callbacks.statusCb)
+    let completed = false
+    let executionStarted = false
+    const finish = (error, contract, address, result) => {
+      if (completed) return
+      completed = true
+      // Encoding/link validation has no transaction effects. Once createContract
+      // starts, preserve the runner's evidence instead of guessing from errors.
+      if (error && !executionStarted) result = { preflightRejected: true, broadcastStarted: false, nothingSent: true, ...result }
+      return finalCb(error, contract, address, result)
+    }
+    try {
+      const constructor = selectedContract.getConstructorInterface()
+      txFormat.encodeConstructorCallAndLinkLibraries(selectedContract.object, args, constructor, contractMetadata.linkReferences, selectedContract.bytecodeLinkReferences, (error, data) => {
+        if (completed || executionStarted) return
+        if (error) {
+          statusCb(`creation of ${selectedContract.name} errored: ` + (error.message ? error.message : error))
+          return finish(error)
+        }
+        statusCb(`creation of ${selectedContract.name} pending...`)
+        executionStarted = true
+        this.createContract(selectedContract, data, continueCb, promptCb, confirmationCb, finish, txMeta, statusCb)
+      })
+    } catch (error) { finish(error) }
   }
 
-  createContract (selectedContract, data, continueCb, promptCb, confirmationCb, finalCb, txMeta) {
+  createContract (selectedContract, data, continueCb, promptCb, confirmationCb, finalCb, txMeta, statusCb) {
     if (data) {
       data.contractName = selectedContract.name
       data.linkReferences = selectedContract.bytecodeLinkReferences
       data.contractABI = selectedContract.abi
+      data.compiler = compilerSnapshot(selectedContract.metadata)
+      data.deployedBytecode = selectedContract.deployedBytecode
+      data.creationSourceMap = selectedContract.object?.evm?.bytecode?.sourceMap
+      data.runtimeSourceMap = selectedContract.object?.evm?.deployedBytecode?.sourceMap
     }
 
-    this.runTx({ data: data, useCall: false, from: txMeta && txMeta.from, value: txMeta && txMeta.value, tokenId: txMeta && txMeta.tokenId, tokenValue: txMeta && txMeta.tokenValue }, confirmationCb, continueCb, promptCb,
+    const runArgs = { data: data, useCall: false, from: txMeta && txMeta.from, value: txMeta && txMeta.value, tokenId: txMeta && txMeta.tokenId, tokenValue: txMeta && txMeta.tokenValue, cancelState: txMeta && txMeta.cancelState, resourceEstimate: txMeta && txMeta.resourceEstimate, environmentFingerprint: txMeta && txMeta.environmentFingerprint }
+    runArgs.compatibilityApprovalExpiresAt = txMeta && txMeta.compatibilityApprovalExpiresAt
+    inheritExternalPluginTransaction(txMeta, runArgs)
+    this.runTx(runArgs, confirmationCb, continueCb, promptCb,
       (error, txResult, address) => {
         if (error) {
-          return finalCb(`creation of ${selectedContract.name} errored: ${(error.message ? error.message : error)}`)
+          const message = `creation of ${selectedContract.name} errored: ${(error.message ? error.message : error)}`
+          if (statusCb) statusCb(message, { phase: 'error', operation: `creation of ${selectedContract.name}`, error, txResult })
+          return finalCb(message, undefined, undefined, txResult)
         }
         if (txResult.receipt.status === false || txResult.receipt.status === '0x0') {
-          return finalCb(`creation of ${selectedContract.name} errored: transaction execution failed`)
+          const message = `creation of ${selectedContract.name} errored: transaction execution failed`
+          if (statusCb) statusCb(message, { phase: 'error', operation: `creation of ${selectedContract.name}`, txResult })
+          return finalCb(message)
         }
-        finalCb(null, selectedContract, address)
+        // Preserve the receipt/hash for programmatic callers. Existing UI
+        // callbacks ignore the fourth argument; AI deploy needs it to resolve
+        // the exact transaction instead of asking the model to guess.
+        if (statusCb) statusCb(`creation of ${selectedContract.name} succeeded.`, { phase: 'success', operation: `creation of ${selectedContract.name}`, txResult, address })
+        finalCb(null, selectedContract, address, txResult)
       }
     )
   }
@@ -329,6 +461,38 @@ class Blockchain {
     return this.executionContext.getCurrentFork()
   }
 
+  getCurrentVMProfile () {
+    return this.executionContext.getCurrentVMProfile ? this.executionContext.getCurrentVMProfile() : 'fast'
+  }
+
+  async createVMSnapshot (label) {
+    if (this.getProvider() !== 'vm') throw new Error('VM snapshots are only available in JavaScript VM (Tron).')
+    return this.providers.vm.createSnapshot(label)
+  }
+
+  async listVMSnapshots () {
+    // Saved local state remains readable/deletable while a wallet is selected.
+    return this.providers.vm.listSnapshots()
+  }
+
+  async getVMSnapshot (id) {
+    return this.providers.vm.getSnapshot(id)
+  }
+
+  async restoreVMSnapshot (snapshotOrId) {
+    if (this.getProvider() !== 'vm') throw new Error('VM snapshots are only available in JavaScript VM (Tron).')
+    return this.providers.vm.restoreSnapshot(snapshotOrId)
+  }
+
+  async importVMSnapshot (snapshot) {
+    if (this.getProvider() !== 'vm') throw new Error('VM snapshots are only available in JavaScript VM (Tron).')
+    return this.providers.vm.importSnapshot(snapshot)
+  }
+
+  deleteVMSnapshot (id) {
+    return this.providers.vm.deleteSnapshot(id)
+  }
+
   isWeb3Provider () {
     const isVM = this.getProvider() === 'vm'
     const isInjected = this.getProvider() === 'injected'
@@ -392,18 +556,22 @@ class Blockchain {
   // txMeta (optional): { value, tokenId, tokenValue } — explicit amounts for
   // this call (AI tools). UI flows omit it: value/TRC10 then come from the
   // Deploy & Run panel fields as before.
-  runOrCallContractMethod (contractName, contractAbi, funABI, contract, value, address, callType, lookupOnly, logMsg, logCallback, outputCb, confirmationCb, continueCb, promptCb, txMeta) {
+  runOrCallContractMethod (contractName, contractAbi, funABI, contract, value, address, callType, lookupOnly, logMsg, logCallback, outputCb, confirmationCb, continueCb, promptCb, txMeta, completionCb) {
+    logCallback = bindTransactionAttempt(logCallback)
     // contractsDetails is used to resolve libraries
     txFormat.buildData(contractName, contractAbi, {}, false, funABI, callType, (error, data) => {
       if (error) {
         return logCallback(`${logMsg} errored: ${error} `)
       }
       if (!lookupOnly) {
-        logCallback(`${logMsg} pending ... `)
+        logCallback(`${logMsg} pending ... `, { phase: 'pending', operation: logMsg })
       } else {
         logCallback(`${logMsg}`)
       }
       if (funABI.type === 'fallback') data.dataHex = value
+      // The Recorder must not reconstruct a raw call from an empty argument
+      // list. Preserve the bytes, including fallback data or trailing bytes.
+      if (funABI.type === 'fallback' || (typeof callType === 'string' && callType.startsWith('raw:0x'))) data.rawCalldata = '0x' + String(data.dataHex || '').replace(/^0x/i, '')
 
       if (data) {
         data.contractName = contractName
@@ -411,13 +579,21 @@ class Blockchain {
         data.contract = contract
       }
       const useCall = funABI.stateMutability === 'view' || funABI.stateMutability === 'pure'
-      this.runTx({ to: address, data, useCall, from: txMeta && txMeta.from, value: txMeta && txMeta.value, tokenId: txMeta && txMeta.tokenId, tokenValue: txMeta && txMeta.tokenValue }, confirmationCb, continueCb, promptCb, (error, txResult, _address, returnValue) => {
+      const runArgs = { to: address, data, useCall, from: txMeta && txMeta.from, value: txMeta && txMeta.value, tokenId: txMeta && txMeta.tokenId, tokenValue: txMeta && txMeta.tokenValue, cancelState: txMeta && txMeta.cancelState, resourceEstimate: txMeta && txMeta.resourceEstimate, environmentFingerprint: txMeta && txMeta.environmentFingerprint }
+      inheritExternalPluginTransaction(txMeta, runArgs)
+      this.runTx(runArgs, confirmationCb, continueCb, promptCb, (error, txResult, _address, returnValue) => {
         if (error) {
-          return logCallback(`${logMsg} errored: ${error} `)
+          if (!lookupOnly && typeof completionCb === 'function') {
+            try { completionCb(error, txResult, _address, returnValue) } catch (e) { console.warn('[blockchain] completion callback failed after transaction error', e) }
+          }
+          return logCallback(`${logMsg} errored: ${error} `, { phase: 'error', operation: logMsg, error, txResult })
         }
         if (lookupOnly) {
           outputCb(returnValue)
+        } else if (typeof completionCb === 'function') {
+          try { completionCb(null, txResult, _address, returnValue) } catch (e) { console.warn('[blockchain] completion callback failed after transaction success', e) }
         }
+        if (!lookupOnly) logCallback(`${logMsg} succeeded.`, { phase: 'success', operation: logMsg, txResult })
       })
     },
     (msg) => {
@@ -425,6 +601,10 @@ class Blockchain {
     },
     (data, runTxCallback) => {
       // called for libraries deployment
+      if (data) {
+        inheritExternalPluginTransaction(txMeta, data)
+        data.cancelState = txMeta && txMeta.cancelState
+      }
       this.runTx(data, confirmationCb, runTxCallback, promptCb, () => {})
     })
   }
@@ -454,8 +634,11 @@ class Blockchain {
   // TODO : event should be triggered by Udapp instead of TxListener
   /** Listen on New Transaction. (Cannot be done inside constructor because txlistener doesn't exist yet) */
   startListening (txlistener) {
-    txlistener.event.register('newTransaction', (tx) => {
-      this.events.emit('newTransaction', tx)
+    txlistener.event.register('newTransaction', (tx, receipt) => {
+      // Preserve the resolved receipt for downstream consumers such as the
+      // TRON transaction journal. Forwarding only the transaction makes every
+      // network entry look like an unknown result even after confirmation.
+      this.events.emit('newTransaction', tx, receipt)
     })
   }
 
@@ -467,6 +650,7 @@ class Blockchain {
     // TODO: most params here can be refactored away in txRunner
     const web3Runner = new TxRunnerWeb3({
       config: this.config,
+      getProviderContextEpoch: () => this.executionContext.getProviderContextEpoch(),
       detectNetwork: (cb) => {
         this.executionContext.detectNetwork(cb)
       },
@@ -477,13 +661,13 @@ class Blockchain {
     }, _ => this.executionContext.web3(), _ => this.executionContext.currentblockGasLimit())
 
     this.txRunner = new TxRunner(web3Runner, { runAsync: true })
-    this.txRunner.event.register('transactionBroadcasted', (txhash) => {
+    web3Runner.event.register('transactionBroadcasted', (txhash, tx) => {
       this.executionContext.detectNetwork((error, network) => {
         if (error || !network) return
         if (network.name === 'TRON') {
-          return this.event.trigger('transactionBroadcasted', [txhash, network.id])
+          return this.event.trigger('transactionBroadcasted', [txhash, network.id, tx])
         }
-        this.event.trigger('transactionBroadcasted', [txhash, network.name])
+        this.event.trigger('transactionBroadcasted', [txhash, network.name, tx])
       })
     })
   }
@@ -525,14 +709,27 @@ class Blockchain {
    */
   sendTransaction (tx) {
     return new Promise((resolve, reject) => {
-      this.executionContext.detectNetwork((error, network) => {
-        if (error) return reject(error)
-        if (network.name === 'Main' && network.id === '1') {
-          return reject(new Error('It is not allowed to make this action against mainnet'))
+      const cancelState = this._bindReviewCancellation(tx?.cancelState)
+      const transactionWorkspace = this.transactionContextAPI?.getReviewContext?.()?.workspace
+      const workspaceOutputId = captureWorkspaceOutputId(transactionWorkspace)
+      verifyPluginTransactionNetwork((callback) => this.executionContext.detectNetwork(callback)).then((verifiedNetwork) => {
+        // Bind raw plugin transactions to the same freshly verified network
+        // used by the allowlist. TxRunnerWeb3 rechecks this snapshot before
+        // signing and again before broadcast, so a wallet switch after this
+        // probe cannot silently establish a new (possibly mainnet) baseline.
+        if (cancelState?.isCancelled?.()) throw new Error('Transaction stopped because Review mode or the workspace changed.')
+        const guardedTx = {
+          ...tx,
+          cancelState,
+          pendingTransactionSnapshot: {
+            workspace: transactionWorkspace,
+            workspaceOutputId,
+            account: tx && tx.from,
+            network: [verifiedNetwork.name, verifiedNetwork.id].filter(Boolean).join('/')
+          }
         }
-
         this.txRunner.rawRun(
-          tx,
+          guardedTx,
           (network, tx, gasEstimation, continueTxExecution, cancelCb) => { continueTxExecution() },
           (error, continueTxExecution, cancelCb) => { if (error) { reject(error) } else { continueTxExecution() } },
           (okCb, cancelCb) => { okCb() },
@@ -546,14 +743,68 @@ class Blockchain {
             }
           }
         )
-      })
+      }).catch(reject)
     })
   }
 
+  _bindReviewCancellation (previous) {
+    const read = this.transactionContextAPI?.getReviewContext
+    if (typeof read !== 'function') return previous
+    const fingerprint = state => JSON.stringify([state?.enabled, state?.provider, state?.workspace, state?.generation])
+    const initial = read()
+    if (initial?.enabled) throw new Error('Transaction blocked in Review mode. Use an editable copy or disable Review mode first.')
+    const approved = fingerprint(initial)
+    return {
+      isCancelled: () => {
+        try { return Boolean(previous?.isCancelled?.()) || fingerprint(read()) !== approved } catch (_) { return true }
+      }
+    }
+  }
+
   runTx (args, confirmationCb, continueCb, promptCb, cb) {
+    let transactionWorkspace
+    let workspaceOutputId
+    try {
+      transactionWorkspace = this.transactionContextAPI?.getReviewContext?.()?.workspace
+      workspaceOutputId = captureWorkspaceOutputId(transactionWorkspace)
+      if (!args.useCall) args.cancelState = this._bindReviewCancellation(args.cancelState)
+    } catch (error) { return cb(error, { preflightRejected: true, broadcastStarted: false, nothingSent: true }) }
     const self = this
+    let runnerEntered = false
+    // Catch only a stage's own synchronous preflight throw. Once it advances,
+    // exceptions belong to downstream stages/callbacks and must not be swallowed.
+    const preflightStage = task => (...values) => {
+      const next = values.pop()
+      let advanced = false
+      const advance = (...result) => {
+        if (advanced) return
+        advanced = true
+        return next(...result)
+      }
+      try { return task(...values, advance) } catch (error) {
+        if (advanced) throw error
+        return advance(error)
+      }
+    }
+    let transactionIsVM
+    let transactionWeb3
     waterfall([
+      function validateDeploymentCompatibility (next) {
+        if (args.to || args.useCall || !self.transactionContextAPI.validateDeploymentCompatibility) return next()
+        // This stage precedes initiatingTransaction and runner/wallet entry.
+        // Preserve that proof separately from the error string through both
+        // direct deployment and library-link callbacks.
+        const checked = error => error ? next(error, { compatibilityRejected: true, broadcastStarted: false, nothingSent: true }) : next()
+        try {
+          self.transactionContextAPI.validateDeploymentCompatibility(args.data, checked, args.cancelState, args.compatibilityApprovalExpiresAt)
+        } catch (error) {
+          checked(error)
+        }
+      },
       function getGasLimit (next) {
+        if (args.gasLimit !== undefined && args.gasLimit !== null) {
+          return next(null, args.gasLimit)
+        }
         if (self.transactionContextAPI.getGasLimit) {
           return self.transactionContextAPI.getGasLimit((err, gasLimit) => {
             next(err, gasLimit)
@@ -562,7 +813,9 @@ class Blockchain {
         next(null, 400000000)
       },
       function queryValue (gasLimit, next) {
-        if (args.value) {
+        // Zero is a meaningful recorded call value. A truthiness check would
+        // silently replace it with the current RunTab setting during replay.
+        if (args.value !== undefined && args.value !== null) {
           return next(null, args.value, gasLimit)
         }
         if (args.useCall || !self.transactionContextAPI.getValue) {
@@ -595,13 +848,16 @@ class Blockchain {
         if (self.transactionContextAPI.getExtendValue) {
           return self.transactionContextAPI.getExtendValue((err, res) => {
             next(err, address, value, gasLimit, res)
-          })
+          }, { explicitPayment: args.tokenId !== undefined && args.tokenId !== null && args.tokenValue !== undefined && args.tokenValue !== null })
         }
         next(null, address, value, gasLimit, {})
       },
       function runTransaction (fromAddress, value, gasLimit, extend, next) {
-        const tx = { to: args.to, data: args.data.dataHex, useCall: args.useCall, from: fromAddress, value: value, gasLimit: gasLimit, timestamp: args.data.timestamp }
-        const payLoad = { funAbi: args.data.funAbi, funArgs: args.data.funArgs, contractBytecode: args.data.contractBytecode, contractName: args.data.contractName, contractABI: args.data.contractABI, linkReferences: args.data.linkReferences }
+        const tx = { to: args.to, data: args.data.dataHex, useCall: args.useCall, from: fromAddress, value: value, gasLimit: gasLimit, timestamp: args.data.timestamp, cancelState: args.cancelState }
+        const payLoad = { compiler: args.data.compiler, funAbi: args.data.funAbi, funArgs: args.data.funArgs, rawCalldata: args.data.rawCalldata, rawConstructorArgs: args.data.rawConstructorArgs, contractBytecode: args.data.contractBytecode, contractName: args.data.contractName, contractABI: args.data.contractABI, linkReferences: args.data.linkReferences, recorderContextGeneration: args.data.recorderContextGeneration }
+        payLoad.creationSourceMap = args.data.creationSourceMap
+        payLoad.runtimeSourceMap = args.data.runtimeSourceMap
+        payLoad.deployedBytecode = args.data.deployedBytecode
         if (!tx.timestamp) tx.timestamp = Date.now()
 
         Object.assign(tx, extend)
@@ -610,6 +866,19 @@ class Blockchain {
         // Values inputs — `extend` was assigned above, so re-apply the args.
         if (args.tokenId !== undefined && args.tokenId !== null) tx.tokenId = args.tokenId
         if (args.tokenValue !== undefined && args.tokenValue !== null) tx.tokenValue = args.tokenValue
+        if (args.cancelState !== undefined && args.cancelState !== null) tx.cancelState = args.cancelState
+        // Replay and explicit callers may provide fee/TRC10 metadata that
+        // must take precedence over the mutable panel settings returned by
+        // getExtendValue(). Keep the same values in the payload so Recorder
+        // can reject late events from an old context.
+        // Preserve the approved estimate and its context through the original
+        // operation object used by the durable transaction-history listener.
+        for (const field of ['feeLimit', 'callValue', 'tokenId', 'tokenValue', 'userFeePercentage', 'originEnergyLimit', 'permissionId', 'cancelState', 'resourceEstimate', 'environmentFingerprint']) {
+          if (args[field] !== undefined && args[field] !== null) {
+            tx[field] = args[field]
+            payLoad[field] = args[field]
+          }
+        }
         const runtimeFacade = createRuntimeFacade({
           kind: 'tvm',
           environment: self.executionContext.isVM() ? 'vm' : 'injected',
@@ -626,81 +895,107 @@ class Blockchain {
           data: tx.data
         })
         if (!runtimeValidation.ok) return next(runtimeValidation.errors[0])
-        const networkName = self.networkStatus?.network?.name || self.networkStatus?.name || self.executionContext.getProvider()
-        // The snapshot label must discriminate TRON networks: name is 'TRON' for
-        // nile/shasta/main alike, only the id differs (WAL-NET-1). It captures
-        // what the UI displayed when the tx was initiated; txRunner compares it
-        // against the wallet's live network before building and broadcasting.
-        const snapshotNetworkLabel = self._networkSnapshotFresh === false
-          ? undefined // context just switched; the polled status is the OLD provider's
-          : (self.networkStatus?.network
-            ? [self.networkStatus.network.name, self.networkStatus.network.id].filter(Boolean).join('/')
-            : networkName)
-        tx.runtimeSummary = runtimeFacade.createTransactionSummary({
-          tokenId: tx.tokenId,
-          tokenValue: tx.tokenValue,
-          feeLimit: tx.feeLimit || tx.gasLimit,
-          callValue: tx.callValue || tx.value,
-          from: tx.from,
-          to: tx.to,
-          data: tx.data,
-          network: networkName
-        })
-        tx.pendingTransactionSnapshot = runtimeFacade.createTransactionSnapshot({
-          from: tx.from,
-          network: snapshotNetworkLabel
-        })
-        tx.funAbi = args.data.funAbi
-        tx.contractName = args.data.contractName
-        tx.contractABI = args.data.contractABI
-
-        const timestamp = tx.timestamp
-        self.event.trigger('initiatingTransaction', [timestamp, tx, payLoad])
-        self.txRunner.rawRun(tx, confirmationCb, continueCb, promptCb,
-          async (error, result) => {
-            if (error) {
-              // TRON runners surface on-chain reverts and wallet rejections as
-              // ERRORS (txRunnerWeb3 rejects on txn.result === 'FAILED'), so a
-              // silent return here starves every 'transactionExecuted' listener
-              // of the outcome: the recorder could never stamp record.failed on
-              // the injected path (reverted steps exported as live TronBox
-              // migration code) and the AI write path waited its full timeout.
-              // Announce the failure for transactions; calls keep the old
-              // no-event behavior (their listeners never handled errors).
-              if (!tx.useCall) {
-                self.event.trigger('transactionExecuted', [error, tx.from, tx.to, tx.data, tx.useCall, result, timestamp, payLoad])
-              }
-              return next(error)
-            }
-
-            const isVM = self.executionContext.isVM()
-            if (isVM && tx.useCall) {
-              try {
-                result.transactionHash = await self.web3().eth.getHashFromTagBySimulator(timestamp)
-              } catch (e) {
-                console.log('unable to retrieve back the "call" hash', e)
-              }
-            }
-            if (result) {
-              result.runtime = runtimeFacade.normalizeReceipt(result.receipt ? result.receipt : result)
-            }
-            const eventName = (tx.useCall ? 'callExecuted' : 'transactionExecuted')
-            self.event.trigger(eventName, [error, tx.from, tx.to, tx.data, tx.useCall, result, timestamp, payLoad])
-
-            if (error && (typeof (error) !== 'string')) {
-              if (error.message) error = error.message
-              else {
-                try { error = 'error: ' + JSON.stringify(error) } catch (e) { error = 'error: [unserializable]' }
-              }
-            }
-            next(error, result, tx)
+        const commitTransaction = (verifiedNetwork) => {
+          const networkName = (verifiedNetwork && verifiedNetwork.name) || self.networkStatus?.network?.name || self.networkStatus?.name || self.executionContext.getProvider()
+          // A restricted plugin transaction uses the fresh commit-time probe as
+          // its wallet snapshot baseline. The injected runner validates this
+          // again before both signing and broadcast, closing a network-switch
+          // race after the allowlist check.
+          const snapshotNetworkLabel = verifiedNetwork
+            ? [verifiedNetwork.name, verifiedNetwork.id].filter(Boolean).join('/')
+            : (self._networkSnapshotFresh === false
+              ? undefined // context just switched; the polled status is the OLD provider's
+              : (self.networkStatus?.network
+                ? [self.networkStatus.network.name, self.networkStatus.network.id].filter(Boolean).join('/')
+                : networkName))
+          tx.runtimeSummary = runtimeFacade.createTransactionSummary({
+            tokenId: tx.tokenId,
+            tokenValue: tx.tokenValue,
+            feeLimit: tx.feeLimit || tx.gasLimit,
+            callValue: tx.callValue || tx.value,
+            from: tx.from,
+            to: tx.to,
+            data: tx.data,
+            network: networkName
+          })
+          tx.pendingTransactionSnapshot = {
+            ...runtimeFacade.createTransactionSnapshot({ from: tx.from, network: snapshotNetworkLabel }),
+            workspace: transactionWorkspace,
+            workspaceOutputId
           }
-        )
+          tx.funAbi = args.data.funAbi
+          tx.funArgs = args.data.funArgs
+          tx.contractName = args.data.contractName
+          tx.contractABI = args.data.contractABI
+
+          // Completion belongs to the provider that actually submitted this
+          // operation, even if the user switches environments before receipt.
+          transactionIsVM = self.executionContext.isVM()
+          transactionWeb3 = self.web3()
+          let runnerCompleted = false
+          const timestamp = tx.timestamp
+          // Event listeners can be effectful too. From this point onward an
+          // exception is uncertain unless the runner provides its own proof.
+          runnerEntered = true
+          self.event.trigger('initiatingTransaction', [timestamp, tx, payLoad])
+          self.txRunner.rawRun(tx, confirmationCb, continueCb, promptCb,
+            async (error, result) => {
+              if (runnerCompleted) return
+              runnerCompleted = true
+              if (error) {
+                // TRON runners surface on-chain reverts and wallet rejections as
+                // ERRORS (txRunnerWeb3 rejects on txn.result === 'FAILED'), so a
+                // silent return here starves every 'transactionExecuted' listener
+                // of the outcome: the recorder could never stamp record.failed on
+                // the injected path (reverted steps exported as live TronBox
+                // migration code) and the AI write path waited its full timeout.
+                // Announce the failure for transactions; calls keep the old
+                // no-event behavior (their listeners never handled errors).
+                if (!tx.useCall) {
+                  self.event.trigger('transactionExecuted', [error, tx.from, tx.to, tx.data, tx.useCall, result, timestamp, payLoad, tx])
+                }
+                return next(error, result, tx)
+              }
+
+              if (transactionIsVM && tx.useCall) {
+                try {
+                  result.transactionHash = await transactionWeb3.eth.getHashFromTagBySimulator(timestamp)
+                } catch (e) {
+                  console.log('unable to retrieve back the "call" hash', e)
+                }
+              }
+              if (result) {
+                result.runtime = runtimeFacade.normalizeReceipt(result.receipt ? result.receipt : result)
+              }
+              const eventName = (tx.useCall ? 'callExecuted' : 'transactionExecuted')
+              self.event.trigger(eventName, [error, tx.from, tx.to, tx.data, tx.useCall, result, timestamp, payLoad, tx])
+
+              if (error && (typeof (error) !== 'string')) {
+                if (error.message) error = error.message
+                else {
+                  try { error = 'error: ' + JSON.stringify(error) } catch (e) { error = 'error: [unserializable]' }
+                }
+              }
+              next(error, result, tx)
+            }
+          )
+        }
+
+        guardPluginTransactionCommit(
+          args,
+          (callback) => self.executionContext.detectNetwork(callback),
+          commitTransaction
+        ).catch(next)
       }
-    ],
+    ].map(preflightStage),
     async (error, txResult, tx) => {
       if (error) {
-        return cb(error)
+        if (!runnerEntered && !args.useCall) {
+          // Preserve any contrary receipt/hash/prior-effect evidence. Existing
+          // strict consumers reject the proof if such evidence is present.
+          txResult = { ...(txResult && typeof txResult === 'object' ? txResult : {}), preflightRejected: true, broadcastStarted: false, nothingSent: true }
+        }
+        return cb(error, txResult, tx)
       }
 
       /*
@@ -711,24 +1006,26 @@ class Blockchain {
             {"result":"0x0000000000000000000000000000000000000000000000000000000000000000","transactionHash":"0x5236a76152054a8aad0c7135bcc151f03bccb773be88fbf4823184e47fc76247"}
       */
 
-      const isVM = this.executionContext.isVM()
       let execResult
       let returnValue = null
-      if (isVM) {
-        execResult = await this.web3().eth.getExecutionResultFromSimulator(txResult.transactionHash)
-        if (execResult) {
-          // if it's not the VM, we don't have return value. We only have the transaction, and it does not contain the return value.
-          returnValue = execResult ? execResult.returnValue : toBuffer(addHexPrefix(txResult.result) || '0x0000000000000000000000000000000000000000000000000000000000000000')
-          const vmError = txExecution.checkVMError(execResult, args.data.contractABI, args.data.contract)
-          if (vmError.error) {
-            return cb(vmError.message)
+      try {
+        if (transactionIsVM) {
+          execResult = await transactionWeb3.eth.getExecutionResultFromSimulator(txResult.transactionHash)
+          if (execResult) {
+            returnValue = execResult.returnValue
+            const vmError = txExecution.checkVMError(execResult, args.data.contractABI, args.data.contract)
+            if (vmError.error) error = vmError.message
           }
         }
+        if (!transactionIsVM && tx && tx.useCall) {
+          returnValue = toBuffer(addHexPrefix(txResult.result))
+        }
+      } catch (processingError) {
+        // Preserve a known receipt/hash and settle the caller; a rejected
+        // simulator lookup must not become an unhandled promise or a retry.
+        return cb(processingError, txResult, tx)
       }
-
-      if (!isVM && tx && tx.useCall) {
-        returnValue = toBuffer(addHexPrefix(txResult.result))
-      }
+      if (error) return cb(error, txResult, tx)
 
       let address = null
       if (txResult && txResult.receipt) {

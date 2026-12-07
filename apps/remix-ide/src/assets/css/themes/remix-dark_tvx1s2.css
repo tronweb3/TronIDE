@@ -33,6 +33,11 @@
     "Courier New", monospace;
   --ai-top-bg: #2a2c3f;
   --ai-title: #fff;
+  --ai-task-muted: #aeb1c6;
+  --ai-task-running: #90baff;
+  --ai-task-warning: #ffd077;
+  --ai-task-success: #67d99b;
+  --ai-task-danger: #ff909b;
   --ai-text: #a2a3bd;
   --ai-input: #35384C;
   --ai-input-text: #dfe1ea;
@@ -2394,7 +2399,7 @@ fieldset:disabled a.btn {
   box-shadow: 0 0 0 0.2rem rgba(67, 68, 84, 0.5);
 }
 .btn-outline-primary {
-  color: #007aa6;
+  color: #a3d8eb;
   border-color: #007aa6;
 }
 .btn-outline-primary:hover {
@@ -2424,7 +2429,7 @@ fieldset:disabled a.btn {
   box-shadow: 0 0 0 0.2rem rgba(0, 122, 166, 0.5);
 }
 .btn-outline-secondary {
-  color: #595c76;
+  color: #c2c6dc;
   border-color: #595c76;
 }
 .btn-outline-secondary:hover {

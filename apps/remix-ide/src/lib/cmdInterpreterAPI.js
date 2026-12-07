@@ -19,7 +19,7 @@
 
 'use strict'
 import { CompilerImports } from '@remix-project/core-plugin'
-var yo = require('yo-yo')
+const { html: yo, i18nText } = require('../../../../libs/remix-ui/i18n/dom')
 var async = require('async')
 var EventManager = require('../lib/events')
 
@@ -130,6 +130,7 @@ class CmdInterpreterAPI {
 
   execute (file, cb) {
     const self = this
+    const workspace = self._components.terminal._activeWorkspace
 
     function _execute (content, cb) {
       if (!content) {
@@ -138,7 +139,7 @@ class CmdInterpreterAPI {
         return
       }
 
-      self._components.terminal.commands.script(content)
+      self._components.terminal.commands.script.forWorkspace(workspace, content)
     }
 
     if (typeof file === 'undefined') {
@@ -170,7 +171,7 @@ class CmdInterpreterAPI {
     const self = this
     var help = yo`<div></div>`
     for (var k in self.commandHelp) {
-      help.appendChild(yo`<div>${k}: ${self.commandHelp[k]}</div>`)
+      help.appendChild(yo`<div>${k}: ${i18nText(self.commandHelp[k])}</div>`)
       help.appendChild(yo`<br>`)
     }
     self._components.terminal.commands.html(help)

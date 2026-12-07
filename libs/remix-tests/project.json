@@ -6,10 +6,7 @@
   "generators": {},
   "targets": {
     "lint": {
-      "executor": "@nrwl/linter:eslint",
-      "outputs": [
-        "{options.outputFile}"
-      ],
+      "executor": "@nx/eslint:lint",
       "options": {
         "lintFilePatterns": [
           "libs/remix-tests/**/*.{ts,tsx}"
@@ -18,7 +15,7 @@
       }
     },
     "build": {
-      "executor": "@nrwl/js:tsc",
+      "executor": "@nx/js:tsc",
       "outputs": [
         "{options.outputPath}"
       ],
@@ -26,7 +23,6 @@
         "outputPath": "build/libs/remix-tests",
         "tsConfig": "libs/remix-tests/tsconfig.lib.json",
         "packageJson": "libs/remix-tests/package.json",
-        "updateBuildableProjectDepsInPackageJson": false,
         "main": "libs/remix-tests/src/index.ts",
         "assets": [
           {
@@ -43,9 +39,10 @@
       }
     },
     "test": {
-      "executor": "@nrwl/jest:jest",
+      "executor": "@nx/jest:jest",
       "options": {
-        "jestConfig": "libs/remix-tests/jest.config.js"
+        "jestConfig": "libs/remix-tests/jest.config.js",
+        "passWithNoTests": false
       }
     }
   }

@@ -53,10 +53,19 @@ class DropdownLogic {
     this.runView.on('yulp', 'compilationFinished', (file, source, languageVersion, data) =>
       broadcastCompilationResult(file, source, languageVersion, data)
     )
+    this.runView.on('solidity', 'compilationFailed', () => this.invalidateCompilation())
+    this.runView.on('fileManager', 'noFileSelected', (context) => {
+      if (context?.reason !== 'navigation') this.invalidateCompilation()
+    })
+  }
+
+  invalidateCompilation () {
+    delete this.compilersArtefacts.__last
+    this.event.trigger('newlyCompiled', [false])
   }
 
   loadContractFromAddress (address, confirmCb, cb) {
-    if (/.(.abi)$/.exec(this.config.get('currentFile'))) {
+    if (/\.abi$/i.test(this.config.get('currentFile') || '')) {
       confirmCb(() => {
         var abi
         try {
@@ -81,13 +90,17 @@ class DropdownLogic {
     return contracts
   }
 
-  getSelectedContract (contractName, compilerAtributeName) {
+  getSelectedContract (contractName, compilerAtributeName, file) {
     if (!contractName) return null
 
     var compiler = this.compilersArtefacts[compilerAtributeName]
-    if (!compiler) return null
+    if (!compiler || compiler !== this.compilersArtefacts.__last) return null
 
-    var contract = compiler.getContract(contractName)
+    const matches = this.getCompiledContracts(compiler).filter(contract => contract.name === contractName && (!file || contract.file === file))
+    // A bare name is insufficient when multiple source files define it. Never
+    // let a UI selection or AI request deploy an arbitrary first artifact.
+    if (matches.length !== 1) return null
+    const contract = matches[0]
 
     return {
       name: contractName,

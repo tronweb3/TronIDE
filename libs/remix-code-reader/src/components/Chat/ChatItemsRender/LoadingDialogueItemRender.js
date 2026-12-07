@@ -14,19 +14,19 @@
  * limitations under the License.
  */
 
-import React from 'react';
-import {aiModelName} from '../../Chat/ChatSet';
+import React from 'react'
+import { formatAIModelName } from '../../../services/aiModelCatalog.js'
 
 const LoadingDialogueItemRender = ({ gptv }) => {
   return (
     <div className="other-dialogue-item loading-dialogue-item">
       <div
-        className={`avatar flex-center`}
+        className={'avatar flex-center'}
       >
-        <img src="assets/img/aiAssistant.png"/>
+        <img src="assets/img/aiAssistant.png" alt="" aria-hidden="true"/>
       </div>
       <div className="dialogue-wrapper">
-        {aiModelName[gptv]?<span>{aiModelName[gptv]}</span>:null}
+        {formatAIModelName(gptv) ? <span>{formatAIModelName(gptv)}</span> : null}
         <div className="dialogue">
           <div className="loader-wrapper">
             <span className="loader"></span>
@@ -34,7 +34,7 @@ const LoadingDialogueItemRender = ({ gptv }) => {
         </div>
       </div>
     </div>
-  );
-};
+  )
+}
 
-export default LoadingDialogueItemRender;
+export default React.memo(LoadingDialogueItemRender)

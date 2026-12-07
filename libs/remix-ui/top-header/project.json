@@ -6,11 +6,12 @@
   "generators": {},
   "targets": {
     "lint": {
-      "executor": "@nrwl/linter:eslint",
+      "executor": "@nx/eslint:lint",
       "options": {
-        "linter": "eslint",
-        "tsConfig": ["libs/remix-ui/top-header/tsconfig.lib.json"],
-        "exclude": ["**/node_modules/**", "!libs/remix-ui/top-header/**/*"]
+        "lintFilePatterns": [
+          "libs/remix-ui/top-header/**/*.{js,jsx,ts,tsx}"
+        ],
+        "eslintConfig": "libs/remix-ui/top-header/.eslintrc"
       }
     }
   }

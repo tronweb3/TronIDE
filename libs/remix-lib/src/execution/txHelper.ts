@@ -23,8 +23,8 @@ import { addressToHex, tConvertAddresses, tConvertTypes } from '../util'
 
 export function makeFullTypeDefinition (typeDef) {
   if (typeDef && typeDef.type.indexOf('tuple') === 0 && typeDef.components) {
-    const innerTypes = typeDef.components.map((innerType) => { return this.makeFullTypeDefinition(innerType) })
-    return `tuple(${innerTypes.join(',')})${this.extractSize(typeDef.type)}`
+    const innerTypes = typeDef.components.map((innerType) => { return makeFullTypeDefinition(innerType) })
+    return `tuple(${innerTypes.join(',')})${extractSize(typeDef.type)}`
   }
   return typeDef.type
 }
@@ -81,6 +81,26 @@ const encodeArgs = (inputs = [], args) => {
   }
 }
 
+// Validate before AbiCoder can turn arbitrary non-empty strings into true.
+// Walk the ABI, so bool arrays and tuple members follow the same rule.
+export function normalizeBooleanArguments (inputs, values, prefix = '') {
+  if (values.length > inputs.length) throw new Error('Too many argument values.')
+  return inputs.map((input, index) => {
+    const path = prefix + (input.name || String(index))
+    const visit = (abi, value, name) => {
+      const array = /^(.*)\[[0-9]*\]$/.exec(abi.type)
+      if (array && Array.isArray(value)) return value.map((item, i) => visit({ ...abi, type: array[1] }, item, `${name}[${i}]`))
+      if (abi.type === 'tuple' && Array.isArray(value)) return normalizeBooleanArguments(abi.components || [], value, name + '.')
+      if (abi.type !== 'bool') return value
+      const token = typeof value === 'string' ? value.trim().toLowerCase() : value
+      if (token === true || token === 1 || ['true', '1', 'yes', 'on'].includes(token)) return true
+      if (token === false || token === 0 || ['false', '0', 'no', 'off'].includes(token)) return false
+      throw new Error(`Invalid bool value for "${name}". Enter true or false.`)
+    }
+    return visit(input, values[index], path)
+  })
+}
+
 export function encodeParams (funABI, args) {
   const types = []
   const providedCount = Array.isArray(args) ? args.length : 0
@@ -88,16 +108,6 @@ export function encodeParams (funABI, args) {
   if (funABI.inputs && funABI.inputs.length) {
     for (let i = 0; i < funABI.inputs.length; i++) {
       const type = funABI.inputs[i].type
-      // Normalize bool args case-insensitively: the ABI coder treats ANY
-      // non-empty string as `true`, so without this "False"/"FALSE"/"0"/"no"
-      // would silently encode true (a wrong-but-successful tx). Recognised
-      // falsy/truthy tokens are mapped explicitly; anything unrecognised is
-      // left for the coder as before.
-      if (type === 'bool' && typeof args[i] === 'string') {
-        const token = args[i].trim().toLowerCase()
-        if (token === 'false' || token === '0' || token === 'no' || token === 'off' || token === '') args[i] = false
-        else if (token === 'true' || token === '1' || token === 'yes' || token === 'on') args[i] = true
-      }
       types.push(type.indexOf('tuple') === 0 ? tMakeFullTypeDefinition(funABI.inputs[i]) : type)
       if (args.length < types.length) {
         args.push('')
@@ -122,7 +132,8 @@ export function encodeParams (funABI, args) {
     }
   }
 
-  encodeArgs(funABI.inputs, args)
+  args = normalizeBooleanArguments(funABI.inputs || [], args)
+  encodeArgs(funABI.inputs || [], args)
   tConvertTypes(types)
 
   // NOTE: the caller will concatenate the bytecode and this
@@ -209,9 +220,9 @@ function extractSizeDimensions (type) {
 export function getFunction (abi, fnName) {
   for (let i = 0; i < abi.length; i++) {
     const fn = abi[i]
-    if (fn.type === 'function' && fnName === fn.name + '(' + fn.inputs.map((value) => {
+    if (fn.type === 'function' && fnName === fn.name + '(' + (fn.inputs || []).map((value) => {
       if (value.components) {
-        const fullType = this.makeFullTypeDefinition(value)
+        const fullType = makeFullTypeDefinition(value)
         return fullType.replace(/tuple/g, '') // return of makeFullTypeDefinition might contain `tuple`, need to remove it cause `methodIdentifier` (fnName) does not include `tuple` keyword
       } else {
         return value.type

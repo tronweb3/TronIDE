@@ -14,19 +14,19 @@
  * limitations under the License.
  */
 
-import {sampleSize} from "lodash";
+import { sampleSize } from 'lodash'
 
-export function getQueryString(name) {
-  var reg = new RegExp("(^|&)" + name + "=([^&]*)(&|$)", "i");
-  if(window.location.hash.split('?')[1]){
-      var r = window.location.hash.split('?')[1].match(reg);
-      if (r != null) return unescape(r[2]);
-      return null;
-  }else{
-      return null;
+export function getQueryString (name) {
+  var reg = new RegExp('(^|&)' + name + '=([^&]*)(&|$)', 'i')
+  if (window.location.hash.split('?')[1]) {
+    var r = window.location.hash.split('?')[1].match(reg)
+    if (r != null) return unescape(r[2])
+    return null
+  } else {
+    return null
   }
 }
 
-export function alpha(size = 12) {
-  return sampleSize('abcdefghijklmnopqrstufwxyzABCDEFGHIJKLMNOPQRSTUFWXYZ', size).join('');
+export function alpha (size = 12) {
+  return sampleSize('abcdefghijklmnopqrstufwxyzABCDEFGHIJKLMNOPQRSTUFWXYZ', size).join('')
 }

@@ -47,7 +47,7 @@ test.describe('VM log / return-data hex encoding (G-013)', () => {
     await instance.locator('[data-id="universalDappUiTitleExpander"]').click()
 
     // winnerName() is a view call returning bytes32 == proposals[0].name.
-    await instance.locator('button:has-text("winnerName")').click()
+    await instance.getByRole('button', { name: 'winnerName', exact: true }).click()
 
     const decoded = page.locator('*[data-id="treeViewDiv0"]')
     await expect(decoded).toContainText('bytes32', { timeout: 15_000 })

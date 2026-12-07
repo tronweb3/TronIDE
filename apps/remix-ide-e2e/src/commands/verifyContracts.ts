@@ -59,29 +59,9 @@ function verifyContracts (browser: NightwatchBrowser, compiledContractNames: str
       compileButton.click()
     })
     .pause(opts.wait)
-    .perform((done) => {
-      browser.waitUntil(function () {
-        return new Promise((resolve) => {
-          browser.execute(function () {
-            document.querySelector('#webpack-dev-server-client-overlay')?.remove()
-
-            const compileTab = document.querySelector('#compileTabView') as HTMLElement
-            if (compileTab && compileTab.children.length === 0) {
-              const recover = (compileTab as HTMLElement & { remixEnsureRendered?: () => void }).remixEnsureRendered
-              if (recover) recover()
-            }
-
-            const hasContracts = document.querySelectorAll('[data-id="compiledContracts"] option').length > 0
-            if (hasContracts) return true
-
-            const compileButton = document.querySelector('[data-id="compilerContainerCompileBtn"]') as HTMLButtonElement
-            if (compileButton && !compileButton.disabled) compileButton.click()
-            return false
-          }, [], (result) => resolve(Boolean(result && result.value)))
-        })
-      }, 60000, 1000).perform(() => done())
-    })
-    .waitForElementPresent('*[data-id="compiledContracts"] option', 1000)
+    // Compile once and observe the result. Repeated clicks while polling can
+    // restart compilation and hide the result we are waiting for.
+    .waitForElementPresent('*[data-id="compiledContracts"] option', 60000)
     .perform((done) => {
       if (opts.version) {
         browser
@@ -94,7 +74,7 @@ function verifyContracts (browser: NightwatchBrowser, compiledContractNames: str
           .click('*[data-id="treeViewDivtreeViewItemcompiler"]')
           .waitForElementVisible('*[data-id="treeViewLiversion"]')
           .assert.containsText('*[data-id="treeViewLiversion"]', `${opts.version}`)
-          .click('[data-id="workspacesModalDialog-modal-footer-ok-react"]')
+          .click('[data-id="solidityCompilerModalDialog-modal-footer-ok-react"]')
           .perform(() => {
             done()
             callback()

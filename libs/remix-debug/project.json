@@ -6,10 +6,7 @@
   "generators": {},
   "targets": {
     "lint": {
-      "executor": "@nrwl/linter:eslint",
-      "outputs": [
-        "{options.outputFile}"
-      ],
+      "executor": "@nx/eslint:lint",
       "options": {
         "lintFilePatterns": [
           "libs/remix-debug/**/*.{ts,tsx}"
@@ -18,7 +15,7 @@
       }
     },
     "test": {
-      "executor": "@nrwl/workspace:run-commands",
+      "executor": "nx:run-commands",
       "options": {
         "commands": [
           "./../../node_modules/.bin/npm-run-all test"
@@ -27,7 +24,7 @@
       }
     },
     "build": {
-      "executor": "@nrwl/js:tsc",
+      "executor": "@nx/js:tsc",
       "options": {
         "outputPath": "build/libs/remix-debug",
         "tsConfig": "libs/remix-debug/tsconfig.lib.json",

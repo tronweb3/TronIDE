@@ -24,7 +24,7 @@ ace.define("ace/theme/remixDark",["require","exports","module","ace/lib/dom"], f
   exports.cssClass = "ace-remixDark";
   exports.cssText = ".ace-remixDark .ace_gutter {\
   background: #2a2c3f;\
-  color: #8789a1;\
+  color: #a2a4bd;\
   border-right: 1px solid #282828;\
   }\
   .ace-remixDark .ace_gutter-cell.ace_warning {\

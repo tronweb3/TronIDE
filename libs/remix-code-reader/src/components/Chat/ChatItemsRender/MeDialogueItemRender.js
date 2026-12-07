@@ -14,19 +14,20 @@
  * limitations under the License.
  */
 
-import React from 'react';
-import classNames from "classnames";
+import { I18nText } from '../../../../../remix-ui/i18n/react'
+import React from 'react'
+import classNames from 'classnames'
 
 const MeDialogueItemRender = ({ text, error, chatKey }) => {
-  const itemClass = classNames("me-dialogue-item", {
-    "error-item": error === "1",
-  });
+  const itemClass = classNames('me-dialogue-item', {
+    'error-item': error === '1'
+  })
   return (
     <div className={itemClass} key={chatKey}>
       <div className="dialogue">{text}</div>
-      <div className="avatar">ME</div>
+      <div className="avatar"><I18nText message={'ME'} /></div>
     </div>
-  );
-};
+  )
+}
 
-export default MeDialogueItemRender;
+export default React.memo(MeDialogueItemRender)

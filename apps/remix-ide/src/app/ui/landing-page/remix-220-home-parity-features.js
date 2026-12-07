@@ -68,7 +68,7 @@ const REMIX_220_HOME_PARITY_FEATURES = {
       title: 'GitHub/account boundaries',
       baseline: ['Public import available', 'Token private read/write available', 'OAuth deferred until backend'],
       status: 'required',
-      dataIds: ['headerGithubConnect', 'headerWalletConnect', 'landingGithubTokenPanel', 'landingGithubTokenConnect', 'landingGithubTokenImport', 'landingGithubTokenCommit', 'landingGithubTokenChecklist', 'landingRecipeTronLink', 'landingWorkspaceHealthPanel', 'landingCookbookPanel']
+      dataIds: ['headerGithubConnect', 'headerWalletConnect', 'landingGithubTokenPanel', 'landingGithubTokenConnect', 'landingGithubTokenImport', 'landingGithubTokenCommit', 'landingGithubSafetyHint', 'landingRecipeTronLink', 'landingWorkspaceHealthPanel', 'landingCookbookPanel']
     }
   ]
 }

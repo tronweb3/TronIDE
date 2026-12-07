@@ -23,17 +23,39 @@ import * as WS from 'ws' // eslint-disable-line
 import * as utils from '../utils'
 import * as chokidar from 'chokidar'
 import * as fs from 'fs-extra'
+import { randomBytes, createHash } from 'crypto'
 import * as isbinaryfile from 'isbinaryfile'
+import { atomicWriteFile } from '../atomic-write'
+import { recoverInterruptedStages, isStagingPath } from '../staging-recovery'
+
+// Serialize daemon writes across connections. The compare and synchronous
+// write below run in one queued turn; no ordinary set can overtake the check.
+const fileWrites = new Map<string, Promise<any>>()
+let writesStopping = false
+export async function stopFileWrites (): Promise<void> {
+  writesStopping = true
+  await Promise.all(Array.from(fileWrites.values(), pending => pending.catch(() => {})))
+}
+function queueFileWrite<T> (path: string, operation: () => T | Promise<T>): Promise<T> {
+  if (writesStopping) return Promise.reject(new Error('The local helper is stopping; the file was not saved.'))
+  const previous = fileWrites.get(path) || Promise.resolve()
+  const next = previous.catch(() => {}).then(operation)
+  fileWrites.set(path, next)
+  const clear = () => { if (fileWrites.get(path) === next) fileWrites.delete(path) }
+  next.then(clear, clear)
+  return next
+}
 
 export class RemixdClient extends PluginClient {
   methods: Array<string>
   trackDownStreamUpdate: TrackDownStreamUpdate = {}
   websocket: WS
   currentSharedFolder: string
+  private mutationToken = randomBytes(16).toString('hex')
 
   constructor (private readOnly = false) {
     super()
-    this.methods = ['folderIsReadOnly', 'resolveDirectory', 'get', 'exists', 'isFile', 'set', 'rename', 'remove', 'isDirectory', 'list', 'createDir', 'canDeactivate']
+    this.methods = ['folderIsReadOnly', 'getSharedFolderIdentity', 'getMutationContext', 'setIfUnchanged', 'resolveDirectory', 'get', 'exists', 'isFile', 'set', 'rename', 'remove', 'isDirectory', 'list', 'createDir', 'canDeactivate']
   }
 
   setWebSocket (websocket: WS): void {
@@ -41,7 +63,12 @@ export class RemixdClient extends PluginClient {
   }
 
   sharedFolder (currentSharedFolder: string): void {
-    this.currentSharedFolder = currentSharedFolder
+    // Validate and canonicalize the root once so list/watch operations cannot
+    // bypass the path and symlink boundary enforced by absolutePath.
+    this.currentSharedFolder = utils.absolutePath('./', currentSharedFolder)
+    const recovery = recoverInterruptedStages(this.currentSharedFolder)
+    if (recovery.retained) console.warn(`[WARN] ${recovery.retained} interrupted save record(s) retained for manual recovery. Inspect the private .env.tronide-write-* files in the shared folder before removing them. No content was replayed.`)
+    this.mutationToken = randomBytes(16).toString('hex')
     if (this.isLoaded) this.emit('rootFolderChanged')
   }
 
@@ -68,30 +95,23 @@ export class RemixdClient extends PluginClient {
     return this.readOnly
   }
 
-  get (args: SharedFolderArgs): Promise<FileContent> {
-    try {
-      return new Promise((resolve, reject) => {
-        const path = utils.absolutePath(args.path, this.currentSharedFolder)
+  getSharedFolderIdentity (): string {
+    const root = fs.realpathSync(this.currentSharedFolder)
+    const stat = fs.statSync(root)
+    // Stable across helper restarts, but not a replacement directory at the
+    // same path. Do not expose the user's absolute path to the web UI.
+    return createHash('sha256').update(JSON.stringify([root, stat.dev, stat.ino])).digest('hex')
+  }
 
-        if (!fs.existsSync(path)) {
-          return reject(new Error('File not found ' + path))
-        }
-        if (!isRealPath(path)) return
-        isbinaryfile(path, (error: Error, isBinary: boolean) => {
-          if (error) console.log(error)
-          if (isBinary) {
-            resolve({ content: '<binary content not displayed>', readonly: true })
-          } else {
-            fs.readFile(path, 'utf8', (error: Error, data: string) => {
-              if (error) console.log(error)
-              resolve({ content: data, readonly: false })
-            })
-          }
-        })
-      })
-    } catch (error) {
-      throw new Error(error)
-    }
+  async get (args: SharedFolderArgs): Promise<FileContent> {
+    const path = utils.absolutePath(args.path, this.currentSharedFolder)
+    if (!fs.existsSync(path)) throw new Error('File not found ' + path)
+    if (!isRealPath(path)) throw new Error('Symbolic links are not allowed in the shared folder.')
+    const isBinary = await new Promise<boolean>((resolve, reject) => {
+      isbinaryfile(path, (error: Error, binary: boolean) => error ? reject(error) : resolve(binary))
+    })
+    if (isBinary) return { content: '<binary content not displayed>', readonly: true }
+    return { content: await fs.readFile(path, 'utf8'), readonly: false }
   }
 
   exists (args: SharedFolderArgs): boolean {
@@ -104,65 +124,78 @@ export class RemixdClient extends PluginClient {
     }
   }
 
-  set (args: SharedFolderArgs) {
-    try {
-      return new Promise((resolve, reject) => {
-        if (this.readOnly) return reject(new Error('Cannot write file: read-only mode selected'))
-        const path = utils.absolutePath(args.path, this.currentSharedFolder)
-        const exists = fs.existsSync(path)
-
-        if (exists && !isRealPath(path)) return reject(new Error(''))
-        if (args.content === 'undefined') { // no !!!!!
-          console.log('trying to write "undefined" ! stopping.')
-          return reject(new Error('trying to write "undefined" ! stopping.'))
-        }
-        this.trackDownStreamUpdate[path] = path
-        if (!exists && args.path.indexOf('/') !== -1) {
-          // the last element is the filename and we should remove it
-          this.createDir({ path: args.path.substr(0, args.path.lastIndexOf('/')) })
-        }
-        try {
-          fs.writeFile(path, args.content, 'utf8', (error: Error) => {
-            if (error) {
-              console.log(error)
-              return reject(error)
-            }
-            resolve(true)
-          })
-        } catch (e) {
-          return reject(e)
-        }
-        if (!exists) {
-          this.emit('fileAdded', args.path)
-        } else {
-          this.emit('fileChanged', args.path)
-        }
-      })
-    } catch (error) {
-      throw new Error(error)
+  async set (args: SharedFolderArgs): Promise<boolean> {
+    if (this.readOnly) throw new Error('Cannot write file: read-only mode selected')
+    const path = utils.absolutePath(args.path, this.currentSharedFolder)
+    const root = this.currentSharedFolder
+    const token = this.mutationToken
+    const assertTarget = () => {
+      if (token !== this.mutationToken || root !== this.currentSharedFolder || utils.absolutePath(args.path, root) !== path) throw new Error('The shared folder changed before the write.')
+      if (args.expectedRoot && args.expectedRoot !== this.getSharedFolderIdentity()) throw new Error('The shared folder changed before the write.')
     }
+    return queueFileWrite(path, async () => {
+      assertTarget()
+      const exists = fs.existsSync(path)
+
+      if (exists && !isRealPath(path)) throw new Error('Symbolic links are not allowed in the shared folder.')
+      if (args.content === 'undefined') throw new Error('trying to write "undefined" ! stopping.')
+      if (!exists && args.path.indexOf('/') !== -1) {
+        // Create and validate the parent before writing the new leaf. The old
+        // implementation only checked the leaf when it already existed, which
+        // allowed writes through a symlinked parent directory.
+        await this.createDir({ path: args.path.substr(0, args.path.lastIndexOf('/')) })
+      }
+      assertTarget()
+      atomicWriteFile(path, args.content, assertTarget, root)
+      this.trackDownStreamUpdate[path] = path
+      if (!exists) this.emit('fileAdded', args.path)
+      else this.emit('fileChanged', args.path)
+      return true
+    })
   }
 
-  createDir (args: SharedFolderArgs) {
-    try {
-      return new Promise((resolve, reject) => {
-        if (this.readOnly) return reject(new Error('Cannot create folder: read-only mode selected'))
-        const paths = args.path.split('/').filter(value => value)
-        if (paths.length && paths[0] === '') paths.shift()
-        let currentCheck = ''
-        paths.forEach((value) => {
-          currentCheck = currentCheck ? currentCheck + '/' + value : value
-          const path = utils.absolutePath(currentCheck, this.currentSharedFolder)
-          if (!fs.existsSync(path)) {
-            fs.mkdirp(path)
-            this.emit('folderAdded', currentCheck)
-          }
-        })
-        resolve(true)
-      })
-    } catch (error) {
-      throw new Error(error)
+  getMutationContext (): string {
+    return this.mutationToken
+  }
+
+  async setIfUnchanged (args: { path: string, content: string, expectedContent: string, mutationToken: string, expectedRoot?: string }): Promise<boolean> {
+    if (this.readOnly) throw new Error('Cannot write file: read-only mode selected')
+    if (!args || typeof args.content !== 'string' || typeof args.expectedContent !== 'string') throw new Error('Invalid format content')
+    const path = utils.absolutePath(args.path, this.currentSharedFolder)
+    return queueFileWrite(path, () => {
+      if (args.mutationToken !== this.mutationToken || (args.expectedRoot && args.expectedRoot !== this.getSharedFolderIdentity())) return false
+      // Revalidate the path after queued work, then compare the real saved
+      // bytes, never a browser cache. Existing files only; no silent creation.
+      if (utils.absolutePath(args.path, this.currentSharedFolder) !== path || !fs.existsSync(path)) return false
+      if (!isRealPath(path) || !fs.statSync(path).isFile()) throw new Error('Symbolic links are not allowed in the shared folder.')
+      if (fs.readFileSync(path, 'utf8') !== args.expectedContent) return false
+      const saved = atomicWriteFile(path, args.content, () => {
+        if (args.mutationToken !== this.mutationToken || (args.expectedRoot && args.expectedRoot !== this.getSharedFolderIdentity())) return false
+        return utils.absolutePath(args.path, this.currentSharedFolder) === path && fs.existsSync(path) && fs.readFileSync(path, 'utf8') === args.expectedContent
+      }, this.currentSharedFolder)
+      if (!saved) return false
+      this.trackDownStreamUpdate[path] = path
+      if (this.isLoaded) this.emit('fileChanged', args.path)
+      return true
+    })
+  }
+
+  async createDir (args: SharedFolderArgs): Promise<boolean> {
+    if (this.readOnly) throw new Error('Cannot create folder: read-only mode selected')
+    const paths = args.path.split('/').filter(value => value)
+    if (paths.length && paths[0] === '') paths.shift()
+    let currentCheck = ''
+    for (const value of paths) {
+      currentCheck = currentCheck ? currentCheck + '/' + value : value
+      const path = utils.absolutePath(currentCheck, this.currentSharedFolder)
+      if (!fs.existsSync(path)) {
+        await fs.mkdirp(path)
+        this.emit('folderAdded', currentCheck)
+      } else if (!isRealPath(path)) {
+        throw new Error('Symbolic links are not allowed in the shared folder.')
+      }
     }
+    return true
   }
 
   rename (args: SharedFolderArgs): Promise<boolean> {
@@ -176,7 +209,7 @@ export class RemixdClient extends PluginClient {
         }
         const newpath = utils.absolutePath(args.newPath, this.currentSharedFolder)
 
-        if (!isRealPath(oldpath)) return
+        if (!isRealPath(oldpath)) return reject(new Error('Symbolic links are not allowed in the shared folder.'))
         fs.move(oldpath, newpath, (error: Error) => {
           if (error) {
             console.log(error)
@@ -198,7 +231,7 @@ export class RemixdClient extends PluginClient {
         const path = utils.absolutePath(args.path, this.currentSharedFolder)
 
         if (!fs.existsSync(path)) return reject(new Error('File not found ' + path))
-        if (!isRealPath(path)) return
+        if (!isRealPath(path)) return reject(new Error('Symbolic links are not allowed in the shared folder.'))
         // Saving the content of the item{folder} before removing it
         const ls = []
         try {
@@ -265,7 +298,7 @@ export class RemixdClient extends PluginClient {
     const absPath = utils.absolutePath('./', path)
 
     if (!isRealPath(absPath)) return
-    const watcher = chokidar.watch(path, { depth: 0, ignorePermissionErrors: true })
+    const watcher = chokidar.watch(path, { depth: 0, ignorePermissionErrors: true, ignored: isStagingPath })
     console.log('setup notifications for ' + path)
     /* we can't listen on created file / folder
     watcher.on('add', (f, stat) => {

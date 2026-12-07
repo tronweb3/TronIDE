@@ -1,5 +1,5 @@
 import { test, expect, Page } from '@playwright/test'
-import { dismissWelcomeModal } from './helpers'
+import { gotoHome, readSavedFile } from './helpers'
 
 // read_file offset/limit paging: a large file (>20k chars) truncates on the
 // default read (with a note), but offset/limit reaches the tail the default
@@ -9,14 +9,9 @@ import { dismissWelcomeModal } from './helpers'
 const GW = 'https://tron-pw-gateway.mock'
 const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' }
 
-async function openHome (page: Page) {
-  await page.goto('/')
-  await dismissWelcomeModal(page)
-  await page.locator('[data-id="landingWorkspaceStatus"]').waitFor({ timeout: 30_000 })
-}
 async function setKeyAndGateway (page: Page) {
-  await page.locator('[data-id="aiApiKeyInput"]').fill('sk-gw-shortkey-123')
   await page.locator('[data-id="aiBaseUrlInput"]').fill(GW)
+  await page.locator('[data-id="aiApiKeyInput"]').fill('sk-gw-shortkey-123')
 }
 async function ask (page: Page, q: string) {
   await page.locator('.textarea-wrapper textarea').fill(q)
@@ -38,11 +33,19 @@ function mockToolSequence (page: Page, tools: Array<{ name: string, input: any }
     const tool = tools[calls]
     calls++
     if (tool) {
-      return route.fulfill({ status: 200, headers: cors, contentType: 'application/json',
-        body: JSON.stringify({ ...common, content: [{ type: 'tool_use', id: 'tu' + calls, name: tool.name, input: tool.input }], stop_reason: 'tool_use' }) })
+      return route.fulfill({
+        status: 200,
+        headers: cors,
+        contentType: 'application/json',
+        body: JSON.stringify({ ...common, content: [{ type: 'tool_use', id: 'tu' + calls, name: tool.name, input: tool.input }], stop_reason: 'tool_use' })
+      })
     }
-    return route.fulfill({ status: 200, headers: cors, contentType: 'application/json',
-      body: JSON.stringify({ ...common, content: [{ type: 'text', text: finalText }], stop_reason: 'end_turn' }) })
+    return route.fulfill({
+      status: 200,
+      headers: cors,
+      contentType: 'application/json',
+      body: JSON.stringify({ ...common, content: [{ type: 'text', text: finalText }], stop_reason: 'end_turn' })
+    })
   }).then(() => cap)
 }
 
@@ -57,30 +60,32 @@ test.describe('AI read_file paging', () => {
     const bigContent = lines.join('\n')
 
     const cap = await mockToolSequence(page, [
-      { name: 'create_file', input: { path: FILE, content: bigContent } },
       { name: 'read_file', input: { path: FILE, offset: 595, limit: 5 } },
       { name: 'read_file', input: { path: FILE } }
     ], 'PAGING-DONE')
 
-    await openHome(page)
+    await gotoHome(page)
+    // This case tests read paging, not model write capability. Prepare the
+    // file through the real upload UI: unverified models correctly cannot
+    // execute create_file, so a mocked write must not be a hidden prerequisite.
+    await page.locator('[data-id="fileExplorerFileUpload"]').setInputFiles({
+      name: FILE, mimeType: 'text/plain', buffer: Buffer.from(bigContent)
+    })
+    await expect.poll(() => readSavedFile(page, FILE)).toBe(bigContent)
     await setKeyAndGateway(page)
-    await ask(page, 'Make a big file, read its tail, then read it plainly.')
-
-    const createModal = page.locator('.ant-modal-confirm').filter({ hasText: `AI wants to create ${FILE}` })
-    await expect(createModal).toBeVisible({ timeout: 30_000 })
-    await createModal.locator('.ant-btn-primary').click()
+    await ask(page, 'Strictly read-only: use read_file to read the tail of bigfile.txt, then read it plainly.')
 
     await expect(page.getByText('PAGING-DONE').first()).toBeVisible({ timeout: 30_000 })
 
-    // results: [create, paged read (595-599), default read]
+    // results: [paged read (595-599), default read]
     // paged read: header + the exact tail lines, and NOT the head
-    expect(cap.results[1]).toMatch(/\[bigfile\.txt lines 595-599 of 600\]/)
-    expect(cap.results[1]).toContain('LINE-0595')
-    expect(cap.results[1]).toContain('LINE-0599')
-    expect(cap.results[1]).not.toContain('LINE-0001')
+    expect(cap.results[0]).toMatch(/\[bigfile\.txt lines 595-599 of 600\]/)
+    expect(cap.results[0]).toContain('LINE-0595')
+    expect(cap.results[0]).toContain('LINE-0599')
+    expect(cap.results[0]).not.toContain('LINE-0001')
     // default read: truncated with a page hint, shows the head, NOT the tail
-    expect(cap.results[2]).toContain('LINE-0001')
-    expect(cap.results[2]).toMatch(/truncated at 20000 chars.*600 lines.*offset\/limit/)
-    expect(cap.results[2]).not.toContain('LINE-0595')
+    expect(cap.results[1]).toContain('LINE-0001')
+    expect(cap.results[1]).toMatch(/truncated at 20000 chars.*600 lines.*offset\/limit/)
+    expect(cap.results[1]).not.toContain('LINE-0595')
   })
 })

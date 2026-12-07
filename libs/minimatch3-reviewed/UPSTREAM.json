@@ -1,0 +1,29 @@
+{
+  "folder": "minimatch3-reviewed",
+  "upstream": {
+    "name": "minimatch",
+    "version": "3.1.4",
+    "tarball": "https://registry.npmjs.org/minimatch/-/minimatch-3.1.4.tgz",
+    "integrity": "sha512-twmL+S8+7yIsE9wsqgzU3E8/LumN3M3QELrBZ20OdmQ9jB2JvW5oZtBEmft84k/Gs5CG9mqtWc6Y9vW+JEzGxw==",
+    "gitHead": "1a2e084af579731af66c221214e3ca8222c9bf23"
+  },
+  "changedRuntime": [
+    "minimatch.js"
+  ],
+  "disposition": "not_affected",
+  "files": {
+    "LICENSE": "4ec3d4c66cd87f5c8d8ad911b10f99bf27cb00cdfcff82621956e379186b016b",
+    "README.md": "82806ed27170e33f2e453616618c5e5875e6a9968737045abd676f62a7148b18",
+    "package.json": "d5dcf3e992731f61d3816d1e326fb200327110c25e0f96e8d456891f6d89ff6e",
+    "minimatch.js": "5931bf0a1ccbb3d3949df1f496b596f1eb288d575d4226aecb89545002addf34"
+  },
+  "advisoryReviews": [
+    {
+      "id": 1244623,
+      "url": "https://github.com/advisories/GHSA-g3hv-75wg-m249",
+      "title": "minimatch has potential denial of service via globparts amplification",
+      "severity": "moderate",
+      "vulnerable_versions": ">=7.0.0 <11.0.1"
+    }
+  ]
+}

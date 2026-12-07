@@ -22,6 +22,12 @@ import { execution } from '@remix-project/remix-lib'
 import Web3 from 'web3'
 import { compilationInterface } from './types'
 
+// Solidity names are only unique inside their source unit. Keep that identity
+// through deployment and test selection, including aliased imports.
+export function contractIdentity (filename: string, name: string): string {
+  return `${filename}:${name}`
+}
+
 /**
  * @dev Deploy all contracts from compilation result
  * @param compileResult compilation result
@@ -33,6 +39,7 @@ import { compilationInterface } from './types'
 export function deployAll (compileResult: compilationInterface, web3: Web3, withDoubleGas: boolean, callback) {
   const compiledObject = {}
   const contracts = {}
+  const nameCounts = new Map<string, number>()
   let accounts: string[] = []
 
   async.waterfall([
@@ -49,30 +56,30 @@ export function deployAll (compileResult: compilationInterface, web3: Web3, with
 
           const className = contractName
           const filename = contractFile
+          const identity = contractIdentity(filename, className)
+          nameCounts.set(className, (nameCounts.get(className) || 0) + 1)
 
           const abi = contract.abi
           const code = contract.evm.bytecode.object
 
-          compiledObject[className] = {}
-          compiledObject[className].abi = abi
-          compiledObject[className].code = code
-          compiledObject[className].filename = filename
-          compiledObject[className].className = className
-          compiledObject[className].raw = contract
+          compiledObject[identity] = { abi, code, filename, className, raw: contract }
 
           if (contractFile.endsWith('_test.sol')) {
-            compiledObject[className].isTest = true
+            compiledObject[identity].isTest = true
           }
         }
       }
       next()
     },
     function determineContractsToDeploy (next) {
-      const contractsToDeploy: string[] = ['Assert']
+      const assertionLibrary = ['remix_tests.sol', 'tests.sol']
+        .map(filename => contractIdentity(filename, 'Assert'))
+        .find(identity => compiledObject[identity])
+      const contractsToDeploy: string[] = assertionLibrary ? [assertionLibrary] : []
       const allContracts = Object.keys(compiledObject)
 
       for (const contractName of allContracts) {
-        if (contractName === 'Assert') {
+        if (contractName === assertionLibrary) {
           continue
         }
         if (compiledObject[contractName].isTest) {
@@ -93,10 +100,16 @@ export function deployAll (compileResult: compilationInterface, web3: Web3, with
             contractObject.options.address = receipt.contractAddress
             contractObject.options.from = accounts[0]
             contractObject.options.gas = 5000 * 1000
-            compiledObject[contractName].deployedAddress = receipt.contractAddress
-
-            contracts[contractName] = contractObject
-            contracts[contractName].filename = filename
+            // Linked libraries already carry their qualified ABI/bytecode from
+            // txFormat. They must not overwrite a test with the same short name.
+            if (contractName) {
+              const artifact = compiledObject[contractName]
+              artifact.deployedAddress = receipt.contractAddress
+              contractObject.filename = filename
+              contracts[contractName] = contractObject
+              // Preserve the public deployAll shorthand only when unambiguous.
+              if (nameCounts.get(artifact.className) === 1) contracts[artifact.className] = contractObject
+            }
 
             callback(null, { receipt: { contractAddress: receipt.contractAddress } }) // TODO this will only work with JavaScriptV VM
           }).on('error', function (err) {
@@ -118,16 +131,16 @@ export function deployAll (compileResult: compilationInterface, web3: Web3, with
         const encodeDataStepCallback = (msg) => { console.dir(msg) }
 
         const encodeDataDeployLibraryCallback = (libData, callback) => {
-          const abi = compiledObject[libData.data.contractName].abi
-          const code = compiledObject[libData.data.contractName].code
+          const abi = libData.data.contractABI
+          const code = libData.data.dataHex
           const libraryObject = new web3.eth.Contract(abi)
           const deployObject = libraryObject.deploy({ arguments: [], data: '0x' + code })
-          deployRunner(deployObject, libraryObject, libData.data.contractName, contract.filename, callback)
+          deployRunner(deployObject, libraryObject, null, null, callback)
         }
 
         const funAbi = null // no need to set the abi for encoding the constructor
         const params = '' // we suppose that the test contract does not have any param in the constructor
-        execution.txFormat.encodeConstructorCallAndDeployLibraries(contractName, contract.raw, compileResult, params, funAbi, encodeDataFinalCallback, encodeDataStepCallback, encodeDataDeployLibraryCallback)
+        execution.txFormat.encodeConstructorCallAndDeployLibraries(contract.className, contract.raw, compileResult, params, funAbi, encodeDataFinalCallback, encodeDataStepCallback, encodeDataDeployLibraryCallback)
       }, function (err) {
         if (err) return next(err)
         next(null, contracts)

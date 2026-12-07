@@ -1,0 +1,33 @@
+{
+  "name": "tronide-v240-zk-research",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Educational real Groth16 proof and TRON verifier template; not production authentication",
+  "scripts": {
+    "setup:demo": "node scripts/setup.mjs",
+    "build": "node scripts/compile.mjs",
+    "test": "node tests/verify.mjs",
+    "probe:nile": "node scripts/probe-nile.mjs",
+    "probe:precompiles": "node scripts/probe-precompiles.mjs"
+  },
+  "dependencies": {
+    "circomlib": "2.0.5",
+    "circomlibjs": "0.1.7",
+    "snarkjs": "0.7.6"
+  },
+  "devDependencies": {
+    "@tvmjs/common": "1.0.0",
+    "@tvmjs/util": "1.0.0",
+    "@tvmjs/vm": "1.0.0",
+    "ethers": "6.17.0",
+    "solc": "0.8.37"
+  },
+  "overrides": {
+    "follow-redirects": "1.16.2",
+    "tmp": "0.2.7",
+    "underscore": "1.13.8",
+    "ws": "8.23.0",
+    "brace-expansion": "2.1.7"
+  }
+}

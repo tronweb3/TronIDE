@@ -29,6 +29,8 @@ export interface RuntimeTransactionInput {
 export interface RuntimeTransactionSnapshot {
   account?: string
   network?: string
+  accountAtProbeStart?: string
+  accountChangedDuringProbe?: boolean
 }
 
 export interface RuntimeTransactionSummary {
@@ -75,6 +77,24 @@ export interface RuntimeTraceStrategy {
   source: 'primary' | 'fallback' | 'unsupported'
   label: string
 }
+
+const TRON_RECEIPT_FAILURE_RESULTS = new Set([
+  'FAILED',
+  'REVERT',
+  'BAD_JUMP_DESTINATION',
+  'OUT_OF_MEMORY',
+  'PRECOMPILED_CONTRACT',
+  'STACK_TOO_SMALL',
+  'STACK_TOO_LARGE',
+  'ILLEGAL_OPERATION',
+  'STACK_OVERFLOW',
+  'OUT_OF_ENERGY',
+  'OUT_OF_TIME',
+  'JVM_STACK_OVER_FLOW',
+  'UNKNOWN',
+  'TRANSFER_FAILED',
+  'INVALID_CODE'
+])
 
 export interface RuntimeFacade {
   readonly context: RuntimeContext
@@ -161,7 +181,9 @@ export class DefaultRuntimeFacade implements RuntimeFacade {
     // Account is read synchronously from the injected provider, so a snapshot account that no
     // longer matches the current one — whether it changed OR vanished (disconnect/lock during the
     // pending signature) — must abort the broadcast. Fail closed on the fund-critical signal.
-    if (snapshot.account && snapshot.account !== current.account) {
+    if (current.accountChangedDuringProbe || (snapshot.account && current.accountAtProbeStart && snapshot.account !== current.accountAtProbeStart)) {
+      errors.push(WALLET_ERROR_MESSAGES[WALLET_ERROR_CODES.WALLET_ACCOUNT_CHANGED])
+    } else if (snapshot.account && snapshot.account !== current.account) {
       errors.push(WALLET_ERROR_MESSAGES[WALLET_ERROR_CODES.WALLET_ACCOUNT_CHANGED])
     }
 
@@ -177,10 +199,11 @@ export class DefaultRuntimeFacade implements RuntimeFacade {
   normalizeReceipt (receipt: RuntimeReceiptLike): NormalizedRuntimeReceipt {
     const transactionHash = String(receipt.transactionHash || receipt.txID || receipt.tx || '')
     const result = String(receipt.receipt?.result || receipt.result || receipt.status || '').toUpperCase()
-    const status = result === 'SUCCESS' || receipt.status === true
-      ? 'success'
-      : result === 'FAILED' || result === 'REVERT' || receipt.status === false
-        ? 'failure'
+    const failed = String(receipt.result).toUpperCase() === 'FAILED' || TRON_RECEIPT_FAILURE_RESULTS.has(result) || receipt.status === false || result === '0X0'
+    const status = failed
+      ? 'failure'
+      : result === 'SUCCESS' || receipt.status === true || result === '0X1'
+        ? 'success'
         : 'unknown'
 
     return {

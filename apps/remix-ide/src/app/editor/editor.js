@@ -29,6 +29,8 @@ const ace = require('brace')
 const globalRegistry = require('../../global/registry')
 const SourceHighlighters = require('./SourceHighlighters')
 const addTooltip = require('../ui/tooltip')
+const { uiMessage } = require('../../../../../libs/remix-ui/i18n/runtime')
+const { bindAttribute } = require('../../../../../libs/remix-ui/i18n/dom')
 
 const Range = ace.acequire('ace/range').Range
 require('brace/ext/language_tools')
@@ -77,7 +79,8 @@ const profile = {
   name: 'editor',
   description: 'service - editor',
   version: packageJson.version,
-  methods: ['highlight', 'discardHighlight', 'discardHighlightAt', 'clearAnnotations', 'addAnnotation']
+  methods: ['highlight', 'discardHighlight', 'discardHighlightAt', 'clearAnnotations', 'addAnnotation', 'getBreakpoints'],
+  events: ['breakpointAdded', 'breakpointCleared', 'contentChanged', 'requiringToSaveCurrentfile', 'sessionSwitched']
 }
 
 class Editor extends Plugin {
@@ -102,8 +105,11 @@ class Editor extends Plugin {
     // Init
     this.event = new EventManager()
     this.sessions = {}
+    this.unsavedSessions = new Set()
     this.sourceAnnotationsPerFile = []
     this.readOnlySessions = {}
+    this.workspaceReviewMode = false
+    this._reviewModeGeneration = 0
     this.previousInput = ''
     this.saveTimeout = null
     this.sourceHighlighters = new SourceHighlighters()
@@ -131,6 +137,7 @@ class Editor extends Plugin {
     // Editor Setup
     const el = yo`<div id="input" data-id="editorInput"></div>`
     this.editor = ace.edit(el)
+    this._labelInput()
 
     ace.acequire('ace/ext/language_tools')
 
@@ -202,6 +209,7 @@ class Editor extends Plugin {
     // to Ace's selection + the clipboard so right-click Copy/Cut/Paste works.
     this._setupEditorContextMenu(el)
     this.render = () => el
+    require('../../lib/workspace-storage/editor-protection').bindEditorStorageProtection(this, window.tronideWorkspaceStorage)
 
     // AI-backed completer. Only active for .sol files; pulls the current
     // vendor/model/key from the AI panel, then asks the LLM for a FIM-style
@@ -212,7 +220,7 @@ class Editor extends Plugin {
     const flowCompleter = {
       getCompletions: (editor, session, pos, prefix, callback) => {
         const path = this.currentSession
-        if (!path || !/\.sol$/.test(path)) {
+        if (!path || !/\.sol$/i.test(path)) {
           callback(null, [])
           return
         }
@@ -231,7 +239,7 @@ class Editor extends Plugin {
             const after = doc.slice(idx, idx + MAX)
             // The AI panel holds the key and runs the completion; only text
             // comes back (returns '' when no key / panel never opened).
-            const suggestion = await this.call('aiPanel', 'aiComplete', { prefix: before, suffix: after, maxTokens: 64 })
+            const suggestion = await this.call('aiPanel', 'aiComplete', { prefix: before, suffix: after, maxTokens: 64, source: { file: path, content: doc, automatic: true } })
             if (seq !== this._aiCompleteSeq) return
             const text = (suggestion || '').trim()
             if (!text) { callback(null, []); return }
@@ -290,16 +298,27 @@ class Editor extends Plugin {
 
     // Do setup on initialisation here
     this.editor.on('changeSession', () => {
+      this._labelInput()
       this._onChange()
       this.triggerEvent('sessionSwitched', [])
       this.scheduleLint()
-      this.editor.getSession().on('change', () => {
-        this._onChange()
-        this.sourceHighlighters.discardAllHighlights()
-        this.triggerEvent('contentChanged', [])
-        this.scheduleLint()
-      })
     })
+    // Ace forwards changes from the active session and detaches that forwarding
+    // when tabs switch. Register once, not once on every return to the same tab.
+    this.editor.on('change', () => {
+      this._onChange()
+      this.sourceHighlighters.discardAllHighlights()
+      this.triggerEvent('contentChanged', [])
+      this.scheduleLint()
+    })
+  }
+
+  _labelInput () {
+    const input = this.editor.textInput.getElement()
+    bindAttribute(input, 'aria-label', this.currentSession
+      ? uiMessage('Code editor: {file}', { file: this.currentSession })
+      : 'Code editor')
+    input.setAttribute('aria-multiline', 'true')
   }
 
   // Debounced in-editor Solidity lint: parse the current .sol on idle and
@@ -312,7 +331,7 @@ class Editor extends Plugin {
 
   async _runLint () {
     const path = this.currentSession
-    if (!path || !/\.sol$/.test(path)) return
+    if (!path || !/\.sol$/i.test(path)) return
     const session = this.sessions[path]
     if (!session) return
     const content = session.getValue()
@@ -381,7 +400,7 @@ class Editor extends Plugin {
       return
     }
     const input = this.get(currentFile)
-    if (!input) {
+    if (typeof input !== 'string') {
       return
     }
     // if there's no change, don't do anything
@@ -389,6 +408,7 @@ class Editor extends Plugin {
       return
     }
     this.previousInput = input
+    this.unsavedSessions.add(currentFile)
 
     // fire storage update
     // NOTE: save at most once per 5 seconds
@@ -400,11 +420,21 @@ class Editor extends Plugin {
     }, 5000)
   }
 
-  _switchSession (path) {
+  _switchSession (path, options) {
     this.currentSession = path
     this.editor.setSession(this.sessions[this.currentSession])
-    this.editor.setReadOnly(this.readOnlySessions[this.currentSession])
-    this.editor.focus()
+    this.resize(Boolean(this._deps.config.get('settings/text-wrap')))
+    this.editor.setReadOnly(Boolean(this.storagePaused) || this.workspaceReviewMode || Boolean(this.readOnlySessions[this.currentSession]))
+    if (options?.focus !== false) this.editor.focus()
+  }
+
+  setWorkspaceReviewMode (enabled) {
+    if (this.workspaceReviewMode !== (enabled === true)) {
+      this._reviewModeGeneration++
+      this._aiCompleteSeq = (this._aiCompleteSeq || 0) + 1
+    }
+    this.workspaceReviewMode = enabled === true
+    this.editor.setReadOnly(Boolean(this.storagePaused) || this.workspaceReviewMode || Boolean(this.readOnlySessions[this.currentSession]))
   }
 
   /**
@@ -431,6 +461,12 @@ class Editor extends Plugin {
     s.setUndoManager(new ace.UndoManager())
     s.setTabSize(4)
     s.setUseSoftTabs(true)
+    // Ace stores lines without their separators. Preserve the loaded bytes
+    // until a real edit or an explicit newline-mode change takes ownership.
+    s.$tronideSource = { text: content, value: s.getValue() }
+    const clearSource = () => { s.$tronideSource = null }
+    s.on('change', clearSource)
+    s.doc.on('changeNewLineMode', clearSource)
     return s
   }
 
@@ -458,6 +494,12 @@ class Editor extends Plugin {
    */
   setBreakpoint (row, className) {
     this.editor.session.setBreakpoint(row, className)
+  }
+
+  getBreakpoints () {
+    return Object.entries(this.sessions).flatMap(([fileName, session]) => Object.keys(session.getBreakpoints())
+      .filter(row => session.getBreakpoints()[row])
+      .map(row => ({ fileName, row: Number(row) })))
   }
 
   /**
@@ -538,7 +580,11 @@ class Editor extends Plugin {
       menu.setAttribute('data-id', 'editorContextMenu')
       menu.setAttribute('role', 'menu')
       menu.tabIndex = -1
-      menu.style.cssText = 'position:fixed; z-index:10050; min-width:150px; padding:4px 0; background:var(--light,#fff); color:var(--text,#212529); border:1px solid var(--secondary,#ced4da); border-radius:4px; box-shadow:0 2px 10px rgba(0,0,0,.3); font-size:13px; user-select:none; outline:none;'
+      // The menu is attached directly to <body>, where the legacy --text
+      // variable is not defined by any built-in theme. Its dark fallback then
+      // rendered dark-on-dark in Dark/Black/Cyborg. --ai-title is defined by
+      // every theme and has AA contrast against that theme's --light surface.
+      menu.style.cssText = 'position:fixed; z-index:10050; min-width:150px; padding:4px 0; background:var(--light,#fff); color:var(--ai-title,#212529); border:1px solid var(--secondary,#ced4da); border-radius:4px; box-shadow:0 2px 10px rgba(0,0,0,.3); font-size:13px; user-select:none; outline:none;'
       items.forEach((it) => {
         if (it.sep) {
           const s = document.createElement('div')
@@ -550,13 +596,16 @@ class Editor extends Plugin {
         row.setAttribute('data-id', 'editorContextMenu' + it.label.replace(/\s/g, ''))
         row.setAttribute('role', 'menuitem')
         row.textContent = it.label
-        row.style.cssText = 'padding:5px 14px; white-space:nowrap; outline:none; cursor:' + (it.enabled ? 'pointer' : 'default') + '; opacity:' + (it.enabled ? '1' : '.45') + ';'
+        row.style.cssText = 'padding:5px 14px; white-space:nowrap; outline:none; cursor:' + (it.enabled ? 'pointer' : 'default') + '; opacity:' + (it.enabled ? '1' : '.82') + ';'
         if (it.enabled) {
           // focusable via the roving ArrowUp/Down handler (not the Tab order);
           // focus shares the hover highlight as its visible indicator
           row.tabIndex = -1
           row.setAttribute('data-enabled', 'true')
-          const highlight = () => { row.style.background = 'var(--secondary,#e9ecef)' }
+          // A low-opacity tint preserves contrast across every built-in theme;
+          // some themes use --secondary as a mid-tone with insufficient text
+          // contrast when it is used as the entire hover surface.
+          const highlight = () => { row.style.background = 'color-mix(in srgb, currentColor 8%, transparent)' }
           const unhighlight = () => { row.style.background = 'transparent' }
           row.addEventListener('mouseenter', highlight)
           row.addEventListener('mouseleave', unhighlight)
@@ -603,60 +652,100 @@ class Editor extends Plugin {
     })
   }
 
-  _writeClipboard (text) {
-    if (!text) return
-    // Fallback: Ace fills the clipboard on its own 'copy' event.
-    const execCommandFallback = () => {
-      try { this.editor.focus(); document.execCommand('copy') } catch (e) { /* give up silently */ }
-    }
+  async _writeClipboard (text) {
+    if (!text) return false
     try {
       if (navigator.clipboard && navigator.clipboard.writeText) {
-        // writeText rejects ASYNCHRONOUSLY on permission/focus loss — a bare
-        // try/catch would miss it and skip the intended fallback
-        navigator.clipboard.writeText(text).catch(execCommandFallback)
-        return
+        await navigator.clipboard.writeText(text)
+        return true
       }
-    } catch (e) { /* fall through to the Ace/execCommand path */ }
-    execCommandFallback()
+    } catch (e) { /* try the legacy clipboard API with the captured text */ }
+    const input = document.createElement('textarea')
+    input.value = text
+    input.style.cssText = 'position:fixed;left:-10000px;top:0;'
+    const focused = document.activeElement
+    document.body.appendChild(input)
+    try {
+      input.select()
+      return document.execCommand('copy') === true
+    } catch (e) {
+      return false
+    } finally {
+      input.remove()
+      if (focused && focused.isConnected && typeof focused.focus === 'function') focused.focus()
+    }
   }
 
-  _editorCopy () {
-    this._writeClipboard(this.editor.getSelectedText())
-    this.editor.focus()
+  async _editorCopy () {
+    const session = this.editor.getSession()
+    if (!await this._writeClipboard(this.editor.getSelectedText())) {
+      addTooltip(uiMessage('Copy failed. Select the text and copy it manually.'))
+    }
+    if (session === this.editor.getSession()) this.editor.focus()
   }
 
-  _editorCut () {
+  async _editorCut () {
     if (this.editor.getReadOnly && this.editor.getReadOnly()) return
     const text = this.editor.getSelectedText()
     if (!text) return
-    this._writeClipboard(text)
-    this.editor.insert('') // remove the selection
+    const session = this.editor.getSession()
+    const content = session.getValue()
+    const selection = JSON.stringify(this.editor.getSelectionRange())
+    const reviewGeneration = this._reviewModeGeneration
+    if (!await this._writeClipboard(text)) {
+      addTooltip(uiMessage('Copy failed. Select the text and copy it manually.'))
+      return
+    }
+    // Permission prompts may resolve after an edit, selection or tab change.
+    // Never delete a newer selection on behalf of the old Cut command.
+    if (session !== this.editor.getSession() || content !== session.getValue() ||
+      selection !== JSON.stringify(this.editor.getSelectionRange()) ||
+      reviewGeneration !== this._reviewModeGeneration || this.editor.getReadOnly?.()) {
+      addTooltip(uiMessage('The editor changed. Nothing was cut.'))
+      return
+    }
+    this.editor.insert('')
     this.editor.focus()
   }
 
   async _editorPaste () {
     if (this.editor.getReadOnly && this.editor.getReadOnly()) return
+    const path = this.currentSession
+    const session = this.editor.getSession()
+    const content = session.getValue()
+    const selection = JSON.stringify(this.editor.getSelectionRange())
+    const reviewGeneration = this._reviewModeGeneration
     this.editor.focus()
     try {
       const text = await navigator.clipboard.readText()
+      // Like Cut, a pending clipboard read must not act on a newer selection
+      // or document after the user continues editing or switches context.
+      if (path !== this.currentSession || session !== this.editor.getSession() ||
+        content !== session.getValue() || selection !== JSON.stringify(this.editor.getSelectionRange()) ||
+        reviewGeneration !== this._reviewModeGeneration || this.workspaceReviewMode || this.editor.getReadOnly?.()) {
+        addTooltip(uiMessage('The editor changed. Nothing was pasted.'))
+        return
+      }
       if (text) this.editor.insert(text)
     } catch (e) {
       // Clipboard read blocked (permission/insecure context): leave the editor
       // focused so the user can still paste with Ctrl/Cmd+V.
+      addTooltip(uiMessage('Paste failed. Use Ctrl/Cmd+V to paste manually.'))
     }
   }
 
   /**
-   * Set the text in the current session, if any.
+   * Set text in an existing session without changing the active tab.
    * @param {string} text New text to be place.
    */
-  setText (text) {
-    if (!this.currentSession || !this.sessions[this.currentSession]) return
-    const session = this.sessions[this.currentSession]
-    const current = session.getValue()
+  setText (text, path = this.currentSession) {
+    if (!path || !this.sessions[path]) return
+    const session = this.sessions[path]
+    const current = this.get(path)
     // No-op save (editor already holds this content): leave the document and
     // its undo stack untouched, so a plain Ctrl+S doesn't churn history.
     if (current === text) return
+    if (this.workspaceReviewMode) throw new Error('Cannot change editor text while Review mode is enabled.')
     // Replace over the whole document instead of setValue: setValue resets the
     // session and wipes the undo stack, so a "Format code" became un-undoable.
     // A full-range replace is recorded as a single undoable edit (Ctrl+Z then
@@ -666,6 +755,7 @@ class Editor extends Plugin {
     const lastRow = session.getLength() - 1
     const fullRange = new Range(0, 0, lastRow, session.getLine(lastRow).length)
     session.replace(fullRange, text)
+    session.$tronideSource = { text, value: session.getValue() }
     try {
       if (selectionRange) session.selection.setRange(selectionRange)
       if (scrollTop !== null) session.setScrollTop(scrollTop)
@@ -678,6 +768,7 @@ class Editor extends Plugin {
    * @param {string} content Content of the document or update.
    */
   open (path, content) {
+    const options = arguments[2]
     /*
       we have the following cases:
        - URL prepended with "localhost"
@@ -688,10 +779,11 @@ class Editor extends Plugin {
       const session = this._createSession(content, this._getMode(path))
       this.sessions[path] = session
       this.readOnlySessions[path] = false
-    } else if (this.sessions[path].getValue() !== content) {
+    } else if (!this.unsavedSessions.has(path) && this.get(path) !== content) {
       this.sessions[path].setValue(content)
+      this.sessions[path].$tronideSource = { text: content, value: this.sessions[path].getValue() }
     }
-    this._switchSession(path)
+    this._switchSession(path, options)
   }
 
   /**
@@ -700,12 +792,13 @@ class Editor extends Plugin {
    * @param {string} content Content of the document or update.
    */
   openReadOnly (path, content) {
+    const options = arguments[2]
     if (!this.sessions[path]) {
       const session = this._createSession(content, this._getMode(path))
       this.sessions[path] = session
       this.readOnlySessions[path] = true
     }
-    this._switchSession(path)
+    this._switchSession(path, options)
   }
 
   /**
@@ -723,11 +816,11 @@ class Editor extends Plugin {
    * @return {String} content of the file referenced by @arg path
    */
   get (path) {
-    if (!path || this.currentSession === path) {
-      return this.editor.getValue()
-    } else if (this.sessions[path]) {
-      return this.sessions[path].getValue()
-    }
+    const session = !path || this.currentSession === path ? this.editor.getSession() : this.sessions[path]
+    if (!session) return
+    const value = session.getValue()
+    const source = session.$tronideSource
+    return source && typeof source.text === 'string' && source.value === value ? source.text : value
   }
 
   /**
@@ -746,10 +839,10 @@ class Editor extends Plugin {
    * The position of the cursor
    */
   getCursorPosition () {
-    return this.editor.session.doc.positionToIndex(
-      this.editor.getCursorPosition(),
-      0
-    )
+    const { row, column } = this.editor.getCursorPosition()
+    // Contextual source offsets must use the same separators as get(), not
+    // Ace's normalized newline mode. Stop splitting at the cursor's row.
+    return this.get().split(/(\r\n|\r|\n)/, row * 2).join('').length + column
   }
 
   /**
@@ -757,6 +850,7 @@ class Editor extends Plugin {
    */
   discardCurrentSession () {
     if (this.sessions[this.currentSession]) {
+      this.unsavedSessions.delete(this.currentSession)
       delete this.sessions[this.currentSession]
       this.currentSession = null
     }
@@ -767,6 +861,7 @@ class Editor extends Plugin {
    * @param {string} path
    */
   discard (path) {
+    this.unsavedSessions.delete(path)
     if (this.sessions[path]) delete this.sessions[path]
     if (this.currentSession === path) this.currentSession = null
   }
@@ -947,11 +1042,11 @@ class Editor extends Plugin {
   async aiExplainContract () {
     const file = this.current()
     const code = this.currentContent()
-    if (!code) { this._notify('Nothing to explain: the editor is empty.'); return }
+    if (!code) { this._notify(uiMessage('Nothing to explain: the editor is empty.')); return }
     try {
       await this.call('aiPanel', 'explainContract', { code, file })
     } catch (e) {
-      this._notify('Could not reach the AI panel: ' + (e && e.message))
+      this._notify(uiMessage('Could not reach the AI panel: {error}', { error: String(e && e.message) }))
     }
   }
 
@@ -966,44 +1061,66 @@ class Editor extends Plugin {
     const lineText = session.getLine(cursor.row) || ''
     const m = lineText.match(/^\s*\/\/\s?(.*)$/)
     if (!m || !m[1].trim()) {
-      this._notify('Place the cursor on a `// your request` comment line first.')
+      this._notify(uiMessage('Place the cursor on a `// your request` comment line first.'))
       return
     }
     const instruction = m[1].trim()
 
-    let hasKey
-    try {
-      hasKey = await this.call('aiPanel', 'hasAiKey')
-    } catch (e) {
-      this._notify('Could not reach the AI panel: ' + (e && e.message))
-      return
-    }
-    if (!hasKey) {
-      this._notify('Set an AI key in the AI panel to use inline `//` requests.')
-      return
-    }
-
     const doc = session.getValue()
-    const idx = session.doc.positionToIndex({ row: cursor.row + 1, column: 0 }, 0)
-    const MAX = 4000
-    const before = doc.slice(Math.max(0, idx - MAX), idx)
-    const after = doc.slice(idx, idx + MAX)
-    const prefix = `${before}\n// Task: ${instruction}\n`
-
+    const reviewGeneration = this._reviewModeGeneration
+    const sequence = this._aiInlineSequence = (this._aiInlineSequence || 0) + 1
+    let changed = false
+    const invalidate = () => { changed = true }
+    const staleMessage = 'The file or editor context changed. Your edits were kept; run the inline request again.'
+    const isCurrent = () => !changed && !this.editor.getReadOnly() && this._aiInlineSequence === sequence &&
+      this._reviewModeGeneration === reviewGeneration &&
+      this.currentSession === path && this.editor.getSession() === session && session.getValue() === doc
+    // Track edits, including an edit followed by Undo, from before the first
+    // await. A switch away and back also invalidates the insertion target.
+    session.on('change', invalidate)
+    this.editor.on('changeSession', invalidate)
     try {
-      // Key stays in the AI panel; only the generated text returns.
-      const result = await this.call('aiPanel', 'aiComplete', { prefix, suffix: after, maxTokens: 512 })
-      let text = (result || '').trim()
-      // Strip accidental markdown fences if the model added them.
-      text = text.replace(/^```[a-zA-Z]*\n?/, '').replace(/\n?```$/, '').trim()
-      if (!text) { this._notify('AI returned no code for that request.'); return }
-      // Insert at the end of the comment line so it works even when the comment
-      // is the last line of the file (no trailing newline to land on).
-      const commentEnd = { row: cursor.row, column: lineText.length }
-      session.insert(commentEnd, '\n' + text)
-    } catch (e) {
-      if (e && e.name === 'AbortError') return
-      this._notify('AI request failed: ' + (e && e.message))
+      let hasKey
+      try {
+        hasKey = await this.call('aiPanel', 'hasAiKey')
+      } catch (e) {
+        this._notify(uiMessage('Could not reach the AI panel: {error}', { error: String(e && e.message) }))
+        return
+      }
+      if (!isCurrent()) { this._notify(uiMessage(staleMessage)); return }
+      if (!hasKey) {
+        this._notify(uiMessage('Set an AI key in the AI panel to use inline `//` requests.'))
+        return
+      }
+
+      const idx = session.doc.positionToIndex({ row: cursor.row + 1, column: 0 }, 0)
+      const MAX = 4000
+      const before = doc.slice(Math.max(0, idx - MAX), idx)
+      const after = doc.slice(idx, idx + MAX)
+      const prefix = `${before}\n// Task: ${instruction}\n`
+
+      try {
+        // Key stays in the AI panel; only the generated text returns.
+        const result = await this.call('aiPanel', 'aiComplete', { prefix, suffix: after, maxTokens: 512, source: { file: path, content: doc } })
+        if (!isCurrent()) { this._notify(uiMessage(staleMessage)); return }
+        let text = (result || '').trim()
+        // Strip accidental markdown fences if the model added them.
+        text = text.replace(/^```[a-zA-Z]*\n?/, '').replace(/\n?```$/, '').trim()
+        if (!text) { this._notify(uiMessage('AI returned no code for that request.')); return }
+        // Insert at the end of the comment line so it works even when the comment
+        // is the last line of the file (no trailing newline to land on).
+        const commentEnd = { row: cursor.row, column: lineText.length }
+        session.insert(commentEnd, '\n' + text)
+      } catch (e) {
+        if (e && e.name === 'AbortError') {
+          if (!isCurrent()) this._notify(uiMessage(staleMessage))
+          return
+        }
+        this._notify(uiMessage('AI request failed: {error}', { error: String(e && e.message) }))
+      }
+    } finally {
+      session.off('change', invalidate)
+      this.editor.off('changeSession', invalidate)
     }
   }
 

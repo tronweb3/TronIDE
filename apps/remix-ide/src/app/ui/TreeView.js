@@ -18,7 +18,7 @@
  */
 
 'use strict'
-var yo = require('yo-yo')
+const { html: yo, i18nText } = require('../../../../../libs/remix-ui/i18n/dom')
 var csjs = require('csjs-inject')
 var css = csjs`
   .li_tv {
@@ -134,7 +134,7 @@ class TreeView {
       }
       li.appendChild(list)
       if (data.hasNext) {
-        list.appendChild(yo`<li><span class="w-100 text-primary ${css.cursor_pointer}" data-id="treeViewLoadMore" onclick="${() => self.loadMore(data.cursor)}">Load more</span></li>`)
+        list.appendChild(yo`<li><span class="w-100 text-primary ${css.cursor_pointer}" data-id="treeViewLoadMore" onclick="${() => self.loadMore(data.cursor)}">${i18nText('Load more')}</span></li>`)
       }
     } else {
       caret.style.visibility = 'hidden'

@@ -18,11 +18,12 @@ import { ViewPlugin } from '@remixproject/engine-web'
 import * as packageJson from '../../../../../package.json'
 import * as githubAuth from '../../lib/github-auth'
 
-const yo = require('yo-yo')
+const { html: yo, i18nText } = require('../../../../../libs/remix-ui/i18n/dom')
+const { helpTooltip } = require('../../../../../libs/remix-ui/helper-tooltip')
+const { uiMessage, isUiMessage } = require('../../../../../libs/remix-ui/i18n/runtime')
+const { uiError, uiErrorMessage } = require('../../../../../libs/remix-ui/i18n/messages')
 const csjs = require('csjs-inject')
-const modalDialogCustom = require('../ui/modal-dialog-custom')
-const { isStorageQuotaError } = require('../../lib/git-error-messages')
-const lastWorkspace = require('../../lib/last-workspace')
+const { normalizeGithubRemoteUrl, redactRemoteUrl } = require('../../lib/git-url-security')
 
 // Every dGitProvider call routes through isomorphic-git over BrowserFS. A wedged
 // op (a corrupt index, a stuck BrowserFS read) never settles, so the awaiting
@@ -39,6 +40,26 @@ const lastWorkspace = require('../../lib/last-workspace')
 const GIT_OP_TIMEOUT_MS = 60000
 const GIT_NETWORK_OP_TIMEOUT_MS = 300000
 const GIT_NETWORK_OPS = ['clone', 'fetchRemote', 'pullRemote', 'pushRemote']
+const GIT_AUTHOR_STORAGE_KEY = 'tronide.git.author'
+const { isGeneratedGitPath } = require('../../lib/git-review')
+const GIT_WORKSPACE_TIMEOUT_MESSAGE = 'Git could not read the active workspace yet. File Explorer may still be starting. Retry after it is ready.'
+
+function readGitAuthor () {
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(GIT_AUTHOR_STORAGE_KEY) || '{}')
+    return {
+      name: typeof parsed.name === 'string' ? parsed.name.slice(0, 100) : '',
+      email: typeof parsed.email === 'string' ? parsed.email.slice(0, 200) : ''
+    }
+  } catch (e) {
+    return { name: '', email: '' }
+  }
+}
+
+function githubAuthor () {
+  const login = String(githubAuth.getLogin() || '').trim()
+  return login ? { name: login, email: `${login}@users.noreply.github.com` } : { name: '', email: '' }
+}
 
 function withTimeout (promise, ms, label) {
   let timer
@@ -48,7 +69,12 @@ function withTimeout (promise, ms, label) {
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer))
 }
 
-const icon = 'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="%23888" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.4"/><circle cx="6" cy="18" r="2.4"/><circle cx="18" cy="8" r="2.4"/><path d="M6 8.4v7.2"/><path d="M18 10.4c0 3-2.4 4.2-5.4 4.2H9"/></svg>'
+function isWorkspaceIdentityTimeout (error) {
+  const message = String((error && error.message) || error || '')
+  return /workspaceidentity/i.test(message) && /timeout|timed out/i.test(message)
+}
+
+const icon = 'assets/img/git.svg'
 
 const profile = {
   name: 'gitPanel',
@@ -57,9 +83,11 @@ const profile = {
   events: [],
   icon,
   description: 'Local Git version control for the current workspace.',
-  // Keep the implementation registered while temporarily suppressing its UI entry.
+  // 'fileexplorer' groups the icon with the workspace tools; vertical-icons
+  // only has a fixed set of kind buckets (no 'git' section) and would throw
+  // on appendChild for an unknown kind.
   kind: 'fileexplorer',
-  location: 'hiddenPanel',
+  location: 'sidePanel',
   documentation: 'https://developers.tron.network/docs/tron-ide',
   version: packageJson.version
 }
@@ -69,6 +97,7 @@ const css = csjs`
     color: var(--text);
     padding: 0 16px 20px;
   }
+  .reviewButton { text-align: left; width: 100%; color: var(--text); background: none; border-top: 0; border-right: 0; border-bottom: 0; }
   .intro {
     border: 1px solid var(--light);
     border-left: 4px solid #C8302D;
@@ -125,11 +154,32 @@ const css = csjs`
     margin-bottom: 6px;
     font-size: 0.82rem;
   }
+  .fieldLabel {
+    display: block;
+    color: var(--text-info);
+    font-size: 0.76rem;
+    margin: 5px 0 3px;
+  }
+  .authorRow {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+    margin: 4px 0 8px;
+  }
   .btnRow {
     display: flex;
     gap: 6px;
     flex-wrap: wrap;
     margin-top: 4px;
+  }
+  .statusRow {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .statusRetry {
+    flex-shrink: 0;
   }
   .remoteUrl {
     font-family: monospace;
@@ -143,8 +193,26 @@ const css = csjs`
 export class GitPanelTab extends ViewPlugin {
   constructor () {
     super(profile)
+    const savedAuthor = readGitAuthor()
+    const suggestedAuthor = githubAuthor()
     this.el = null
     this._refreshGeneration = 0
+    this._refreshPromise = null
+    this._refreshQueued = false
+    this._githubConnectionListenerInstalled = false
+    this._onSidePanelFocusChanged = (name) => {
+      // File-manager events keep the open panel reactive, but a hidden panel
+      // can miss direct filesystem/plugin mutations. Git users expect a fresh
+      // worktree snapshot whenever they return to the view.
+      if (name === profile.name) this.refresh().catch((e) => console.error('[gitPanel] refresh failed:', e))
+    }
+    this._onGithubConnectionChanged = () => {
+      if (!this.state.authorName && !this.state.authorEmail) {
+        const suggested = githubAuthor()
+        Object.assign(this.state, { authorName: suggested.name, authorEmail: suggested.email })
+      }
+      this.update()
+    }
     this.state = {
       // Every rendered row/button is a snapshot of this exact workspace. Keep
       // it blank until refresh publishes an identity-checked snapshot so a
@@ -159,7 +227,11 @@ export class GitPanelTab extends ViewPlugin {
       unstaged: [],
       staged: [],
       log: [],
+      historyDepth: 12,
+      hasMoreHistory: false,
       status: '',
+      refreshRetry: false,
+      refreshNotice: false,
       loading: true,
       busy: false,
       remotes: [],
@@ -168,23 +240,24 @@ export class GitPanelTab extends ViewPlugin {
       // autosave fires fileSaved every few seconds), and yo-yo's morphdom
       // resets an uncontrolled TEXTAREA to the template's value on each
       // update — without this mirror the user's half-typed message is wiped.
-      commitMsg: ''
+      commitMsg: '',
+      authorName: savedAuthor.name || suggestedAuthor.name,
+      authorEmail: savedAuthor.email || suggestedAuthor.email
     }
   }
 
-  // True if the OAuth flow has a GitHub token in memory (lib/github-auth — never
-  // web storage). Push/Pull/private-clone need it; we only HINT the user toward
-  // the existing "Connect to GitHub" button rather than reimplementing auth here.
-  // After a full reload the token is gone, so this reads false until reconnect.
+  // True when this tab has an opaque BFF session. Push/Pull/private-clone need
+  // it; we only point users at the existing Connect GitHub flow rather than
+  // reimplementing authentication here.
   _hasGithubToken () {
-    try { return !!githubAuth.getToken() } catch (e) { return false }
+    try { return githubAuth.isConnected() } catch (e) { return false }
   }
 
   // The first remote's URL (origin if present), or '' if no remote configured.
   _remoteUrl () {
     if (!this.state.remotes.length) return ''
     const origin = this.state.remotes.find((r) => r.remote === 'origin')
-    return (origin || this.state.remotes[0]).url || ''
+    return redactRemoteUrl((origin || this.state.remotes[0]).url || '')
   }
 
   // Build a GitHub compare/PR URL for the current branch from an https/ssh
@@ -211,7 +284,7 @@ export class GitPanelTab extends ViewPlugin {
       await fn()
       return true
     } catch (e) {
-      this.setStatus(label + ' failed: ' + ((e && e.message) || e))
+      this.setStatus(uiMessage('{action} failed: {error}', { action: uiMessage(label), error: uiErrorMessage(e) }))
       return false
     } finally {
       this.state.busy = false
@@ -236,7 +309,7 @@ export class GitPanelTab extends ViewPlugin {
       return this.el
     } catch (e) {
       console.error('[gitPanel] render failed:', e)
-      this.el = yo`<div class="${css.container}">Git panel failed to render.</div>`
+      this.el = yo`<div class="${css.container}">${i18nText('Git panel failed to render.')}</div>`
       return this.el
     }
   }
@@ -244,6 +317,10 @@ export class GitPanelTab extends ViewPlugin {
   onActivation () {
     // never let panel bootstrapping reject the activation chain
     setTimeout(() => { this.refresh().catch((e) => console.error('[gitPanel] refresh failed:', e)) }, 0)
+    if (!this._githubConnectionListenerInstalled) {
+      window.addEventListener('tronideGithubConnectionChanged', this._onGithubConnectionChanged)
+      this._githubConnectionListenerInstalled = true
+    }
     // Keep the panel reactive: it was previously only refreshed on activation /
     // after a git op, so an edit saved while the panel was open never showed as
     // dirty, and a workspace switch (incl. a freshly cloned one) showed stale
@@ -252,6 +329,8 @@ export class GitPanelTab extends ViewPlugin {
       if (this._reactiveTimer) clearTimeout(this._reactiveTimer)
       this._reactiveTimer = setTimeout(() => { this.refresh().catch(() => {}) }, 500)
     }
+    this.off('sidePanel', 'focusChanged')
+    this.on('sidePanel', 'focusChanged', this._onSidePanelFocusChanged)
     this.on('fileManager', 'fileSaved', debouncedRefresh)
     // Direct provider overwrites (for example File Explorer upload-overwrite)
     // emit fileChanged -> currentFileChanged rather than fileSaved.
@@ -280,13 +359,26 @@ export class GitPanelTab extends ViewPlugin {
         unstaged: [],
         staged: [],
         log: [],
+        historyDepth: 12,
+        hasMoreHistory: false,
         remotes: [],
+        // Operation feedback belongs to the workspace where it was produced.
+        // Keeping it while the panel already renders another repository makes
+        // a stale failure look like a problem in the newly selected workspace.
+        status: '',
+        refreshRetry: false,
+        refreshNotice: false,
         loading: true,
         commitMsg: ''
       })
       this.update()
       debouncedRefresh()
     })
+  }
+
+  onDeactivation () {
+    this.off('sidePanel', 'focusChanged')
+    if (this._reactiveTimer) clearTimeout(this._reactiveTimer)
   }
 
   update () {
@@ -296,9 +388,43 @@ export class GitPanelTab extends ViewPlugin {
   setStatus (msg) {
     this.state.status = msg
     this.update()
+    // Feedback must be visible even after the user has scrolled through history.
+    const status = this.el && this.el.querySelector('[data-id="gitStatus"]')
+    if (status) status.scrollIntoView({ block: 'nearest' })
+  }
+
+  async loadMoreHistory () {
+    await this._runOp('Load more', async () => {
+      this.state.historyDepth += 12
+      await this.refresh()
+    })
   }
 
   async refresh () {
+    // Side-panel focus, file-manager events, and provider events can all land
+    // in the same tick. Serialise those reads instead of queueing several
+    // workspaceIdentity RPCs behind the engine's per-plugin timer. A request
+    // arriving during a refresh schedules one follow-up pass for the latest
+    // workspace without duplicating the in-flight calls.
+    if (this._refreshPromise) {
+      this._refreshQueued = true
+      return this._refreshPromise
+    }
+    this._refreshPromise = (async () => {
+      do {
+        this._refreshQueued = false
+        await this._refreshOnce()
+      } while (this._refreshQueued)
+    })()
+    try {
+      return await this._refreshPromise
+    } finally {
+      this._refreshPromise = null
+      this._refreshQueued = false
+    }
+  }
+
+  async _refreshOnce () {
     const generation = ++this._refreshGeneration
     let workspaceIdentity = ''
     try {
@@ -325,7 +451,9 @@ export class GitPanelTab extends ViewPlugin {
         })
         return
       }
-      const currentBranch = branch || ''
+      // status() may repair missing unborn HEAD metadata. Publish its new
+      // branch, not the empty identity read before that repair.
+      const currentBranch = branch || await this._git('currentbranch').catch(() => '') || ''
       const hasHead = await this._git('resolveref', { ref: 'HEAD' }).then((oid) => !!oid).catch(() => false)
       const localBranches = await this._git('branches').catch(() => [])
       const remotes = await this._git('listRemotes').catch(() => [])
@@ -354,7 +482,9 @@ export class GitPanelTab extends ViewPlugin {
         if (stage !== head) staged.push({ filepath, code: this._statusCode(head, stage) })
         if (workdir !== stage) unstaged.push({ filepath, code: this._statusCode(stage, workdir) })
       }
-      const log = await this._git('log', { depth: 12 }).catch(() => [])
+      const historyDepth = currentBranch === this.state.currentBranch ? this.state.historyDepth : 12
+      const history = hasHead ? await this._git('log', { depth: historyDepth + 1, expectedWorkspace: workspaceIdentity, expectedBranch: currentBranch }) : []
+      const log = history.slice(0, historyDepth)
       await this._publishRefresh(generation, workspaceIdentity, {
         initialized: true,
         currentBranch,
@@ -365,7 +495,9 @@ export class GitPanelTab extends ViewPlugin {
         remotes,
         unstaged,
         staged,
-        log
+        log,
+        historyDepth,
+        hasMoreHistory: history.length > historyDepth
       })
     } catch (e) {
       // A superseded refresh must not replace the status/state of the newer
@@ -373,7 +505,12 @@ export class GitPanelTab extends ViewPlugin {
       // mutation handlers remain bound to its workspace+branch identity.
       if (generation === this._refreshGeneration) {
         this.state.loading = false
-        this.setStatus('Git refresh failed: ' + ((e && e.message) || e))
+        const workspaceTimeout = isWorkspaceIdentityTimeout(e)
+        this.state.refreshRetry = workspaceTimeout
+        this.state.refreshNotice = true
+        this.setStatus(workspaceTimeout
+          ? uiMessage(GIT_WORKSPACE_TIMEOUT_MESSAGE)
+          : uiMessage('Git refresh failed: {error}', { error: uiErrorMessage(e) }))
       }
     }
   }
@@ -381,11 +518,39 @@ export class GitPanelTab extends ViewPlugin {
   async _publishRefresh (generation, workspaceIdentity, snapshot) {
     if (generation !== this._refreshGeneration) return false
     let liveWorkspace
-    try { liveWorkspace = await this._git('workspaceIdentity') } catch (e) { return false }
+    try {
+      liveWorkspace = await this._git('workspaceIdentity')
+    } catch (e) {
+      // A workspace switch supersedes this snapshot and should stay silent;
+      // otherwise surface the same actionable timeout fallback as the initial
+      // identity read instead of leaving the panel in an endless loading state.
+      if (generation !== this._refreshGeneration) return false
+      throw e
+    }
     if (generation !== this._refreshGeneration || liveWorkspace !== workspaceIdentity) return false
-    Object.assign(this.state, snapshot, { workspaceIdentity, loading: false })
+    const refreshFeedback = this.state.refreshNotice ? { status: '', refreshRetry: false, refreshNotice: false } : {}
+    Object.assign(this.state, snapshot, { workspaceIdentity, loading: false }, refreshFeedback)
     this.update()
     return true
+  }
+
+  retryRefresh () {
+    this.state.loading = true
+    this.state.refreshRetry = false
+    this.state.refreshNotice = true
+    this.state.status = uiMessage('Refreshing Git…')
+    this.update()
+    this.refresh().catch((e) => console.error('[gitPanel] refresh retry failed:', e))
+  }
+
+  renderStatus () {
+    const s = this.state
+    if (!s.status) return ''
+    return yo`
+      <div class="${css.muted} ${css.statusRow} mt-2" data-id="gitStatus" role="status" aria-live="polite">
+        <span>${isUiMessage(s.status) ? i18nText(s.status) : s.status}</span>
+        ${s.refreshRetry ? yo`<button class="btn btn-sm btn-link p-0 ${css.statusRetry}" data-id="gitRefreshRetry" type="button" title="${i18nText('Retry')}" onclick=${() => this.retryRefresh()}>${i18nText('Retry')}</button>` : ''}
+      </div>`
   }
 
   async _hasGit () {
@@ -416,11 +581,24 @@ export class GitPanelTab extends ViewPlugin {
       const current = await this._git('currentbranch', {})
       branch = (current && current.name) || (typeof current === 'string' ? current : '')
     } catch (e) { branch = '' }
-    return { workspace, branch }
+    let remotes = []
+    try { remotes = await this._git('listRemotes') || [] } catch (e) { remotes = [] }
+    const remote = remotes.find((entry) => entry && entry.remote === 'origin') || remotes[0]
+    return {
+      workspace,
+      branch,
+      remote: remote && remote.remote && remote.url
+        ? { name: remote.remote, url: redactRemoteUrl(remote.url) }
+        : null
+    }
   }
 
   _withGitContext (cmd, context) {
     return { ...cmd, expectedWorkspace: context.workspace, expectedBranch: context.branch }
+  }
+
+  _withGitRemoteContext (cmd, context) {
+    return { ...this._withGitContext(cmd, context), expectedRemote: context.remote }
   }
 
   _requireRenderedGitContext (context, action) {
@@ -429,7 +607,7 @@ export class GitPanelTab extends ViewPlugin {
       context.workspace === this.state.workspaceIdentity &&
       context.branch === renderedBranch) return true
 
-    this.setStatus(`Workspace or branch changed before ${action}. Git was refreshed; nothing was changed.`)
+    this.setStatus(uiMessage('Workspace or branch changed before {action}. Git was refreshed; nothing was changed.', { action: uiMessage(action) }))
     this.refresh().catch(() => {})
     return false
   }
@@ -440,11 +618,11 @@ export class GitPanelTab extends ViewPlugin {
       await this.call('fileManager', 'saveCurrentFileChecked')
       matrix = await this._git('status', {})
     } catch (e) {
-      this.setStatus('Could not verify that the working tree is clean. ' + action + ' cancelled; retry after refreshing Git.')
+      this.setStatus(uiMessage('Could not verify that the working tree is clean. {action} cancelled; retry after refreshing Git.', { action: uiMessage(action) }))
       return false
     }
     if (matrix.some((row) => this._isDirtyRow(row))) {
-      this.setStatus('Commit or discard all changes before ' + action.toLowerCase() + '. Staging alone does not protect changes during this operation.')
+      this.setStatus(uiMessage('Commit or discard all changes before {action}. Staging alone does not protect changes during this operation.', { action: uiMessage(action.toLowerCase()) }))
       return false
     }
     return true
@@ -460,115 +638,47 @@ export class GitPanelTab extends ViewPlugin {
   }
 
   async doInit () {
-    this.setStatus('Initializing repository…')
+    this.setStatus(uiMessage('Initializing repository…'))
     await this._runOp('Init', async () => {
       const context = await this._gitMutationContext().catch(() => null)
       if (!this._requireRenderedGitContext(context, 'initializing')) return
       await this._git('init', context ? this._withGitContext({}, context) : {})
-      this.setStatus('Repository initialized.')
+      this.setStatus(uiMessage('Repository initialized.'))
       await this.refresh()
     })
   }
 
-  async stage (filepath) {
-    await this._runOp('Stage', async () => {
-      try {
-        const context = await this._gitMutationContext()
-        if (!this._requireRenderedGitContext(context, 'staging')) return
-        // Ace saves on a debounce. Flush and verify the active buffer first so
-        // an immediate Stage click cannot put the previous on-disk version in
-        // the index and report a false success.
-        await this.call('fileManager', 'saveCurrentFileChecked')
-        const matrix = await this._git('status', {})
-        const row = matrix.find((entry) => entry[0] === filepath)
-        if (row) await this._stageStatusRow(row, context)
-      } finally {
-        // A raced file change or a failed index update may still have changed
-        // status. Never leave the panel showing the pre-click snapshot.
-        await this.refresh()
-      }
+  stage (filepath) { return this._reviewUI('stage', 'Stage', filepath) }
+  unstage (filepath) { return this._reviewUI('unstage', 'Unstage', filepath) }
+  stageAll () { return this._reviewUI('stageAll', 'Stage all') }
+  doCommit () { return this._reviewUI('doCommit', 'Commit') }
+
+  createBranch () { return this._reviewUI('createBranch', 'New branch') }
+
+  unstageAll () { return this._reviewUI('unstageAll', 'Unstage all') }
+
+  async _reviewUI (method, label, ...args) {
+    const opener = document.activeElement
+    const context = { workspace: this.state.workspaceIdentity, branch: this.state.currentBranch }
+    let review
+    const loaded = await this._runOp(label, async () => {
+      review = await withTimeout(import(/* webpackChunkName: "git-review-ui" */ './git-review-ui'), GIT_OP_TIMEOUT_MS, label)
     })
+    if (loaded && this._requireRenderedGitContext(context, 'opening Git details')) {
+      // Loading disables the opener and blurs it before the modal captures focus.
+      if (document.activeElement === document.body && opener?.isConnected && !opener.disabled) opener.focus()
+      return review[method].call(this, css, ...args)
+    }
   }
 
-  async unstage (filepath) {
-    await this._runOp('Unstage', async () => {
-      const context = await this._gitMutationContext()
-      if (!this._requireRenderedGitContext(context, 'unstaging')) return
-      // resetIndex puts the file's INDEX entry back to HEAD (removes it for a
-      // newly-added file) — real unstage semantics. `rm` (git.remove) would
-      // delete the index entry even for a tracked modified file, silently
-      // staging a DELETION that a later commit+push publishes. Do NOT swallow
-      // the error — a failed unstage that silently "refreshes" looks
-      // successful to the user; let it propagate so _runOp surfaces it.
-      await this._git('resetIndex', this._withGitContext({ filepath }, context))
-      await this.refresh()
-    })
-  }
-
-  async stageAll () {
-    await this._runOp('Stage all', async () => {
-      try {
-        const context = await this._gitMutationContext()
-        if (!this._requireRenderedGitContext(context, 'staging')) return
-        await this.call('fileManager', 'saveCurrentFileChecked')
-        // Use one LIVE matrix rather than cached rows: saves/deletes can land
-        // between a render and this click. Only workdir-vs-index changes belong
-        // in Stage all; clean and already-staged rows are left untouched.
-        const matrix = await this._git('status', {})
-        for (const row of matrix.filter((entry) => entry[2] !== entry[3])) {
-          await this._stageStatusRow(row, context)
-        }
-      } finally {
-        await this.refresh()
-      }
-    })
-  }
-
-  async doCommit () {
-    const box = this.el && this.el.querySelector('[data-id="gitCommitMessage"]')
-    const message = ((box && box.value) || this.state.commitMsg || '').trim()
-    if (!message) return this.setStatus('Enter a commit message first.')
-    await this._runOp('Commit', async () => {
-      const context = await this._gitMutationContext()
-      if (!this._requireRenderedGitContext(context, 'committing')) return
-      if (!this.state.staged.length) return this.setStatus('Stage at least one change before committing.')
-      // isomorphic-git requires an author; dGitProvider.getGitConfig supplies
-      // only fs+dir, so provide a sensible default here.
-      const sha = await this._git('commit', this._withGitContext({
-        message,
-        author: { name: 'TronIDE', email: 'tronide@localhost' }
-      }, context))
-      // Verify a commit object was actually created before reporting success.
-      if (!sha) throw new Error('no commit was created (see the browser console for the underlying git error)')
-      this.state.commitMsg = ''
-      this.setStatus('Committed: ' + message)
-      await this.refresh()
-    })
-  }
-
-  async createBranch () {
-    if (!this.state.hasHead) return this.setStatus('Create the first commit or check out a remote branch before creating another branch.')
-    let context
-    try { context = await this._gitMutationContext() } catch (e) { return this.setStatus('Could not identify the Git workspace. Branch creation cancelled.') }
-    if (!this._requireRenderedGitContext(context, 'branch creation')) return
-    modalDialogCustom.prompt('New branch', 'Branch name', '', async (name) => {
-      if (!name || !name.trim()) return
-      await this._runOp('Branch', async () => {
-        // isomorphic-git's standalone checkout rewrites the worktree from the
-        // index and can silently erase staged changes. Creating+checking out a
-        // ref in one branch operation only moves symbolic HEAD and safely keeps
-        // the current index/worktree, matching `git switch -c`.
-        await this._git('branch', this._withGitContext({ ref: name.trim(), checkout: true }, context))
-        this.setStatus('Created and switched to ' + name.trim())
-        await this.refresh()
-      })
-    })
-  }
+  editRemote () { return this._reviewUI('editRemote', 'Edit remote') }
+  reviewFile (filepath, staged) { return this._reviewUI('reviewFile', 'Diff', filepath, staged) }
+  reviewCommit (oid) { return this._reviewUI('reviewCommit', 'Commit details', oid) }
 
   async switchBranch (ref) {
     if (!ref || (ref === this.state.currentBranch && this.state.hasHead)) return
     let context
-    try { context = await this._gitMutationContext() } catch (e) { return this.setStatus('Could not identify the Git workspace. Branch switch cancelled.') }
+    try { context = await this._gitMutationContext() } catch (e) { return this.setStatus(uiMessage('Could not identify the Git workspace. Branch switch cancelled.')) }
     if (!this._requireRenderedGitContext(context, 'switching branches')) return
     // Do not offer a dangerous "continue anyway" path. isomorphic-git 1.36
     // protects some unstaged edits, but silently overwrites staged changes and
@@ -578,7 +688,7 @@ export class GitPanelTab extends ViewPlugin {
     const doSwitch = async () => {
       const ok = await this._runOp('Checkout', async () => {
         await this._git('checkout', this._withGitContext({ ref }, context))
-        this.setStatus('Switched to ' + ref)
+        this.setStatus(uiMessage('Switched to {branch}', { branch: ref }))
         await this.refresh()
       })
       // re-sync the panel after a failed/timed-out checkout so the branch
@@ -610,77 +720,18 @@ export class GitPanelTab extends ViewPlugin {
   // Validate a clone URL (https only). Returns the trimmed url or throws with a
   // user-facing message — shared by the UI and the AI tool.
   _validateCloneUrl (raw) {
-    const url = String(raw || '').trim()
-    if (!url) throw new Error('Enter a repository URL to clone.')
-    let parsed
-    try { parsed = new URL(url) } catch (e) { parsed = null }
-    if (!parsed || parsed.protocol !== 'https:') {
-      throw new Error('Enter a full https:// repository URL (e.g. https://github.com/owner/repo.git).')
+    try { return normalizeGithubRemoteUrl(String(raw || '')) } catch (e) {
+      if (!String(raw || '').trim()) throw uiError('Enter a repository URL to clone.')
+      throw e
     }
-    return url
   }
 
   // Core clone: create a fresh empty workspace, clone into it, and roll back
   // to the previous workspace on failure. Returns the new workspace name, or
   // throws with an actionable message. Shared by doClone (UI) and aiClone.
-  async _cloneUrl (url) {
-    const isPrivateHint = !this._hasGithubToken()
-    // Remix auto-git-inits every workspace, so we can't clone into the current
-    // (non-empty, already-initialized) one. Mirror upstream Remix: clone into a
-    // fresh EMPTY workspace — createWorkspace(name, false) seeds no files — and
-    // switch to it, then clone into that now-current dir.
-    let previous = null
-    try { previous = await this.call('filePanel', 'getCurrentWorkspace') } catch (e) { previous = null }
-    const name = await this._uniqueWorkspaceName(this._repoNameFromUrl(url))
-    this.setStatus(`Cloning ${url} into workspace "${name}"…${isPrivateHint ? ' (private repos need "Connect to GitHub" first)' : ''}`)
-    // The clone target is PROVISIONAL until the clone succeeds: mute the
-    // restore-on-boot stamp that createWorkspace->setWorkspace would write,
-    // so a tab closed mid-clone (network clones may run for minutes) or a
-    // failed clone can never make the half-created workspace the boot
-    // target — regardless of whether the catch below ever runs.
-    await lastWorkspace.suspendWhile(() => this.call('filePanel', 'createWorkspace', name, false))
-    try {
-      // Shallow objects, but keep every remote branch ref (dGitProvider.clone).
-      const context = await this._gitMutationContext()
-      await this._git('clone', this._withGitContext({ url }, context))
-    } catch (e) {
-      // Don't leave the user stranded in the workspace the failed clone
-      // created. setWorkspace only drives the REAL (component) switch with
-      // syncComponent=true — the bare call is plugin bookkeeping and left
-      // the user stuck while the status claimed "switched back". Verify the
-      // switch actually took before claiming it in the message.
-      let restored = false
-      if (previous && previous.name) {
-        for (let attempt = 0; attempt < 3 && !restored; attempt++) {
-          try { await this.call('filePanel', 'setWorkspace', previous.name, true, true) } catch (e2) { /* verify below, retry */ }
-          await new Promise((resolve) => setTimeout(resolve, 700))
-          try {
-            const cur = await this.call('filePanel', 'getCurrentWorkspace')
-            restored = !!(cur && cur.name === previous.name)
-          } catch (e3) { restored = false }
-        }
-        // No marker repair needed here: the createWorkspace stamp was muted
-        // above, so the boot marker never left the previous workspace. The
-        // switch-back (when it lands) re-stamps it through setWorkspace.
-      }
-      const raw = String((e && e.message) || e)
-      // a raw QuotaExceededError reads like gibberish; say what actually
-      // happened and what to do about it — but ONLY for a real storage
-      // quota (see git-error-messages): a server-side error mentioning
-      // "quota" must not advise the user to delete their workspaces
-      const quota = isStorageQuotaError(e, raw)
-        ? 'Browser storage is full — this repository does not fit in the workspace store (~5MB per site; binary files inflate further). Delete unused workspaces or clone a smaller repository. Details: '
-        : ''
-      throw new Error(quota + raw + (restored
-        ? ` — switched back to your previous workspace; the empty workspace "${name}" can be deleted from the workspace list.`
-        : ` — could not switch back automatically: pick your workspace from the list and delete the empty "${name}".`))
-    }
-    // Only now may the clone workspace own the restore-on-boot marker (its
-    // creation-time stamp was muted while the clone outcome was unknown).
-    lastWorkspace.set(name)
-    this.setStatus(`Cloned ${url} into "${name}"`)
-    await this.refresh()
-    return name
+  async _cloneUrl (url, transitionId) {
+    const { cloneUrl } = await import(/* webpackChunkName: "git-clone-workflow" */ './git-clone-workflow')
+    return cloneUrl.call(this, url, transitionId)
   }
 
   async doClone () {
@@ -688,20 +739,20 @@ export class GitPanelTab extends ViewPlugin {
     let url
     // Validate the URL BEFORE creating any workspace: a typo must not strand
     // the user in a junk empty workspace.
-    try { url = this._validateCloneUrl(input ? input.value : '') } catch (e) { return this.setStatus((e && e.message) || String(e)) }
+    try { url = this._validateCloneUrl(input ? input.value : '') } catch (e) { return this.setStatus(uiErrorMessage(e)) }
     await this._runOp('Clone', async () => { await this._cloneUrl(url) })
   }
 
   // Programmatic clone for the AI assistant. Validates the URL, then runs the
   // same workspace-create → clone → rollback flow as the panel button.
-  async aiClone ({ url } = {}) {
+  async aiClone ({ url, transitionId } = {}) {
     let clean
     try { clean = this._validateCloneUrl(url) } catch (e) { return { ok: false, message: (e && e.message) || String(e) } }
     if (this.state.busy) return { ok: false, message: 'A git operation is already running — wait for it to finish.' }
     this.state.busy = true
     this.update()
     try {
-      const name = await this._cloneUrl(clean)
+      const name = await this._cloneUrl(clean, this.currentRequest?.from === 'aiPanel' ? transitionId : null)
       return { ok: true, workspace: name }
     } catch (e) {
       return { ok: false, message: (e && e.message) || String(e) }
@@ -711,100 +762,16 @@ export class GitPanelTab extends ViewPlugin {
     }
   }
 
-  async doAddRemote () {
-    const input = this.el && this.el.querySelector('[data-id="gitAddRemoteUrl"]')
-    const url = input ? input.value.trim() : ''
-    if (!url) return this.setStatus('Enter a remote URL to add.')
-    let context
-    try { context = await this._gitMutationContext() } catch (e) { return this.setStatus('Could not identify the Git workspace. Add remote cancelled.') }
-    if (!this._requireRenderedGitContext(context, 'adding a remote')) return
-    await this._runOp('Add remote', async () => {
-      await this._git('addRemote', this._withGitContext({ name: 'origin', url }, context))
-      this.setStatus('Remote "origin" added. Fetching branches…')
-      let fetchError = null
-      try {
-        await this._git('fetchRemote', this._withGitContext({ remote: 'origin' }, context))
-      } catch (e) {
-        fetchError = e
-      }
-      await this.refresh()
-      if (fetchError) {
-        this.setStatus('Remote "origin" added, but fetching branches failed: ' + ((fetchError && fetchError.message) || fetchError) + '. Use Fetch to retry.')
-      } else {
-        this.setStatus('Remote "origin" added and branches fetched.')
-      }
-    })
-  }
-
-  async doFetch () {
-    let context
-    try { context = await this._gitMutationContext() } catch (e) { return this.setStatus('Could not identify the Git workspace. Fetch cancelled.') }
-    if (!this._requireRenderedGitContext(context, 'fetching')) return
-    await this._runOp('Fetch', async () => {
-      await this._git('fetchRemote', this._withGitContext({ remote: 'origin' }, context))
-      this.setStatus('Fetched all branches from remote.')
-      await this.refresh()
-    })
-  }
-
-  async doPull () {
-    if (!this.state.hasHead) return this.setStatus('Check out a remote branch or create the first commit before pulling.')
-    if (!this._hasGithubToken()) return this.setStatus('Connect to GitHub first (use the "Connect to GitHub" button) to pull.')
-    let context
-    try { context = await this._gitMutationContext() } catch (e) { return this.setStatus('Could not identify the Git workspace. Pull cancelled.') }
-    if (!this._requireRenderedGitContext(context, 'pulling')) return
-    if (!await this._requireCleanWorktree('Pull')) return
-    await this._runOp('Pull', async () => {
-      await this._git('pullRemote', this._withGitContext({ branch: context.branch }, context))
-      this.setStatus('Pulled from remote.')
-      await this.refresh()
-    })
-  }
-
-  async doPush (force, branch = null, approvedContext = null) {
-    if (!this.state.hasHead) return this.setStatus('Check out a remote branch or create the first commit before pushing.')
-    if (!this._hasGithubToken()) return this.setStatus('Connect to GitHub first (use the "Connect to GitHub" button) to push.')
-    let context = approvedContext
-    if (!context) {
-      try { context = await this._gitMutationContext() } catch (e) { return this.setStatus('Could not identify the Git workspace. Push cancelled.') }
-    }
-    if (!this._requireRenderedGitContext(context, 'pushing')) return
-    const targetBranch = branch || context.branch
-    await this._runOp('Push', async () => {
-      await this._git('pushRemote', this._withGitContext({ branch: targetBranch, force: !!force }, context))
-      this.setStatus('Pushed ' + targetBranch + ' to remote.')
-      await this.refresh()
-    })
-  }
-
-  async confirmForcePush () {
-    if (!this.state.hasHead) return this.setStatus('Check out a remote branch or create the first commit before force pushing.')
-    let context
-    try { context = await this._gitMutationContext() } catch (e) { return this.setStatus('Could not identify the Git workspace. Force push cancelled.') }
-    if (!this._requireRenderedGitContext(context, 'force pushing')) return
-    const branch = context.branch
-    const branchLabel = branch || 'current branch'
-    const remoteUrl = this._remoteUrl()
-    modalDialogCustom.confirm(
-      'Force push "' + branchLabel + '"?',
-      'Force pushing can overwrite commits on the remote and disrupt collaborators. This action cannot be undone from TronIDE. Continue?',
-      () => {
-        // Approval is for this exact branch/remote pair. An async refresh or
-        // branch switch while the modal is open must not redirect a destructive
-        // force push to a target the user never approved.
-        if (this.state.currentBranch !== branch || this._remoteUrl() !== remoteUrl) {
-          return this.setStatus('Branch or remote changed while force-push confirmation was open. Force push cancelled.')
-        }
-        return this.doPush(true, branch, context)
-      },
-      () => {}
-    )
-  }
+  doAddRemote () { return this._reviewUI('doAddRemote', 'Add remote') }
+  doFetch () { return this._reviewUI('doFetch', 'Fetch') }
+  doPull () { return this._reviewUI('doPull', 'Pull') }
+  doPush (...args) { return this._reviewUI('doPush', 'Push', ...args) }
+  confirmForcePush () { return this._reviewUI('confirmForcePush', 'Force push') }
 
   openPR () {
     const url = this._prUrl()
-    if (!url) return this.setStatus('No GitHub remote configured for a pull request.')
-    try { window.open(url, '_blank', 'noopener') } catch (e) { this.setStatus('Could not open PR page: ' + ((e && e.message) || e)) }
+    if (!url) return this.setStatus(uiMessage('No GitHub remote configured for a pull request.'))
+    try { window.open(url, '_blank', 'noopener') } catch (e) { this.setStatus(uiMessage('Could not open PR page: {error}', { error: uiErrorMessage(e) })) }
   }
 
   renderRemoteSection () {
@@ -816,23 +783,24 @@ export class GitPanelTab extends ViewPlugin {
     const syncDisabled = s.busy || needsHead
     return yo`
       <div class="${css.section}" data-id="gitRemoteSection">
-        <div class="${css.sectionTitle}"><span>Remote</span></div>
-        ${!connected ? yo`<div class="${css.muted}" data-id="gitRemoteAuthHint">Not connected to GitHub. Use the "Connect to GitHub" button on the Home tab for push/pull or private clone.</div>` : ''}
+        <div class="${css.sectionTitle}"><span>${i18nText('Remote')}</span>${remoteUrl ? yo`<button class="btn btn-sm btn-link p-0" data-id="gitEditRemote" ${s.busy ? 'disabled' : ''} onclick=${() => this.editRemote()}>${i18nText('Edit')}</button>` : ''}</div>
+        ${!connected ? yo`<div class="${css.muted}" data-id="gitRemoteAuthHint">${i18nText('Not connected to GitHub. Use Connect GitHub in the top bar to push, pull or clone private repositories.')}</div>` : ''}
         ${remoteUrl
           ? yo`
             <div class="${css.remoteUrl}" data-id="gitRemoteUrl" title="${remoteUrl}">${remoteUrl}</div>
             <div class="${css.btnRow}">
-              <button class="btn btn-sm btn-primary py-0" data-id="gitPush" ${syncDisabled ? 'disabled' : ''} title="${needsHead ? 'Check out a branch or create the first commit before pushing.' : ''}" onclick=${() => this.doPush(false)}>Push</button>
-              <button class="btn btn-sm btn-outline-secondary py-0" data-id="gitPull" ${syncDisabled ? 'disabled' : ''} title="${needsHead ? 'Check out a branch or create the first commit before pulling.' : ''}" onclick=${() => this.doPull()}>Pull</button>
-              <button class="btn btn-sm btn-outline-secondary py-0" data-id="gitFetch" ${s.busy ? 'disabled' : ''} onclick=${() => this.doFetch()}>Fetch</button>
-              <button class="btn btn-sm btn-outline-warning py-0" data-id="gitForcePush" ${syncDisabled ? 'disabled' : ''} title="${needsHead ? 'Check out a branch or create the first commit before force pushing.' : ''}" onclick=${() => this.confirmForcePush()}>Force push</button>
-              ${prUrl ? yo`<a class="btn btn-sm btn-link py-0" data-id="gitOpenPR" href="${prUrl}" target="_blank" rel="noopener">Open PR</a>` : ''}
+              <button class="btn btn-sm btn-primary py-0" data-id="gitPush" ${syncDisabled ? 'disabled' : ''} data-i18n-title="${needsHead ? 'Check out a branch or create the first commit before pushing.' : ''}" title="${needsHead ? 'Check out a branch or create the first commit before pushing.' : ''}" onclick=${() => this.doPush(false)}>${i18nText('Push')}</button>
+              <button class="btn btn-sm btn-outline-secondary py-0" data-id="gitPull" ${syncDisabled ? 'disabled' : ''} data-i18n-title="${needsHead ? 'Check out a branch or create the first commit before pulling.' : ''}" title="${needsHead ? 'Check out a branch or create the first commit before pulling.' : ''}" onclick=${() => this.doPull()}>${i18nText('Pull')}</button>
+              <button class="btn btn-sm btn-outline-secondary py-0" data-id="gitFetch" ${s.busy ? 'disabled' : ''} onclick=${() => this.doFetch()}>${i18nText('Fetch')}</button>
+              <button class="btn btn-sm btn-outline-warning py-0" data-id="gitForcePush" ${syncDisabled ? 'disabled' : ''} data-i18n-title="${needsHead ? 'Check out a branch or create the first commit before force pushing.' : ''}" title="${needsHead ? 'Check out a branch or create the first commit before force pushing.' : ''}" onclick=${() => this.confirmForcePush()}>${i18nText('Force push')}</button>
+              ${prUrl ? yo`<a class="btn btn-sm btn-link py-0" data-id="gitOpenPR" href="${prUrl}" target="_blank" rel="noopener">${i18nText('Open PR')}</a>` : ''}
             </div>`
           : yo`
-            <div class="${css.muted}" data-id="gitNoRemote">No remote configured. Add one to push/pull, or clone a repository.</div>
-            <input class="form-control ${css.remoteInput}" type="text" placeholder="https://github.com/owner/repo.git" data-id="gitAddRemoteUrl" />
+            <div class="${css.muted}" data-id="gitNoRemote">${i18nText('No remote configured. Add one to push/pull, or clone a repository.')}</div>
+            <label class="${css.fieldLabel}" for="gitAddRemoteUrl">${i18nText('Remote repository URL')}</label>
+            <input id="gitAddRemoteUrl" data-i18n-aria-label="Remote repository URL" aria-label="Remote repository URL" class="form-control ${css.remoteInput}" type="url" placeholder="https://github.com/owner/repo.git" data-id="gitAddRemoteUrl" />
             <div class="${css.btnRow}">
-              <button class="btn btn-sm btn-outline-primary py-0" data-id="gitAddRemote" ${s.busy ? 'disabled' : ''} onclick=${() => this.doAddRemote()}>Add remote</button>
+              <button class="btn btn-sm btn-outline-primary py-0" data-id="gitAddRemote" ${s.busy ? 'disabled' : ''} onclick=${() => this.doAddRemote()}>${i18nText('Add remote')}</button>
             </div>`}
       </div>`
   }
@@ -843,10 +811,10 @@ export class GitPanelTab extends ViewPlugin {
     if (!s.initialized) {
       return yo`
         <div class="${css.container}" data-id="gitPanel">
-          <div class="${css.intro}">Local Git for this workspace, plus Clone / Push / Pull with a remote GitHub repository. Track changes, commit, switch branches, and sync — in the browser.</div>
+          <div class="${css.intro}">${i18nText('Initialize or clone a repository to start.')}${helpTooltip('Local Git for this workspace, plus Clone / Push / Pull with a remote GitHub repository. Track changes, commit, switch branches, and sync — in the browser.')}</div>
           ${this.renderCloneSection()}
-          <button class="btn btn-sm btn-outline-secondary" data-id="gitInit" ${s.busy || s.loading ? 'disabled' : ''} onclick=${() => this.doInit()}>${s.busy ? 'Working…' : (s.loading ? 'Loading Git…' : 'Initialize empty Git repository')}</button>
-          ${s.status ? yo`<div class="${css.muted} mt-2" data-id="gitStatus">${s.status}</div>` : ''}
+          <button class="btn btn-sm btn-outline-secondary" data-id="gitInit" ${s.busy || s.loading ? 'disabled' : ''} onclick=${() => this.doInit()}>${s.busy ? i18nText('Working…') : (s.loading ? i18nText('Loading Git…') : i18nText('Initialize empty Git repository'))}</button>
+          ${this.renderStatus()}
         </div>`
     }
 
@@ -861,11 +829,13 @@ export class GitPanelTab extends ViewPlugin {
     const cloneConnected = this._hasGithubToken()
     return yo`
       <div class="${css.section}">
-        <div class="${css.sectionTitle}"><span>Clone a repository</span></div>
-        <input class="form-control ${css.remoteInput}" type="text" placeholder="https://github.com/owner/repo.git" data-id="gitCloneUrl" />
-        ${!cloneConnected ? yo`<div class="${css.muted}" data-id="gitCloneAuthHint">Clones into a new workspace. Public repos clone as-is; for private repos, use "Connect to GitHub" on the Home tab first.</div>` : ''}
+        <div class="${css.sectionTitle}"><span>${i18nText('Clone a repository')}</span></div>
+        <label class="${css.fieldLabel}" for="gitCloneUrl">${i18nText('Repository URL to clone')}</label>
+        <input id="gitCloneUrl" data-i18n-aria-label="Repository URL to clone" aria-label="Repository URL to clone" class="form-control ${css.remoteInput}" type="url" placeholder="https://github.com/owner/repo.git" data-id="gitCloneUrl" />
+        <div class="${css.muted}">${i18nText('Clones into a new workspace.')}${helpTooltip('Clones into a new workspace. For private repositories, use Connect GitHub in the top bar first.', { dataId: 'gitCloneHelp' })}</div>
+        ${!cloneConnected ? yo`<div class="${css.muted}" data-id="gitCloneAuthHint">${i18nText('Clones into a new workspace. For private repositories, use Connect GitHub in the top bar first.')}</div>` : ''}
         <div class="${css.btnRow}">
-          <button class="btn btn-sm btn-primary" data-id="gitClone" ${s.busy || s.loading ? 'disabled' : ''} onclick=${() => this.doClone()}>${s.busy ? 'Working…' : (s.loading ? 'Loading…' : 'Clone')}</button>
+          <button class="btn btn-sm btn-primary" data-id="gitClone" ${s.busy || s.loading ? 'disabled' : ''} onclick=${() => this.doClone()}>${s.busy ? i18nText('Working…') : (s.loading ? i18nText('Loading…') : i18nText('Clone'))}</button>
         </div>
       </div>`
   }
@@ -873,26 +843,32 @@ export class GitPanelTab extends ViewPlugin {
   renderInitialized () {
     const s = this.state
     const branchPlaceholder = s.remoteBranches.length ? 'Select a remote branch…' : 'No branches yet'
+    const generatedUnstaged = s.unstaged.filter(file => isGeneratedGitPath(file.filepath))
+    const sourceUnstaged = s.unstaged.filter(file => !isGeneratedGitPath(file.filepath))
+    const generatedUnstagedCount = generatedUnstaged.length
 
     const fileRow = (f, action, actionLabel, actionId) => yo`
       <div class="${css.row}" data-id="gitFileRow">
         <span class="${css.statusCode} badge badge-secondary">${f.code}</span>
-        <span class="${css.filePath}" title="${f.filepath}">${f.filepath}</span>
-        <button class="btn btn-sm btn-link p-0" data-id="${actionId}" ${s.busy ? 'disabled' : ''} onclick=${() => action(f.filepath)}>${actionLabel}</button>
+        <button class="btn btn-sm btn-link p-0 ${css.filePath}" data-id="gitReviewFile" title="${f.filepath}" ${s.busy ? 'disabled' : ''} onclick=${() => this.reviewFile(f.filepath, actionId === 'gitUnstageFile')}>${f.filepath}</button>
+        <button class="btn btn-sm btn-link p-0" data-id="${actionId}" ${s.busy ? 'disabled' : ''} onclick=${() => action(f.filepath)}>${i18nText(actionLabel)}</button>
       </div>`
 
     return yo`
       <div class="${css.container}" data-id="gitPanel">
+        ${this.renderStatus()}
         <div class="${css.section}">
           <div class="${css.sectionTitle}">
-            <span>Branch</span>
-            <button class="btn btn-sm btn-outline-secondary py-0" data-id="gitNewBranch" ${s.busy || !s.hasHead ? 'disabled' : ''} title="${!s.hasHead ? 'Create the first commit or check out a remote branch first.' : ''}" onclick=${() => this.createBranch()}>+ New</button>
+            <span>${i18nText('Branch')}</span>
+            <button class="btn btn-sm btn-outline-secondary py-0" data-id="gitNewBranch" ${s.busy || !s.hasHead ? 'disabled' : ''} data-i18n-title="${!s.hasHead ? 'Create the first commit or check out a remote branch first.' : ''}" title="${!s.hasHead ? 'Create the first commit or check out a remote branch first.' : ''}" onclick=${() => this.createBranch()}>${i18nText('+ New')}</button>
           </div>
-          <select class="form-control custom-select" data-id="gitBranchSelect" ${s.busy || !s.branches.length ? 'disabled' : ''} onchange=${(e) => this.switchBranch(e.target.value)}>
-            ${!s.hasHead ? yo`<option value="" selected disabled>${branchPlaceholder}</option>` : ''}
-            ${s.branches.map((b) => yo`<option value="${b}" ${s.hasHead && b === s.currentBranch ? 'selected' : ''}>${b}</option>`)}
+          <label class="sr-only" for="gitBranchSelect">${i18nText('Current Git branch')}</label>
+          <select id="gitBranchSelect" data-i18n-aria-label="Current Git branch" aria-label="Current Git branch" class="form-control custom-select" data-id="gitBranchSelect" ${s.busy || !s.branches.length ? 'disabled' : ''} onchange=${(e) => this.switchBranch(e.target.value)}>
+            ${!s.hasHead ? yo`<option value="" selected disabled>${i18nText(branchPlaceholder)}</option>` : ''}
+            <optgroup label="Local branches" data-i18n-label="Local branches">${s.localBranches.map((b) => yo`<option value="${b}" ${s.hasHead && b === s.currentBranch ? 'selected' : ''}>${b}</option>`)}</optgroup>
+            <optgroup label="Remote branches" data-i18n-label="Remote branches">${s.remoteBranches.filter(b => !s.localBranches.includes(b)).map(b => yo`<option value="${b}">${(s.remotes.find(r => r.remote === 'origin') || s.remotes[0] || {}).remote}/${b}</option>`)}</optgroup>
           </select>
-          ${!s.hasHead ? yo`<div class="${css.muted} mt-1" data-id="gitBranchHint">${s.remoteBranches.length ? 'Select a remote branch to check it out.' : 'Create the first commit before creating another branch.'}</div>` : ''}
+          ${!s.hasHead ? yo`<div class="${css.muted} mt-1" data-id="gitBranchHint">${s.remoteBranches.length ? i18nText('Select a remote branch to check it out.') : i18nText('Create the first commit before creating another branch.')}</div>` : ''}
         </div>
 
         ${this.renderRemoteSection()}
@@ -901,30 +877,43 @@ export class GitPanelTab extends ViewPlugin {
 
         <div class="${css.section}">
           <div class="${css.sectionTitle}">
-            <span>Changes (${s.unstaged.length})</span>
-            ${s.unstaged.length ? yo`<button class="btn btn-sm btn-link p-0" data-id="gitStageAll" ${s.busy ? 'disabled' : ''} onclick=${() => this.stageAll()}>Stage all</button>` : ''}
+            <span>${i18nText('Changes ({count})', { count: s.unstaged.length })}</span>
+            ${s.unstaged.length ? yo`<button class="btn btn-sm btn-link p-0" data-id="gitStageAll" data-i18n-title="${generatedUnstagedCount ? 'Generated and dependency files are skipped; stage them individually if needed.' : 'Stage all changes'}" title="${generatedUnstagedCount ? 'Generated and dependency files are skipped; stage them individually if needed.' : 'Stage all changes'}" ${s.busy ? 'disabled' : ''} onclick=${() => this.stageAll()}>${generatedUnstagedCount ? i18nText('Stage source files') : i18nText('Stage all')}</button>` : ''}
           </div>
-          ${s.unstaged.length ? s.unstaged.map((f) => fileRow(f, (p) => this.stage(p), 'Stage', 'gitStageFile')) : yo`<div class="${css.muted}">No unstaged changes.</div>`}
+          ${generatedUnstagedCount ? yo`<div class="${css.muted}" data-id="gitGeneratedFilesHint">${i18nText('Generated/dependency files excluded from bulk staging: {count}.', { count: generatedUnstagedCount })}</div>` : ''}
+          ${sourceUnstaged.map(f => fileRow(f, p => this.stage(p), 'Stage', 'gitStageFile'))}
+          ${generatedUnstagedCount ? yo`<details data-id="gitGeneratedFiles" open=${!!s.showGeneratedFiles} ontoggle=${event => { this.state.showGeneratedFiles = event.target.open }}>
+            <summary class="${css.muted}">${i18nText('Generated/dependency files ({count})', { count: generatedUnstagedCount })}</summary>
+            ${generatedUnstaged.map(f => fileRow(f, p => this.stage(p), 'Stage', 'gitStageFile'))}
+          </details>` : ''}
+          ${!s.unstaged.length ? yo`<div class="${css.muted}">${i18nText('No unstaged changes.')}</div>` : ''}
         </div>
 
         <div class="${css.section}">
-          <div class="${css.sectionTitle}"><span>Staged (${s.staged.length})</span></div>
-          ${s.staged.length ? s.staged.map((f) => fileRow(f, (p) => this.unstage(p), 'Unstage', 'gitUnstageFile')) : yo`<div class="${css.muted}">Nothing staged.</div>`}
-          <textarea class="form-control ${css.commitBox} mt-2" rows="2" placeholder="Commit message" data-id="gitCommitMessage" oninput=${(e) => { this.state.commitMsg = e.target.value }}>${s.commitMsg || ''}</textarea>
-          <button class="btn btn-sm btn-primary" data-id="gitCommit" ${s.busy ? 'disabled' : ''} onclick=${() => this.doCommit()}>${s.busy ? 'Working…' : 'Commit'}</button>
+          <div class="${css.sectionTitle}"><span>${i18nText('Staged ({count})', { count: s.staged.length })}</span>${s.staged.length ? yo`<button class="btn btn-sm btn-link p-0" data-id="gitUnstageAll" ${s.busy ? 'disabled' : ''} onclick=${() => this.unstageAll()}>${i18nText('Unstage all')}</button>` : ''}</div>
+          ${s.staged.length ? s.staged.map((f) => fileRow(f, (p) => this.unstage(p), 'Unstage', 'gitUnstageFile')) : yo`<div class="${css.muted}">${i18nText('Nothing staged.')}</div>`}
+          <div class="${css.authorRow}" data-id="gitAuthorFields">
+            <label class="${css.fieldLabel}" for="gitAuthorName">${i18nText('Author name')}</label>
+            <input id="gitAuthorName" class="form-control ${css.remoteInput}" type="text" maxlength="100" value=${s.authorName || ''} data-id="gitAuthorName" oninput=${(e) => { this.state.authorName = e.target.value }} />
+            <label class="${css.fieldLabel}" for="gitAuthorEmail">${i18nText('Author email')}</label>
+            <input id="gitAuthorEmail" class="form-control ${css.remoteInput}" type="email" maxlength="200" value=${s.authorEmail || ''} data-id="gitAuthorEmail" oninput=${(e) => { this.state.authorEmail = e.target.value }} />
+          </div>
+          <label class="${css.fieldLabel}" for="gitCommitMessage">${i18nText('Commit message')}</label>
+          <textarea id="gitCommitMessage" data-i18n-aria-label="Commit message" aria-label="Commit message" class="form-control ${css.commitBox}" rows="2" data-i18n-placeholder="Commit message" placeholder="Commit message" data-id="gitCommitMessage" oninput=${(e) => { this.state.commitMsg = e.target.value }}>${s.commitMsg || ''}</textarea>
+          <button class="btn btn-sm btn-primary" data-id="gitCommit" ${s.busy ? 'disabled' : ''} onclick=${() => this.doCommit()}>${s.busy ? i18nText('Working…') : i18nText('Commit')}</button>
         </div>
 
         <div class="${css.section}">
-          <div class="${css.sectionTitle}"><span>History</span></div>
+          <div class="${css.sectionTitle}"><span>${i18nText('History')}</span></div>
           ${s.log.length ? s.log.map((c) => yo`
-            <div class="${css.logEntry}" data-id="gitLogEntry">
-              <div class="${css.logMsg}">${(c.commit && c.commit.message ? c.commit.message : '').trim() || '(no message)'}</div>
-              <div class="${css.logMeta}">${(c.oid || '').slice(0, 7)} · ${c.commit && c.commit.author ? c.commit.author.name : ''}</div>
-            </div>`) : yo`<div class="${css.muted}">No commits yet.</div>`}
+            <button class="${css.logEntry} ${css.reviewButton}" data-id="gitLogEntry" title="Commit details" data-i18n-title="Commit details" ${s.busy ? 'disabled' : ''} onclick=${() => this.reviewCommit(c.oid)}>
+              <div class="${css.logMsg}">${(c.commit && c.commit.message ? c.commit.message : '').trim() || i18nText('(no message)')}</div>
+              <div class="${css.logMeta}">${(c.oid || '').slice(0, 7)} · ${c.commit && c.commit.author ? c.commit.author.name : ''} · ${c.commit && c.commit.author ? new Date(c.commit.author.timestamp * 1000).toLocaleDateString() : ''}</div>
+            </button>`) : yo`<div class="${css.muted}">${i18nText('No commits yet.')}</div>`}
+          ${s.hasMoreHistory ? yo`<button class="btn btn-sm btn-link p-0" data-id="gitLoadMoreHistory" ${s.busy ? 'disabled' : ''} onclick=${() => this.loadMoreHistory()}>${i18nText('Load more')}</button>` : ''}
         </div>
 
-        ${s.busy ? yo`<div class="${css.muted}" data-id="gitBusy">Git operation in progress…</div>` : ''}
-        ${s.status ? yo`<div class="${css.muted}" data-id="gitStatus">${s.status}</div>` : ''}
+        ${s.busy ? yo`<div class="${css.muted}" data-id="gitBusy">${i18nText('Git operation in progress…')}</div>` : ''}
       </div>`
   }
 }

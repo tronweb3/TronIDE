@@ -15,6 +15,7 @@ var topHeaderStylePath = path.join(__dirname, '../../../libs/remix-ui/top-header
 var settingsSourcePath = path.join(__dirname, '../../../libs/remix-ui/settings/src/lib/remix-ui-settings.tsx')
 var appSourcePath = path.join(__dirname, '../src/app.js')
 var contractVerificationSourcePath = path.join(__dirname, '../src/app/tabs/contract-verification-tab.js')
+var contractVerifierSourcePath = path.join(__dirname, '../src/app/lib/tron-contract-verifier.js')
 var versionJsonPath = path.join(__dirname, '../src/assets/version.json')
 var parityTracePath = path.join(__dirname, '../docs/remix-220-home-parity.md')
 var roadmap3TracePath = path.join(__dirname, '../docs/v2.3.0-roadmap-section-3-traceability.md')
@@ -80,20 +81,26 @@ test('Remix 2.2.0 home parity user-facing copy contains no placeholder markers',
 test('Remix 2.2.0 home parity records edge, security, accessibility, and blocked-service behavior', function (t) {
   var landingSource = fs.readFileSync(landingSourcePath, 'utf8')
   var contractVerificationSource = fs.readFileSync(contractVerificationSourcePath, 'utf8')
+  var contractVerifierSource = fs.readFileSync(contractVerifierSourcePath, 'utf8')
+  var walletQuickActionSource = landingSource.slice(landingSource.indexOf('const walletQuickAction ='), landingSource.indexOf('const renderExecutionStatus ='))
 
-  t.ok(landingSource.indexOf('connectWithGithubOAuth') !== -1 && landingSource.indexOf('fine-grained GitHub token') !== -1, 'GitHub OAuth and token-mode boundaries are explicit')
-  t.ok(landingSource.indexOf('The token stays in this tab, survives refresh') !== -1 && landingSource.indexOf('never written to persistent browser storage') !== -1, 'account auth documents tab-scoped credential storage instead of a nonexistent remember mode')
+  t.ok(landingSource.indexOf('connectWithGithubOAuth') !== -1 && landingSource.indexOf('GitHub authorization is handled by the TronIDE BFF') !== -1, 'GitHub OAuth and the BFF credential boundary are explicit')
+  t.ok(landingSource.indexOf('never receives or stores the GitHub access token') !== -1, 'account auth documents the server-side GitHub credential boundary')
   t.equal(landingSource.indexOf('landingAiAudioButton'), -1, 'Home no longer exposes an AI audio placeholder hook')
   t.equal(landingSource.indexOf('landingAiModelSelector'), -1, 'Home no longer exposes an AI model selector placeholder hook')
   t.equal(landingSource.indexOf('landingAiHistoryButton'), -1, 'Home no longer exposes an AI history placeholder hook')
   t.ok(landingSource.indexOf('rel="noopener noreferrer"') !== -1, 'external links use noopener noreferrer')
-  t.ok(landingSource.indexOf('https://tronscan.org/#/contracts/verify') !== -1 && landingSource.indexOf('rel="noopener noreferrer"') !== -1, 'external verification link uses noopener noreferrer')
+  t.ok(landingSource.indexOf('data-id="landingVerificationTabLookup"') !== -1 && landingSource.indexOf('Verify against a TRON FullNode') !== -1, 'verification lookup stays local to an official FullNode')
   t.ok(landingSource.indexOf('aria-label="Quick actions"') !== -1, 'quick action grid has an accessible region label')
-  t.ok(landingSource.indexOf('data-id="landingWalletConnectEntry"') !== -1 && landingSource.indexOf('Connect TronLink and open Deploy & Run') !== -1, 'Start building exposes a wallet/deploy entry')
+  t.ok(/data-id="landingWalletConnectEntry"[^\n]*runHomeAction\(event, 'wallet-connect', connectWalletFromHome\)/.test(landingSource) &&
+    walletQuickActionSource.includes("title: 'Connect Wallet'") &&
+    walletQuickActionSource.includes("title: 'Open Deploy & Run'") &&
+    walletQuickActionSource.includes('Choose a network in TronLink, then select Injected TronWeb in Deploy & Run.'),
+    'Start building exposes connection and deploy actions with wallet network guidance')
   t.ok(landingSource.indexOf('alt="TRON IDE"') !== -1, 'brand image has alt text')
-  t.equal(landingSource.indexOf('${renderWalkthroughsPanel()}'), -1, 'walkthrough panel is hidden from the Home layout')
-  t.ok(contractVerificationSource.indexOf('Sourcify, Etherscan, Blockscout, and Routescan are EVM services') !== -1, 'unsupported EVM verification providers are not advertised as TRON backends')
-  t.ok(contractVerificationSource.indexOf('TronScan source submission remains a manual external step') !== -1, 'TronScan source submission boundary is explicit')
+  t.equal(landingSource.indexOf('$' + '{renderWalkthroughsPanel()}'), -1, 'walkthrough panel is hidden from the Home layout')
+  t.ok(contractVerificationSource.indexOf('TRON FullNode') !== -1 && contractVerifierSource.indexOf('eth_getCode') !== -1, 'verification uses the TRON FullNode runtime-code boundary')
+  t.ok(contractVerificationSource.indexOf('does not publish source to an explorer') !== -1, 'local bytecode verification does not overclaim public source publication')
   t.equal(landingSource.indexOf('Blocked'), -1, 'Home does not expose blocked status labels to users')
   t.ok(landingSource.indexOf('TRON Contract Verification') !== -1 && landingSource.indexOf('TVM Solidity Analyzers') !== -1 && landingSource.indexOf('New TRON Workspace') !== -1, 'Most used plugin cards use TRON-specific labels')
   t.equal(landingSource.indexOf('TRON Tutorials'), -1, 'Home hides tutorial walkthrough plugin card')
@@ -102,19 +109,20 @@ test('Remix 2.2.0 home parity records edge, security, accessibility, and blocked
   t.end()
 })
 
-test('TronIDE contract verification MVP packages compilation data and queries TronScan', function (t) {
+test('TronIDE contract verification compares compiled runtime data with an official FullNode', function (t) {
   var landingSource = fs.readFileSync(landingSourcePath, 'utf8')
   var appSource = fs.readFileSync(appSourcePath, 'utf8')
   var contractVerificationSource = fs.readFileSync(contractVerificationSourcePath, 'utf8')
-  var combinedSource = landingSource + '\n' + appSource + '\n' + contractVerificationSource
+  var contractVerifierSource = fs.readFileSync(contractVerifierSourcePath, 'utf8')
+  var combinedSource = landingSource + '\n' + appSource + '\n' + contractVerificationSource + '\n' + contractVerifierSource
   var requiredVerificationHooks = [
     'contractVerification',
     'ContractVerificationTab',
     'contractVerificationPlugin',
-    'tronScanTargets',
-    'https://apilist.tronscanapi.com/api/contract',
-    'https://nileapi.tronscan.org/api/contract',
-    'https://shastapi.tronscan.org/api/contract',
+    'TRON_NETWORKS',
+    'https://api.trongrid.io/jsonrpc',
+    'https://nile.trongrid.io/jsonrpc',
+    'https://api.shasta.trongrid.io/jsonrpc',
     'getLatestCompilation',
     "artefacts.api.get('__last')",
     'createVerificationPackage',
@@ -123,11 +131,11 @@ test('TronIDE contract verification MVP packages compilation data and queries Tr
     'contractVerificationAddressInput',
     'contractVerificationContractSelect',
     'contractVerificationCheckStatus',
+    'contractVerificationNodeEndpoint',
     'contractVerificationGeneratePackage',
     'contractVerificationCopyPackage',
     'contractVerificationDownloadPackage',
     'contractVerificationDownloadFlatten',
-    'contractVerificationOpenTronScan',
     'contractVerificationStatusResult',
     'contractVerificationPackageChecklist',
     'contractVerificationPackageHistory',
@@ -138,7 +146,7 @@ test('TronIDE contract verification MVP packages compilation data and queries Tr
     return combinedSource.indexOf(item) === -1
   })
 
-  t.deepEqual(missingVerificationHooks, [], 'verification plugin exposes status query, package generation, and TronScan handoff hooks')
+  t.deepEqual(missingVerificationHooks, [], 'verification plugin exposes local runtime comparison and evidence-package hooks')
   t.end()
 })
 
@@ -176,24 +184,24 @@ test('Remix 2.2.0 home parity constrains user input, logs, performance, and resp
     return /token|secret|password|private|credential|api/i.test(statement)
   })
 
-  t.equal(landingSource.indexOf('${renderWalkthroughsPanel()}'), -1, 'walkthroughs are hidden from the Home advanced tools layout')
+  t.equal(landingSource.indexOf('$' + '{renderWalkthroughsPanel()}'), -1, 'walkthroughs are hidden from the Home advanced tools layout')
   t.equal(landingSource.indexOf('landingStartLearningButton'), -1, 'Start Learning entry is hidden while walkthroughs are disabled')
   t.ok(landingSource.indexOf('connectWalletFromHome') !== -1 && landingSource.indexOf('[data-id="headerWalletConnect"]') !== -1, 'Home wallet entry delegates to the real header wallet action')
   t.ok(landingSource.indexOf('landingAdvancedToolsPanel') !== -1 && landingSource.indexOf('advancedToolsState.open') !== -1 && landingSource.indexOf('landingAdvancedToolsContent') !== -1, 'advanced Home tools are collapsed behind an explicit toggle')
-  t.ok(landingSource.indexOf('${renderMostUsedPlugins()}') !== -1 && landingSource.indexOf('landingPluginContractVerification') !== -1, 'Most used plugin cards are rendered as clickable Home actions')
+  t.ok(landingSource.indexOf('$' + '{renderMostUsedPlugins()}') !== -1 && landingSource.indexOf('landingPluginContractVerification') !== -1, 'Most used plugin cards are rendered as clickable Home actions')
   t.ok(landingSource.indexOf("globalRegistry.get('mainview')") !== -1 && landingSource.indexOf('openGlobalSearch(\'home\')') !== -1, 'Home search entry opens the real global search panel')
   t.ok(landingSource.indexOf('landingLayoutControlsPanel') !== -1 && landingSource.indexOf('toggleLayoutControl') !== -1 && landingSource.indexOf('landingLayoutReset') !== -1, 'layout controls are implemented as local toggles with reset')
   t.ok(topHeaderSource.indexOf("data-id='headerNotificationsPanel'") !== -1 && landingSource.indexOf('addNotification') !== -1 && landingSource.indexOf('type = \'info\'') !== -1, 'header notification center records typed local Home actions')
   t.ok(landingSource.indexOf('togglePluginCard') !== -1 && landingSource.indexOf('deactivatePlugin') !== -1, 'plugin card toggles call real plugin activation APIs')
   t.ok(landingSource.indexOf('startSolidityAnalyzer') !== -1 && landingSource.indexOf("this.verticalIcons.select('solidityStaticAnalysis')") !== -1 && landingSource.indexOf("this.verticalIcons.select('solhint')") === -1, 'analyzer plugin card opens the real Solidity Static Analysis plugin')
-  t.ok(landingSource.indexOf('landingGithubTokenPanel') !== -1 && landingSource.indexOf('githubRequest') !== -1 && landingSource.indexOf('landingGithubTokenChecklist') !== -1, 'GitHub token MVP exposes private import, commit, and permission checklist actions')
+  t.ok(landingSource.indexOf('landingGithubTokenPanel') !== -1 && landingSource.indexOf('githubRequest') !== -1 && landingSource.indexOf('renderGithubSafetyHint()') !== -1, 'GitHub panel exposes private import, commit, and inline safety guidance')
   t.ok(landingSource.indexOf('landingGitWorkflowPanel') !== -1 && landingSource.indexOf('exportWorkspaceForGit') !== -1 && landingSource.indexOf('landingGitPrepare') !== -1, 'git init placeholder is replaced by a frontend git workflow panel')
   t.ok(landingSource.indexOf('const exported = await downloadFiles()') !== -1 && landingSource.indexOf("[data-id='headerBackupWorkspace']") === -1, 'Home git export calls the local workspace backup flow without depending on an open header dropdown')
   t.ok(landingSource.indexOf('landingWorkspaceHealthPanel') !== -1 && landingSource.indexOf('landingHealthContracts') !== -1 && landingSource.indexOf('landingHealthReadme') !== -1, 'workspace health panel summarizes local workspace readiness')
   t.ok(landingSource.indexOf("refreshHomeSection('landingWorkspaceHealthPanel', renderWorkspaceHealthPanel)") !== -1, 'workspace health panel refreshes after workspace status updates')
   t.ok(landingSource.indexOf('isElementCollapsed(side)') !== -1 && landingSource.indexOf('isElementCollapsed(terminalPanel)') !== -1 && landingSource.indexOf('isElementCollapsed(ai)') !== -1, 'layout reset checks side, terminal, and AI panel visibility before restoring')
   t.ok(landingSource.indexOf('landingRecipeTronLink') !== -1 && landingSource.indexOf('checkTronLinkReadiness') !== -1, 'TronLink readiness checker is available without backend support')
-  t.ok(landingSource.indexOf('landingCookbookPanel') !== -1 && landingSource.indexOf('landingRecipeGithubToken') !== -1, 'static TRON cookbook recipes are available locally')
+  t.ok(landingSource.indexOf('landingCookbookPanel') !== -1 && landingSource.indexOf('landingRecipeVerification') !== -1, 'static TRON cookbook recipes are available locally')
   t.ok(landingSource.indexOf("document.querySelector('[data-id=\"workspaceCreate\"]')") !== -1, 'Home workspace creation opens the File Explorer Create Workspace dialog (which validates the name and offers templates)')
   t.deepEqual(leakingConsoleStatements, [], 'home parity console diagnostics do not include secret-bearing fields')
   t.ok(landingSource.indexOf('window.setTimeout') !== -1 && landingSource.indexOf('120)') !== -1, 'workspace refresh is debounced before file/workspace event processing')
@@ -202,16 +210,21 @@ test('Remix 2.2.0 home parity constrains user input, logs, performance, and resp
   t.ok(cssSource.indexOf('@media (max-width: 640px)') !== -1, 'mobile responsive breakpoint is present')
   t.ok(cssSource.indexOf('grid-template-columns: minmax(0, 1fr);') !== -1, 'desktop layout keeps the default Home content focused in a single column')
   t.equal(landingSource.indexOf('const renderTopProductBar'), -1, 'landing page no longer renders a duplicate product header')
-  t.ok(topHeaderSource.indexOf("data-id='headerGithubConnect'") !== -1 && topHeaderSource.indexOf('connectGithub') !== -1 && topHeaderSource.indexOf('landingGithubTokenPanel') !== -1, 'real header GitHub action opens the token connection flow')
-  t.ok(topHeaderSource.indexOf('landingAdvancedToolsToggle') !== -1 && topHeaderSource.indexOf('landingAdvancedToolsContent') !== -1, 'header GitHub action expands advanced tools before opening the token panel')
-  t.ok(topHeaderSource.indexOf('landingGithubOAuthConnect') !== -1 && landingSource.indexOf('data-id="landingGithubOAuthConnect"') !== -1, 'header GitHub action clicks a connect control that actually exists on the landing page')
+  t.ok(topHeaderSource.indexOf("data-id='headerGithubConnect'") !== -1 && topHeaderSource.indexOf('connectGithub') !== -1 && topHeaderSource.indexOf("plugin.call('home', 'connectGithub')") !== -1, 'header shares the Home OAuth flow without changing the editor tab')
+  t.ok(/data-id='headerGithubConnect'[\s\S]*?onClick=\{githubState\.connected \? \(\) => setGithubMenuOpen\(!githubMenuOpen\) : connectGithub\}/.test(topHeaderSource),
+    'header GitHub button starts OAuth when disconnected and opens the account menu when connected')
+  t.ok(!/landingAdvancedToolsToggle|landingGithubOAuthConnect/.test(topHeaderSource) &&
+    /this\._connectGithubOAuth = \(\) => runHomeAction\(null, 'github-oauth-connect', connectGithubOAuth\)/.test(landingSource) &&
+    /data-id="landingGithubOAuthConnect"[^\n]*runHomeAction\(event, 'github-oauth-connect', connectGithubOAuth\)/.test(landingSource),
+    'header and Home reuse the same OAuth gate without relying on a visible Advanced Tools control')
   t.ok(topHeaderSource.indexOf("data-id='headerWalletConnect'") !== -1 && topHeaderSource.indexOf('connectWallet') !== -1, 'real header wallet action invokes the wallet connection flow')
   t.ok(topHeaderSource.indexOf("data-id='headerLayoutToggles'") !== -1 && topHeaderSource.indexOf("data-id='headerToggleSidePanel'") !== -1 && topHeaderSource.indexOf("data-id='headerToggleBottomPanel'") !== -1 && topHeaderSource.indexOf("data-id='headerToggleAiPanel'") !== -1, 'real header exposes side, bottom, and AI panel layout toggles')
   t.ok(topHeaderSource.indexOf("data-id='headerWorkspaceMenu'") !== -1 && topHeaderSource.indexOf("data-id='headerCreateWorkspace'") !== -1 && topHeaderSource.indexOf("data-id='headerBackupWorkspace'") !== -1 && topHeaderSource.indexOf("data-id='headerRestoreWorkspace'") !== -1 && topHeaderSource.indexOf("data-id='headerConnectLocalhost'") !== -1, 'real header exposes workspace create, backup, restore, and localhost actions')
+  t.ok(topHeaderSource.indexOf("plugin.call('filePanel', 'openCreateWorkspaceDialog')") !== -1 && appSource.indexOf('new HeaderPanel(appManager, mainview, menuicons)') !== -1, 'header workspace creation reuses the File Explorer template picker')
   t.ok(topHeaderSource.indexOf("plugin.call('filePanel', 'getWorkspaces')") !== -1 && topHeaderSource.indexOf("plugin.call('filePanel', 'setWorkspace'") !== -1, 'workspace header reuses filePanel workspace APIs')
   t.ok(topHeaderSource.indexOf("data-id='headerNotificationsButton'") !== -1 && topHeaderSource.indexOf("data-id='headerNotificationsPanel'") !== -1 && topHeaderSource.indexOf('tronide.home.notifications') !== -1, 'real header exposes persisted Home notifications')
   t.ok(topHeaderSource.indexOf('toggleSidePanel') !== -1 && topHeaderSource.indexOf("document.getElementById('side-panel')") !== -1, 'side panel header toggle targets the real side panel')
-  t.ok(topHeaderSource.indexOf('toggleBottomPanel') !== -1 && topHeaderSource.indexOf('mainview.minimizeTerminal') !== -1 && appSource.indexOf('new HeaderPanel(appManager, mainview)') !== -1, 'bottom panel header toggle uses the real mainview terminal control')
+  t.ok(topHeaderSource.indexOf('toggleBottomPanel') !== -1 && topHeaderSource.indexOf('mainview.minimizeTerminal') !== -1 && appSource.indexOf('new HeaderPanel(appManager, mainview, menuicons)') !== -1, 'bottom panel header toggle uses the real mainview terminal control')
   t.ok(topHeaderSource.indexOf('toggleAiPanel') !== -1 && topHeaderSource.indexOf("plugin.call('aiPanel', 'hide')") !== -1, 'AI panel header toggle uses the existing AI panel show/hide method')
   t.equal(topHeaderSource.indexOf("data-id='headerSettingsButton'"), -1, 'duplicate Settings entry is not rendered in the header')
   t.equal(topHeaderSource.indexOf('theme-wrapper'), -1, 'theme selector is removed from the header and remains available through Settings')
@@ -220,14 +233,14 @@ test('Remix 2.2.0 home parity constrains user input, logs, performance, and resp
   t.ok(topHeaderStyle.indexOf('.header-workspace-menu') !== -1 && topHeaderStyle.indexOf('.header-workspace-dropdown') !== -1, 'header workspace dropdown has compact dark-theme styles')
   t.ok(topHeaderStyle.indexOf('.notification-badge') !== -1 && topHeaderStyle.indexOf('.header-notifications-dropdown') !== -1, 'header notifications have badge and dropdown styles')
   t.ok(topHeaderStyle.indexOf('--header-control-text') !== -1 && topHeaderStyle.indexOf('var(--header-control-bg)') !== -1 && topHeaderStyle.indexOf('.header-action-icon') !== -1, 'header GitHub and wallet buttons use theme-adaptive action styling')
-  t.ok(topHeaderSource.indexOf('shortenTronAddress') !== -1 && topHeaderSource.indexOf('tron_requestAccounts') !== -1, 'wallet flow requests TronLink accounts and renders a truncated connected address')
+  t.ok(topHeaderSource.indexOf('shortenTronAddress') !== -1 && topHeaderSource.indexOf('getInjectedWalletRequestMethod') !== -1, 'wallet flow chooses the modern or legacy TronLink account method and renders a truncated connected address')
   t.ok(topHeaderSource.indexOf('onWalletAccountsChanged') !== -1 && topHeaderSource.indexOf('accountsChanged') !== -1, 'wallet flow listens for account changes after connect')
   t.ok(topHeaderSource.indexOf('onWalletNetworkChanged') !== -1 && topHeaderSource.indexOf('chainChanged') !== -1 && topHeaderSource.indexOf('setNode') !== -1, 'wallet flow listens for network changes after connect')
   t.ok(topHeaderSource.indexOf('TRON_GENESIS_NETWORKS') !== -1 && topHeaderSource.indexOf('getNetworkFromGenesisBlock') !== -1 && topHeaderSource.indexOf('trx.getBlock(0)') !== -1, 'header wallet network label uses genesis detection before host fallback')
   t.ok(topHeaderSource.indexOf("data-id='headerWalletDisconnect'") !== -1 && topHeaderSource.indexOf('disconnectInjectedTronWeb') !== -1, 'wallet menu exposes an explicit disconnect flow')
   var disabledWalletButton = 'disabled={' + 'walletConnectInFlight}'
   t.ok(topHeaderSource.indexOf('walletConnectInFlight') !== -1 && topHeaderSource.indexOf(disabledWalletButton) !== -1, 'wallet connection guards against duplicate clicks while a request is pending')
-  t.ok(topHeaderSource.indexOf('TronLink is not available in this browser') !== -1 && topHeaderSource.indexOf("TronLink didn't connect") !== -1 && topHeaderSource.indexOf('WALLET_CONNECTION_REJECTED:') !== -1, 'wallet missing and rejected paths have clear user-facing feedback (actual copy pinned, not just the constant name)')
+  t.ok(topHeaderSource.indexOf('TronLink is not available in this browser') !== -1 && topHeaderSource.indexOf('TronLink did not connect') !== -1 && topHeaderSource.indexOf('WALLET_CONNECTION_REJECTED:') !== -1, 'wallet missing and rejected paths have clear user-facing feedback (actual copy pinned, not just the constant name)')
   t.ok(topHeaderStyle.indexOf('.header-actions') !== -1 && topHeaderStyle.indexOf('.header-action-btn') !== -1, 'real header owns compact GitHub and wallet actions')
   t.ok(appSource.indexOf('style="min-width: 340px;"') !== -1 && aiPanelSource.indexOf("'340px'") !== -1, 'AI panel defaults visible and restores to reduced width')
   var packageVersion = JSON.parse(fs.readFileSync(path.join(__dirname, '../../../package.json'), 'utf8')).version
@@ -311,6 +324,11 @@ test('Remix 2.2.0 home parity traceability document maps every 4.1 row to code a
 })
 
 test('TronIDE v2.3.0 roadmap section 3 traceability maps every short-term item and external boundary', function (t) {
+  if (!fs.existsSync(roadmap3TracePath)) {
+    t.comment('skipped because this public mirror excludes the internal roadmap traceability document')
+    t.end()
+    return
+  }
   var traceSource = fs.readFileSync(roadmap3TracePath, 'utf8')
   var requiredItems = [
     '3.1 功能状态矩阵与首页入口校准',
@@ -350,7 +368,7 @@ test('TronIDE v2.3.0 roadmap section 3 traceability maps every short-term item a
   t.end()
 })
 
-test('TronIDE v2.3.2 README states TRON scope, Nile validation, and external boundaries', function (t) {
+test('TronIDE README states the current TRON scope, Nile validation, and external boundaries', function (t) {
   var readmeSource = fs.readFileSync(rootReadmePath, 'utf8')
   var requiredReadmeCopy = [
     'TRON-oriented fork of the Remix Project',
@@ -358,16 +376,16 @@ test('TronIDE v2.3.2 README states TRON scope, Nile validation, and external bou
     'install TronLink in your browser, unlock it, and switch to Nile',
     'Mainnet is not required for release validation',
     'Use Nile/testnet for validation; do not treat mainnet deployment as a release pass criterion',
-    '### v2.3.2 scope notes',
+    '### Current scope',
     'GitHub connect via an OAuth popup',
     'Contract Verification',
-    'Automated TronScan source submission/receipts and EVM-only verification services are unavailable or not applicable to TRON rather than marked as done'
+    'Public explorer source publication and receipts remain outside the local verifier'
   ]
   var missingReadmeCopy = requiredReadmeCopy.filter(function (item) {
     return readmeSource.indexOf(item) === -1
   })
 
-  t.deepEqual(missingReadmeCopy, [], 'README describes v2.3.0 TRON-oriented scope and does not overclaim unavailable features')
+  t.deepEqual(missingReadmeCopy, [], 'README describes the TRON-oriented scope without overclaiming unavailable features')
   t.end()
 })
 
@@ -377,9 +395,9 @@ test('Remix 2.2.0 home parity keeps interactive controls accessible and named', 
   var requiredLabels = [
     'aria-label="Create workspace"',
     'aria-label="Open TRON DApp template"',
-    'aria-label="Connect wallet"',
+    'data-id="landingWalletConnectEntry" data-i18n-aria-label=$' + '{wallet.title} aria-label=$' + '{wallet.title}',
     'aria-label="Open all plugins"',
-    'aria-label="Open verification lookup"'
+    'data-id="landingVerificationTabLookup"'
   ]
   var missingLabels = requiredLabels.filter(function (label) {
     return homeParitySource.indexOf(label) === -1
@@ -391,7 +409,7 @@ test('Remix 2.2.0 home parity keeps interactive controls accessible and named', 
 
 test('Remix 2.2.0 home parity interactive non-button controls are keyboard reachable', function (t) {
   var landingSource = fs.readFileSync(landingSourcePath, 'utf8')
-  var createContractAction = 'data-id="quickStartCreateContract" onclick=$' + '{() => createNewFile()}'
+  var createContractAction = 'data-id="quickStartCreateContract" onclick=$' + "{(event) => runHomeAction(event, 'create-contract', createNewFile)}"
   var requiredSemantics = [
     'data-id="landingExploreAllPluginsButton" role="button" tabindex="0"',
     createContractAction
@@ -422,8 +440,8 @@ test('Remix 2.2.0 home parity source exposes user feedback and blocked states', 
   var topHeaderSource = fs.readFileSync(topHeaderSourcePath, 'utf8')
   var combinedSource = landingSource + '\n' + contractVerificationSource + '\n' + topHeaderSource
   var requiredFeedback = [
-    'TronScan status query',
-    'flattened-source checklist',
+    'FullNode bytecode comparison',
+    'flattened source',
     'Download flattened .sol',
     'No notifications yet.'
   ]
@@ -462,7 +480,7 @@ test('Remix 2.2.0 home parity documents non-applicable external services instead
     'account sign-in is token-only',
     'GitHub private read/write uses browser token MVP',
     'notifications use the local Home action center',
-    'external EVM verification providers are documented in the verification plugin as not applicable to TRON',
+    'external EVM verification providers are not used as TRON backends',
     'Git init is replaced by a frontend Git workflow'
   ]
   var missingBlockedStates = blockedStates.filter(function (state) {

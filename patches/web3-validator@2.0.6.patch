@@ -1,0 +1,62 @@
+diff --git a/lib/commonjs/validator.js b/lib/commonjs/validator.js
+index 48663840f5613d63ba8ec5826b55ed38eb9c1bfc..595c616ae49fad56fe8cb7b74f4b400a35536782 100644
+--- a/lib/commonjs/validator.js
++++ b/lib/commonjs/validator.js
+@@ -67,9 +67,11 @@ const convertToZod = (schema) => {
+         if (!formats_js_1.default[schema.format]) {
+             throw new web3_errors_1.SchemaFormatError(schema.format);
+         }
+-        return zod_1.z.any().refine(formats_js_1.default[schema.format], (value) => ({
+-            params: { value, format: schema.format },
+-        }));
++        return zod_1.z.any().superRefine((value, ctx) => {
++            if (!formats_js_1.default[schema.format](value)) {
++                ctx.addIssue({ code: "custom", params: { value, format: schema.format } });
++            }
++        });
+     }
+     if ((schema === null || schema === void 0 ? void 0 : schema.type) &&
+         (schema === null || schema === void 0 ? void 0 : schema.type) !== 'object' &&
+@@ -137,6 +139,11 @@ class Validator {
+                     }
+                     params = { value };
+                 }
++                // Zod 4's required object wrapper rejects absent fields before refinements.
++                if (error.code === "invalid_type" && error.expected === "nonoptional") {
++                    message = `value at "/${schemaPath}" is required`;
++                    params = { value: undefined };
++                }
+                 return {
+                     keyword: keyword !== null && keyword !== void 0 ? keyword : field,
+                     instancePath: instancePath ? `/${instancePath}` : '',
+diff --git a/lib/esm/validator.js b/lib/esm/validator.js
+index 32f52acb286790872b35afbcd2ba52467014c8a9..543dc98354bd794ce9a5ef9a4b2dbe900df6e176 100644
+--- a/lib/esm/validator.js
++++ b/lib/esm/validator.js
+@@ -61,9 +61,11 @@ const convertToZod = (schema) => {
+         if (!formats[schema.format]) {
+             throw new SchemaFormatError(schema.format);
+         }
+-        return z.any().refine(formats[schema.format], (value) => ({
+-            params: { value, format: schema.format },
+-        }));
++        return z.any().superRefine((value, ctx) => {
++            if (!formats[schema.format](value)) {
++                ctx.addIssue({ code: "custom", params: { value, format: schema.format } });
++            }
++        });
+     }
+     if ((schema === null || schema === void 0 ? void 0 : schema.type) &&
+         (schema === null || schema === void 0 ? void 0 : schema.type) !== 'object' &&
+@@ -131,6 +133,11 @@ export class Validator {
+                     }
+                     params = { value };
+                 }
++                // Zod 4's required object wrapper rejects absent fields before refinements.
++                if (error.code === "invalid_type" && error.expected === "nonoptional") {
++                    message = `value at "/${schemaPath}" is required`;
++                    params = { value: undefined };
++                }
+                 return {
+                     keyword: keyword !== null && keyword !== void 0 ? keyword : field,
+                     instancePath: instancePath ? `/${instancePath}` : '',

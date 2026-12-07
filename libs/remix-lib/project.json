@@ -6,10 +6,7 @@
   "generators": {},
   "targets": {
     "lint": {
-      "executor": "@nrwl/linter:eslint",
-      "outputs": [
-        "{options.outputFile}"
-      ],
+      "executor": "@nx/eslint:lint",
       "options": {
         "lintFilePatterns": [
           "libs/remix-lib/**/*.{ts,tsx}"
@@ -18,14 +15,15 @@
       }
     },
     "build": {
-      "executor": "@nrwl/js:tsc",
+      "executor": "@nx/js:tsc",
       "options": {
         "outputPath": "build/libs/remix-lib",
         "tsConfig": "libs/remix-lib/tsconfig.lib.json",
         "packageJson": "libs/remix-lib/package.json",
         "main": "libs/remix-lib/src/index.ts",
         "assets": [
-          "libs/remix-lib/*.md"
+          "libs/remix-lib/*.md",
+          { "input": "libs/remix-lib/src/execution", "glob": "receipt-status.js", "output": "src/execution" }
         ],
         "sourceMap": false
       }

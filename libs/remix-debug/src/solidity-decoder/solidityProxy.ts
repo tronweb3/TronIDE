@@ -18,7 +18,7 @@
  */
 
 'use strict'
-import { util } from '@remix-project/remix-lib'
+import { execution } from '@remix-project/remix-lib'
 import { isContractCreation } from '../trace/traceHelper'
 import { extractStateVariables } from './stateDecoder'
 import { extractContractDefinitions, extractStatesDefinitions } from './astHelper'
@@ -111,7 +111,7 @@ export class SolidityProxy {
     */
   async extractStateVariablesAt (vmtraceIndex) {
     const contract = await this.contractObjectAt(vmtraceIndex)
-    return this.extractStateVariables(contract.name)
+    return contract ? this.extractStateVariables(contract.qualifiedName) : []
   }
 
   /**
@@ -144,16 +144,8 @@ export class SolidityProxy {
 }
 
 function contractObjectFromCode (contracts, code, address) {
-  const isCreation = isContractCreation(address)
-  for (const file in contracts) {
-    for (const contract in contracts[file]) {
-      const bytecode = isCreation ? contracts[file][contract].evm.bytecode.object : contracts[file][contract].evm.deployedBytecode.object
-      if (util.compareByteCode(code, '0x' + bytecode)) {
-        return { name: contract, contract: contracts[file][contract] }
-      }
-    }
-  }
-  return null
+  const match = execution.resolveContract(code, contracts, isContractCreation(address))
+  return match ? { name: match.name, file: match.file, qualifiedName: match.file + ':' + match.name, contract: match.object } : null
 }
 
 class Cache {
@@ -167,8 +159,8 @@ class Cache {
   }
 
   reset () {
-    this.contractObjectByAddress = {}
-    this.stateVariablesByContractName = {}
+    this.contractObjectByAddress = Object.create(null)
+    this.stateVariablesByContractName = Object.create(null)
     this.contractDeclarations = null
     this.statesDefinitions = null
   }

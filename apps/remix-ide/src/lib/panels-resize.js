@@ -82,7 +82,7 @@ export default class PanelsResize {
       this.setPosition(event)
     }
 
-    return yo`<div onmousedown=${mousedown} class=${css.dragbar}></div>`
+    return yo`<div data-id=${this.type === 'right' ? 'panelsResizeRight' : 'panelsResizeLeft'} aria-hidden="true" onmousedown=${mousedown} class=${css.dragbar}></div>`
   }
 
   calculatePanelWidth (event) {

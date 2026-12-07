@@ -9,6 +9,7 @@ var path = require('path')
 var test = require('tape')
 
 var root = path.join(__dirname, '..', '..', '..')
+var cspPolicy = require(path.join(root, 'apps/remix-ide/csp-policy'))
 
 function readRoot (relativePath) {
   return fs.readFileSync(path.join(root, relativePath), 'utf8')
@@ -19,17 +20,18 @@ function readIdeSource (relativePath) {
 }
 
 test('app shell and nginx config provide CSP and clickjacking headers', function (t) {
-  const indexHtml = readIdeSource('index.html')
-  const webpackIndexHtml = readIdeSource('webpack.index.html')
+  const indexHtml = cspPolicy.injectMetaPolicies(readIdeSource('index.html'))
+  const releaseNotesHtml = cspPolicy.injectMetaPolicies(readIdeSource('release-notes.html'))
   const nginxConfig = readRoot('apps/remix-ide/nginx.conf')
 
-  t.ok(/http-equiv="Content-Security-Policy"/.test(indexHtml), 'index.html has a CSP meta fallback')
-  t.ok(/http-equiv="Content-Security-Policy"/.test(webpackIndexHtml), 'webpack.index.html has a CSP meta fallback')
+  t.ok(/http-equiv="Content-Security-Policy"/.test(indexHtml), 'index.html has the primary CSP meta policy')
+  t.ok(/http-equiv="Content-Security-Policy"/.test(releaseNotesHtml), 'release-notes.html has the primary CSP meta policy')
   t.ok(/default-src 'self'/.test(indexHtml), 'CSP defaults to self')
   t.ok(/object-src 'none'/.test(indexHtml), 'CSP disables object/embed content')
   t.ok(/connect-src/.test(indexHtml), 'CSP defines connect-src for browser RPC/API calls')
   t.ok(/tronprotocol\.github\.io/.test(indexHtml), 'CSP allows TRON compiler source')
-  t.ok(/add_header Content-Security-Policy/.test(nginxConfig), 'nginx sends CSP as a response header')
+  t.notOk(/unsafe-eval|tronprotocol\.github\.io/.test(releaseNotesHtml), 'Release Notes does not inherit workbench-only capabilities')
+  t.ok(/add_header Content-Security-Policy/.test(nginxConfig), 'nginx sends the header-only CSP enhancement')
   t.ok(/frame-ancestors 'self'/.test(nginxConfig), 'nginx CSP controls embedding with frame-ancestors')
   t.ok(/add_header X-Frame-Options "SAMEORIGIN" always/.test(nginxConfig), 'nginx sends X-Frame-Options SAMEORIGIN')
   t.end()
@@ -49,21 +51,22 @@ test('TronGrid API key config is explicitly public and legacy TRON_PRO_API_KEY i
   t.end()
 })
 
-test('Contract verification API endpoints are configurable and retryable', function (t) {
+test('Contract verification uses official FullNode JSON-RPC without explorer API overrides', function (t) {
   const source = readIdeSource('app/tabs/contract-verification-tab.js')
+  const verifier = readIdeSource('app/lib/tron-contract-verifier.js')
   const webpackConfig = readRoot('apps/remix-ide/webpack.config.js')
+  const envExample = readRoot('.env.example')
+  const combined = source + '\n' + verifier + '\n' + webpackConfig + '\n' + envExample
 
-  t.ok(/parseEndpointList/.test(source), 'endpoint override parser exists')
-  t.ok(/TRONSCAN_MAINNET_CONTRACT_API_URLS/.test(source), 'mainnet contract API endpoint is build-configurable')
-  t.ok(/TRONSCAN_NILE_CONTRACT_API_URLS/.test(source), 'nile contract API endpoint is build-configurable')
-  t.ok(/TRONSCAN_SHASTA_CONTRACT_API_URLS/.test(source), 'shasta contract API endpoint is build-configurable')
-  t.ok(/TRONSCAN_MAINNET_CONTRACT_API_URLS/.test(webpackConfig), 'webpack exposes mainnet contract API override')
-  t.notOk(/env\[envName\]/.test(source), 'endpoint overrides use static env references that DefinePlugin can inline')
-  t.ok(/const contractApis = target\.apis/.test(source), 'status checks use an endpoint list, not a single hardcoded URL')
-  t.ok(/contractApis\.flatMap/.test(source), 'status checks retry both query shapes across configured endpoints')
-  t.ok(/contract status endpoint failed/.test(source), 'failed endpoints emit diagnostics before trying fallbacks')
-  t.ok(/extractContractFromStatusPayload/.test(source), 'status checks validate response payload semantics before stopping retries')
-  t.ok(/reported no contract for the address[\s\S]*?\n\s*continue/.test(source), 'empty 2xx responses continue to the next fallback')
+  t.ok(/TRON_NETWORKS/.test(verifier), 'the verifier defines explicit TRON network targets')
+  t.ok(/eth_getCode/.test(verifier), 'runtime code comes from the official JSON-RPC method')
+  t.ok(/https:\/\/api\.trongrid\.io\/jsonrpc/.test(verifier), 'mainnet uses the official TronGrid JSON-RPC endpoint')
+  t.ok(/https:\/\/nile\.trongrid\.io\/jsonrpc/.test(verifier), 'Nile uses the official TronGrid JSON-RPC endpoint')
+  t.ok(/https:\/\/api\.shasta\.trongrid\.io\/jsonrpc/.test(verifier), 'Shasta uses the official TronGrid JSON-RPC endpoint')
+  t.ok(/fetchRuntimeBytecode/.test(source), 'the panel reads runtime bytecode locally')
+  t.ok(/verifyCompilationAgainstChain/.test(source), 'the panel compares compiled and on-chain runtime bytecode locally')
+  t.notOk(/TRONSCAN_(?:MAINNET|NILE|SHASTA)_CONTRACT_API_URLS/.test(combined), 'explorer contract API overrides are removed from the build')
+  t.notOk(/nileapi\.tronscan|shastapi\.tronscan|apilist\.tronscanapi/.test(combined), 'explorer contract API URLs are not bundled')
   t.end()
 })
 
@@ -131,6 +134,11 @@ test('Production dependency audit overrides are explicit and release-scoped', fu
   t.notOk(/\n {2}uuid@(3|8)\.\d+\.\d+: \{\}/.test(lockfile), 'lockfile no longer has vulnerable uuid 3.x/8.x snapshots')
   t.equal(overrides['web3-core-subscriptions'], 'link:libs/web3-core-subscriptions-patched', 'web3 subscription prototype-pollution advisory is patched locally')
   t.equal(overrides.elliptic, 'link:libs/elliptic-patched', 'elliptic RFC6979 nonce advisory is patched locally')
+  t.equal(rootPackage.dependencies.qs, '6.16.1', 'direct query parsing uses the patched qs release')
+  t.equal(overrides.qs, '6.16.1', 'transitive query parsing uses the patched qs release')
+  t.equal(overrides['fast-uri'], '3.1.9', 'schema validation uses the patched fast-uri release')
+  t.notOk(/\n {2}qs@(?!6\.16\.1:)[^:\n]+:/.test(lockfile), 'lockfile resolves every qs edge to the patched release')
+  t.notOk(/\n {2}fast-uri@(?!3\.1\.9:)[^:\n]+:/.test(lockfile), 'lockfile resolves every fast-uri edge to the patched release')
 
   const bzzPackage = JSON.parse(readRoot('libs/web3-bzz-disabled/package.json'))
   const bzzSource = readRoot('libs/web3-bzz-disabled/index.js')

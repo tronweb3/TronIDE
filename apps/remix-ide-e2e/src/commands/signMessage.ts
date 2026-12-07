@@ -18,6 +18,7 @@
  */
 
 import { NightwatchBrowser } from 'nightwatch'
+import { TronWeb, Trx, utils } from 'tronweb'
 
 const EventEmitter = require('events')
 
@@ -36,28 +37,34 @@ class SelectContract extends EventEmitter {
 
 function signMsg (browser: NightwatchBrowser, msg: string, cb: (hash: { value: string }, signature: { value: string }) => void) {
   let hash, signature
+  let network = ''
+  const account = '0xCA35b7d915458EF540aDe6068dFe2F44E8fa733c'
   browser
-    .waitForElementPresent('i[id="remixRunSignMsg"]')
-    .click('i[id="remixRunSignMsg"]')
-    .waitForElementVisible('textarea[id="prompt_text"]')
-    .setValue('textarea[id="prompt_text"]', msg, () => {
-      browser.modalFooterOKClick().perform(
-        (client, done) => {
-          browser.waitForElementVisible('span[id="remixRunSignMsgHash"]').getText('span[id="remixRunSignMsgHash"]', (v) => { hash = v; done() })
-        }
-      )
-        .perform(
-          (client, done) => {
-            browser.waitForElementVisible('span[id="remixRunSignMsgSignature"]').getText('span[id="remixRunSignMsgSignature"]', (v) => { signature = v; done() })
-          }
-        )
-        .modalFooterOKClick()
-        .perform(
-          () => {
-            cb(hash, signature)
-          }
-        )
+    .assert.valueEquals('#selectExEnvOptions', 'vm-tron')
+    .assert.valueEquals('#txorigin', account)
+    .execute(function () { return document.querySelector('[data-id="settingsNetworkEnv"]').textContent.trim() }, [], result => { network = String(result.value) })
+    .waitForElementPresent('[data-id="settingsRemixRunSignMsg"]')
+    .click('[data-id="settingsRemixRunSignMsg"]')
+    .waitForElementVisible('[data-id="modalDialogCustomPromptText"]')
+    .setValue('[data-id="modalDialogCustomPromptText"]', msg)
+    .modalFooterOKClick()
+    .waitForElementContainsText('#modal-dialog', 'Confirm message signature', 10000)
+    .getText('#modal-dialog', result => {
+      const text = String(result.value)
+      for (const value of [account, network || 'Unknown', msg]) browser.assert.ok(text.includes(value), `confirmation discloses ${value}`)
+      browser.assert.ok(/Provider\s*:\s*vm(?:\s|$)/.test(text), 'confirmation uses the VM provider')
     })
+    .assert.containsText('#modal-footer-ok', 'Sign')
+    .modalFooterOKClick()
+    .waitForElementVisible('[data-id="settingsRemixRunSignMsgHash"]')
+    .getText('[data-id="settingsRemixRunSignMsgHash"]', result => { hash = result })
+    .getText('[data-id="settingsRemixRunSignMsgSignature"]', result => {
+      signature = result
+      browser.assert.equal(hash.value, utils.message.hashMessage(msg), 'hash binds the exact message')
+      browser.assert.equal(Trx.verifyMessageV2(msg, String(result.value)), TronWeb.address.fromHex(account), 'actual signature recovers the exact built-in account')
+    })
+    .modalFooterOKClick()
+    .perform(() => cb(hash, signature))
 }
 
 module.exports = SelectContract

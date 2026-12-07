@@ -6,10 +6,7 @@
   "generators": {},
   "targets": {
     "lint": {
-      "executor": "@nrwl/linter:eslint",
-      "outputs": [
-        "{options.outputFile}"
-      ],
+      "executor": "@nx/eslint:lint",
       "options": {
         "lintFilePatterns": [
           "libs/remix-core-plugin/**/*.{ts,tsx}"
@@ -18,7 +15,7 @@
       }
     },
     "build": {
-      "executor": "@nrwl/js:tsc",
+      "executor": "@nx/js:tsc",
       "options": {
         "outputPath": "build/libs/core-plugin",
         "tsConfig": "libs/remix-core-plugin/tsconfig.lib.json",

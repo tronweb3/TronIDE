@@ -38,11 +38,21 @@ export class CompilerArtefacts extends Plugin {
   }
 
   clear () {
+    delete (this as any).__last
     this.compilersArtefacts = {}
     this.compilersArtefactsPerFile = {}
   }
 
   onActivation () {
+    const invalidate = () => {
+      delete (this as any).__last
+      delete this.compilersArtefacts.__last
+    }
+    this.on('solidity', 'compilationFailed', invalidate)
+    this.on('filePanel', 'setWorkspace', () => this.clear())
+    this.on('fileManager', 'noFileSelected', (context) => {
+      if (context?.reason !== 'navigation') invalidate()
+    })
     const saveCompilationPerFileResult = (file, source, languageVersion, data) => {
       this.compilersArtefactsPerFile[file] = new CompilerAbstract(languageVersion, data, source)
     }

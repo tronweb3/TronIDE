@@ -18,58 +18,79 @@
  */
 
 import isElectron from 'is-electron'
-import { WebsocketPlugin } from '@remixproject/engine-web'
+import { SecureWebsocketPlugin } from '../components/secure-websocket-plugin'
 import * as packageJson from '../../../../../package.json'
-import { version as remixdVersion } from '../../../../../libs/remixd/package.json'
-var yo = require('yo-yo')
 var modalDialog = require('../ui/modaldialog')
 var modalDialogCustom = require('../ui/modal-dialog-custom')
-var copyToClipboard = require('../ui/copy-to-clipboard')
 
-function createSessionToken () {
-  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
-    const bytes = new Uint8Array(16)
-    crypto.getRandomValues(bytes)
-    return Array.from(bytes).map((byte) => byte.toString(16).padStart(2, '0')).join('')
-  }
-  return String(Date.now()) + String(Math.random()).slice(2)
-}
-
-var csjs = require('csjs-inject')
-
-var css = csjs`
-  .dialog {
-    display: flex;
-    flex-direction: column;
-  }
-  .dialogParagraph {
-    margin-bottom: 2em;
-    word-break: break-word;
-  }
-`
 const LOCALHOST = ' - connect to localhost - '
+// A direct Remixd activation can race the workspace selector's initial
+// restore. Keep the provider handshake alive while that mutation finishes,
+// but still fail closed instead of leaving an apparently-connected plugin
+// with no workspace.
+const LOCALHOST_WORKSPACE_RETRY_MS = 100
+const LOCALHOST_WORKSPACE_WAIT_MS = 15000
 
 const profile = {
   name: 'remixd',
   displayName: 'RemixD',
   url: 'ws://127.0.0.1:65520',
-  methods: ['folderIsReadOnly', 'resolveDirectory', 'get', 'exists', 'isFile', 'set', 'rename', 'remove', 'isDirectory', 'list', 'createDir'],
+  methods: ['folderIsReadOnly', 'getSharedFolderIdentity', 'getMutationContext', 'setIfUnchanged', 'resolveDirectory', 'get', 'exists', 'isFile', 'set', 'rename', 'remove', 'isDirectory', 'list', 'createDir'],
   events: [],
   description: 'Using Remixd daemon, allow to access file system',
   kind: 'other',
   version: packageJson.version
 }
 
-export class RemixdHandle extends WebsocketPlugin {
-  constructor (localhostProvider, appManager) {
+export class RemixdHandle extends SecureWebsocketPlugin {
+  constructor (localhostProvider, appManager, getReviewContext) {
     super(profile)
     this.localhostProvider = localhostProvider
     this.appManager = appManager
+    this.getReviewContext = getReviewContext
+    this._activationGeneration = 0
+    this._pendingActivation = false
+    this._workspaceActivationRequested = false
+    this._providerInitPromise = null
+    localhostProvider.event?.on?.('rootFolderChanged', () => this.onLocalConnectionLost())
+    // PluginManager adds a plugin to `actives` only after its activate hook
+    // resolves. Do the provider handshake from the manager's activation event
+    // instead of from activate(), otherwise RemixDProvider.init() calls back
+    // into manager.call while remixd is still considered inactive and starts a
+    // second activation of the same plugin.
+    this._onManagerActivated = (activatedProfile) => {
+      if (!activatedProfile || activatedProfile.name !== this.name || !this._pendingActivation) return
+      this._pendingActivation = false
+      const generation = this._activationGeneration
+      this._providerInitPromise = this._initialiseProvider(generation)
+      // Direct manager activation (Electron or Plugin Manager) does not have
+      // a FilePanel.setWorkspace caller waiting for readiness. Consume errors
+      // here so they are reported without an unhandled rejection; callers that
+      // requested localhost also await the same promise via whenReady().
+      this._providerInitPromise.catch(async (error) => {
+        if (generation !== this._activationGeneration) return
+        await reportConnectionFailure(error)
+        if (this.appManager.actives.includes(this.name)) {
+          // This is an internal rollback, not a plugin request. Calling the
+          // permission-checked API here can be denied when the activation
+          // event has no requestFrom; toggleActive is the manager's internal
+          // fail-closed path.
+          this.appManager.toggleActive(this.name).catch(() => {})
+        }
+      })
+    }
+    if (this.appManager.event && typeof this.appManager.event.on === 'function') {
+      this.appManager.event.on('activate', this._onManagerActivated)
+    }
   }
 
-  deactivate () {
-    if (super.socket) super.deactivate()
-    // this.appManager.deactivatePlugin('git') // plugin call doesn't work.. see issue https://github.com/ethereum/remix-plugin/issues/342
+  async deactivate () {
+    this._activationGeneration++
+    this._pendingActivation = false
+    this._workspaceActivationRequested = false
+    this._providerInitPromise = null
+    await super.deactivate()
+    // this.appManager.deactivatePlugin('git') // plugin call is not supported by the host app
     if (this.appManager.actives.includes('hardhat')) this.appManager.deactivatePlugin('hardhat')
     if (this.appManager.actives.includes('slither')) this.appManager.deactivatePlugin('slither')
     this.localhostProvider.close((error) => {
@@ -78,11 +99,31 @@ export class RemixdHandle extends WebsocketPlugin {
   }
 
   activate () {
-    this.connectToLocalhost()
+    return this.connectToLocalhost()
+  }
+
+  connect (url) {
+    // The per-session token is transport state, not plugin identity. Keeping it
+    // out of profile.url lets the manager retain an immutable permission-bound
+    // profile while the websocket still connects to the authenticated endpoint.
+    return this.connectToLocalService(url)
+  }
+
+  requestWorkspaceActivation () {
+    this._workspaceActivationRequested = true
+  }
+
+  clearWorkspaceActivationRequest () {
+    this._workspaceActivationRequested = false
+  }
+
+  async whenReady () {
+    if (this._providerInitPromise) await this._providerInitPromise
+    if (!this.localhostProvider.isConnected()) throw new Error('Remixd provider is not connected.')
   }
 
   async canceled () {
-    // await this.appManager.deactivatePlugin('git') // plugin call doesn't work.. see issue https://github.com/ethereum/remix-plugin/issues/342
+    // await this.appManager.deactivatePlugin('git') // plugin call is not supported by the host app
     await this.appManager.deactivatePlugin('remixd')
   }
 
@@ -93,107 +134,116 @@ export class RemixdHandle extends WebsocketPlugin {
     * @param {String} txHash - hash of the transaction
     */
   async connectToLocalhost () {
-    const connection = (error) => {
-      if (error) {
-        console.log(error)
-        modalDialogCustom.alert(
-          'Cannot connect to the remixd daemon. ' +
-          'Please make sure you have the remixd running in the background.'
-        )
-        this.canceled()
-      } else {
-        const intervalId = setInterval(() => {
-          if (!this.socket || (this.socket && this.socket.readyState === 3)) { // 3 means connection closed
-            clearInterval(intervalId)
-            console.log(error)
-            modalDialogCustom.alert(
-              'Connection to remixd terminated. ' +
-              'Please make sure remixd is still running in the background.'
-            )
-            this.canceled()
-          }
-        }, 3000)
-        this.localhostProvider.init(() => {
-          this.call('filePanel', 'setWorkspace', { name: LOCALHOST, isLocalhost: true }, true)
-        })
-        this.call('manager', 'activatePlugin', 'hardhat')
-        this.call('manager', 'activatePlugin', 'slither')
-      }
+    const connection = async () => {
+      const generation = this._activationGeneration
+      this.localhostProvider.preInit()
+      // SecureWebsocketPlugin applies one deadline to token negotiation and the
+      // daemon's plugin handshake.
+      await super.activate()
+      if (generation !== this._activationGeneration) throw new Error('Local plugin connection canceled.')
+      // The manager marks remixd active only after this hook returns. Provider
+      // init must therefore be deferred to _onManagerActivated above; calling
+      // localhostProvider.init() here makes its manager.call('remixd', ...)
+      // recursively activate the plugin while it is still inactive.
+      this._pendingActivation = true
     }
+
     if (this.localhostProvider.isConnected()) {
-      this.deactivate()
-    } else if (!isElectron()) {
+      return this.deactivate()
+    }
+
+    if (!isElectron()) {
+      const { remixdDialog } = await import(/* webpackChunkName: "remixd-reconnect" */ '../../lib/remixd-reconnect-guard')
       // warn the user only if he/she is in the browser context
-      modalDialog(
-        'Connect to localhost',
-        remixdDialog(),
-        {
-          label: 'Connect',
-          fn: () => {
-            try {
-              this.localhostProvider.preInit()
-              const token = createSessionToken()
-              this.profile.url = `ws://127.0.0.1:65520?remixdToken=${encodeURIComponent(token)}`
-              super.activate()
-              setTimeout(() => {
-                if (!this.socket || (this.socket && this.socket.readyState === 3)) { // 3 means connection closed
-                  connection(new Error('Connection with daemon failed.'))
-                } else {
-                  connection()
-                }
-              }, 3000)
-            } catch (error) {
-              connection(error)
+      return new Promise((resolve, reject) => {
+        modalDialog(
+          'Connect to localhost',
+          remixdDialog(),
+          {
+            label: 'Connect',
+            fn: async () => {
+              try {
+                await connection()
+                resolve()
+              } catch (error) {
+                await reportConnectionFailure(error)
+                reject(error)
+              }
             }
+          },
+          {
+            label: 'Cancel',
+            fn: () => reject(new Error('Remixd connection cancelled.'))
           }
-        },
-        {
-          label: 'Cancel',
-          fn: () => {
-            this.canceled()
-          }
+        )
+      })
+    }
+
+    try {
+      await connection()
+    } catch (error) {
+      await reportConnectionFailure(error)
+      throw error
+    }
+  }
+
+  onLocalConnectionLost () {
+    // Restarting remixd can change its shared root. Never reconnect and resume
+    // autosave against that new directory without an explicit user action.
+    this._activationGeneration++
+    this._pendingActivation = false
+    this.localhostProvider.invalidateConnection()
+    this.disconnect()
+    if (this.appManager.actives.includes(this.name)) {
+      this.appManager.toggleActive(this.name).catch(error => {
+        this.localhostProvider.close(() => {})
+        reportConnectionFailure(error)
+      })
+    } else this.localhostProvider.close(() => {})
+    modalDialogCustom.alert('Connection to remixd terminated. Reconnect explicitly after checking the shared folder and copying any unsaved edits.')
+  }
+
+  callPluginMethod (key, args) {
+    if (['set', 'setIfUnchanged', 'rename', 'remove', 'createDir'].includes(key)) {
+      const review = this.getReviewContext?.()
+      if (!review || review.enabled !== false) throw Object.assign(new Error('Local file changes are blocked in Review mode.'), { code: 'REVIEW_MODE' })
+      this.localhostProvider._assertReviewWritable()
+    }
+    return super.callPluginMethod(key, args)
+  }
+
+  async _initialiseProvider (generation) {
+    await new Promise((resolve, reject) => {
+      this.localhostProvider.init((error) => error ? reject(error) : resolve())
+    })
+    if (generation !== this._activationGeneration) return
+    // beforeReady has verified retained local sessions. If localhost is still
+    // selected, publishing it again would save/close a live draft as navigation.
+    if (!this._workspaceActivationRequested && !await this.localhostProvider._resumeVerifiedWorkspace?.()) {
+      const deadline = Date.now() + LOCALHOST_WORKSPACE_WAIT_MS
+      while (generation === this._activationGeneration) {
+        try {
+          await this.call('filePanel', 'setWorkspace', { name: LOCALHOST, isLocalhost: true }, true, true)
+          break
+        } catch (error) {
+          const message = error && error.message ? error.message : String(error)
+          if (!message.includes('Another workspace change is already in progress') || Date.now() >= deadline) throw error
+          await new Promise(resolve => setTimeout(resolve, LOCALHOST_WORKSPACE_RETRY_MS))
         }
-      )
-    } else {
-      try {
-        const token = createSessionToken()
-        this.profile.url = `ws://127.0.0.1:65520?remixdToken=${encodeURIComponent(token)}`
-        super.activate()
-        setTimeout(() => { connection() }, 2000)
-      } catch (error) {
-        connection(error)
       }
     }
+    if (generation !== this._activationGeneration) return
+    this.call('manager', 'activatePlugin', 'hardhat').catch(() => {})
+    this.call('manager', 'activatePlugin', 'slither').catch(() => {})
   }
 }
 
-function remixdDialog () {
-  const commandText = 'remixd -s <path-to-the-shared-folder> -u <remix-ide-instance-URL>'
-  return yo`
-    <div class=${css.dialog}>
-      <div class=${css.dialogParagraph}>
-        Access your local file system from TronIDE using <a target="_blank" rel="noopener noreferrer" href="https://www.npmjs.com/package/@remix-project/remixd">Remixd NPM package</a>.<br/><br/>
-        Remixd needs to be running in the background to load the files in localhost workspace. For more info, please check the <a target="_blank" rel="noopener noreferrer" href="https://remix-ide.readthedocs.io/en/latest/remixd.html">Remixd tutorial</a>.
-      </div>
-      <div class=${css.dialogParagraph}>
-        If you are just looking for the remixd command, here it is:
-        <br><br><b>${commandText}</b>
-        <span class="">${copyToClipboard(() => commandText)}</span>
-      </div>
-      <div class=${css.dialogParagraph}>
-        When connected, a session will be started between <em>${window.location.origin}</em> and your local file system at <i>ws://127.0.0.1:65520</i>.
-         The shared folder will be in the "File Explorers" workspace named "localhost".
-        <br/>Read more about other <a target="_blank" rel="noopener noreferrer" href="https://remix-ide.readthedocs.io/en/latest/remixd.html#ports-usage">Remixd ports usage</a>
-      </div>
-      <div class=${css.dialogParagraph}>
-        This feature is still in Alpha. We recommend to keep a backup of the shared folder.
-      </div>
-      <div class=${css.dialogParagraph}>
-        <h6 class="text-danger">
-          Before using, make sure remixd version is latest i.e. <b>${remixdVersion}</b>
-          <br><a target="_blank" rel="noopener noreferrer" href="https://remix-ide.readthedocs.io/en/latest/remixd.html#update-to-the-latest-remixd">Read here how to update it</a>
-        </h6>
-      </div>
-    </div>
-  `
+async function reportConnectionFailure (error) {
+  console.log(error)
+  if (error?.code === 'LOCAL_DRAFT_RECOVERY') return modalDialogCustom.alert(error.message)
+  modalDialogCustom.alert(
+    'Cannot connect to the remixd daemon. ' +
+    'Use the TronIDE authenticated helper for this release; daemons without /remixd-token are incompatible. ' +
+    'Check that the helper is running and this site has Local Network Access permission.'
+  )
 }

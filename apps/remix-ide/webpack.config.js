@@ -17,37 +17,35 @@
  * limitations under the License.
  */
 
-const nxWebpack = require('@nrwl/react/plugins/webpack');
+const TeachingAssetsPlugin = require('./teaching-assets-plugin');
+const { composePlugins, withNx } = require('@nx/webpack');
+const { withReact } = require('@nx/react');
 const webpack = require('webpack');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const zlib = require('zlib');
+const { promisify } = require('util');
 const packageJson = require('../../package.json');
+const {
+  HEADER_ONLY_POLICY,
+  injectMetaPolicies
+} = require('./csp-policy');
 
-// Single source of truth for the Content-Security-Policy. This must stay in
-// sync with the <meta http-equiv="Content-Security-Policy"> in src/index.html /
-// src/webpack.index.html, the nginx `add_header Content-Security-Policy`
-// (apps/remix-ide/nginx.conf), and the generated `_headers` file (build.sh).
-//
-// Sending the CSP as a *response header* (here for the dev-server, via _headers
-// for static prod hosting, via nginx for the Docker image) is more reliable
-// than a <meta> tag and is the only way to honour header-only directives such
-// as `frame-ancestors`, which a <meta> CSP silently ignores.
-const CONTENT_SECURITY_POLICY = [
-  "default-src 'self'",
-  "base-uri 'self'",
-  "object-src 'none'",
-  "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://kit.fontawesome.com https://www.googletagmanager.com https://www.google-analytics.com https://tronprotocol.github.io https://binaries.soliditylang.org",
-  "style-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://use.fontawesome.com https://*.fontawesome.com",
-  "font-src 'self' data: https://use.fontawesome.com https://*.fontawesome.com https://cdnjs.cloudflare.com",
-  "img-src 'self' data: blob: https:",
-  "connect-src 'self' http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:* https: wss:",
-  "frame-src 'self' http://localhost:* https:",
-  "worker-src 'self' blob:",
-  "form-action 'self'",
-  // Header-only directive — ignored when delivered via <meta>.
-  "frame-ancestors 'self'"
-].join('; ');
+const brotliCompress = promisify(zlib.brotliCompress);
+
+// Workbench plugin profiles only need the application version. Do not ship
+// build scripts and dependency manifests to the browser with that value.
+// Match this file exactly: dependency package metadata and the Node-side
+// require above must retain their full contents.
+const rootPackageJsonPath = path.resolve(__dirname, '../../package.json');
+const browserPackageMetadataRule = {
+  resource: (resourcePath) => resourcePath === rootPackageJsonPath,
+  type: 'json',
+  parser: {
+    parse: (source) => ({ version: JSON.parse(source).version })
+  }
+};
 
 class DropSourceMapAssetsPlugin {
   apply (compiler) {
@@ -61,6 +59,92 @@ class DropSourceMapAssetsPlugin {
           Object.keys(assets)
             .filter((assetName) => assetName.endsWith('.map'))
             .forEach((assetName) => compilation.deleteAsset(assetName))
+        }
+      )
+    })
+  }
+}
+
+// Keep the two HTML entry documents readable while sourcing their policies
+// from csp-policy.js. Injection happens after Nx/webpack has emitted HTML, so
+// both disk builds and the in-memory development server receive real policies.
+class InjectMetaCspPlugin {
+  apply (compiler) {
+    compiler.hooks.thisCompilation.tap('InjectMetaCspPlugin', (compilation) => {
+      compilation.hooks.processAssets.tap(
+        {
+          name: 'InjectMetaCspPlugin',
+          stage: compiler.webpack.Compilation.PROCESS_ASSETS_STAGE_SUMMARIZE
+        },
+        (assets) => {
+          Object.keys(assets)
+            .filter((assetName) => assetName.endsWith('.html'))
+            .forEach((assetName) => {
+              const asset = compilation.getAsset(assetName)
+              const rawSource = asset.source.source()
+              const source = typeof rawSource === 'string'
+                ? rawSource
+                : Buffer.from(rawSource).toString('utf8')
+              const injected = injectMetaPolicies(source)
+              if (/__TRONIDE_[A-Z_]+_CSP__/.test(injected)) {
+                throw new Error(`Unresolved CSP placeholder in ${assetName}`)
+              }
+              if (injected !== source) {
+                compilation.updateAsset(
+                  assetName,
+                  new compiler.webpack.sources.RawSource(injected),
+                  asset.info
+                )
+              }
+            })
+        }
+      )
+    })
+  }
+}
+
+// Emit pre-compressed siblings as part of the immutable production artifact.
+// Keeping this in webpack (rather than a deploy-only shell step) means Docker,
+// GitLab, Pages and local production builds all ship identical bytes. Nginx can
+// then negotiate the .br file without loading a third-party Brotli module.
+class PrecompressAssetsPlugin {
+  apply (compiler) {
+    compiler.hooks.thisCompilation.tap('PrecompressAssetsPlugin', (compilation) => {
+      compilation.hooks.processAssets.tapPromise(
+        {
+          name: 'PrecompressAssetsPlugin',
+          stage: compiler.webpack.Compilation.PROCESS_ASSETS_STAGE_REPORT
+        },
+        async (assets) => {
+          const configuredQuality = Number(process.env.TRONIDE_BROTLI_QUALITY || 11)
+          if (!Number.isInteger(configuredQuality) || configuredQuality < 0 || configuredQuality > 11) {
+            throw new Error(`TRONIDE_BROTLI_QUALITY must be an integer from 0 to 11; received ${process.env.TRONIDE_BROTLI_QUALITY}`)
+          }
+
+          const assetNames = Object.keys(assets).filter((assetName) => /\.(?:css|js)$/.test(assetName))
+          let cursor = 0
+          // Brotli quality 11 is CPU intensive. Two workers keep build latency
+          // bounded without multiplying peak memory beside webpack/Terser.
+          const workerCount = Math.min(2, assetNames.length)
+          const workers = Array.from({ length: workerCount }, async () => {
+            while (cursor < assetNames.length) {
+              const assetName = assetNames[cursor++]
+              const source = compilation.getAsset(assetName).source.source()
+              const input = Buffer.isBuffer(source) ? source : Buffer.from(source)
+              const compressed = await brotliCompress(input, {
+                params: {
+                  [zlib.constants.BROTLI_PARAM_MODE]: zlib.constants.BROTLI_MODE_TEXT,
+                  [zlib.constants.BROTLI_PARAM_QUALITY]: configuredQuality
+                }
+              })
+              compilation.emitAsset(
+                `${assetName}.br`,
+                new compiler.webpack.sources.RawSource(compressed),
+                { minimized: true, related: { source: assetName } }
+              )
+            }
+          })
+          await Promise.all(workers)
         }
       )
     })
@@ -91,12 +175,16 @@ class VersionedEntrypointAssetsPlugin {
         tokenCache[assetName] = token
         return token
       }
-      ;['index.html', 'webpack.index.html'].forEach((fileName) => {
+      ;['index.html', 'release-notes.html', 'assets/plugins/restorebackupzip/index.html', 'assets/plugins/scriptRunner/index.html'].forEach((fileName) => {
         const filePath = path.join(outputPath, fileName)
         if (!fs.existsSync(filePath)) return
-        const html = fs.readFileSync(filePath, 'utf8')
-        const versionedHtml = html.replace(/(src=")((?:runtime|vendor|main)\.js)(?:\?v=[^"]*)?(")/g,
-          (match, pre, asset, post) => `${pre}${asset}?v=${tokenFor(asset)}${post}`)
+        let html = fs.readFileSync(filePath, 'utf8')
+        // Standalone documents declare only their own entrypoints. Remove an
+        // optional entry when a concrete build configuration did not emit it.
+        html = html.replace(/\s*<script\s+src="((?:runtime|vendor|main|release-notes)\.js)"[^>]*><\/script>/g,
+          (match, asset) => fs.existsSync(path.join(outputPath, asset)) ? match : '')
+        const versionedHtml = html.replace(/(src=")((?:\/?(?:runtime|backup-restore)|vendor|main|release-notes)\.js|assets\/js\/browserfs\.min\.js|\/assets\/plugins\/restorebackupzip\/(?:restore-app|bundle)\.js|\/assets\/plugins\/scriptRunner\/(?:script-runner|console-bridge)\.js)(?:\?v=[^"]*)?(")/g,
+          (match, pre, asset, post) => `${pre}${asset}?v=${tokenFor(asset.replace(/^\//, ''))}${post}`)
         if (versionedHtml !== html) fs.writeFileSync(filePath, versionedHtml)
       })
 
@@ -104,14 +192,15 @@ class VersionedEntrypointAssetsPlugin {
       // The header badge reads this file first (header-panel.getLatestVersion),
       // so a hand-maintained copy silently rots — it showed 2.3.0 long after
       // package.json moved to 2.3.2. Generating it here makes the deployed
-      // version honest and refreshes the timestamp so a long-lived tab can
-      // detect a new deploy.
+      // version honest. A stable build id keeps the metadata reproducible while
+      // still exposing the CI commit when one is available.
       try {
         const versionDir = path.join(outputPath, 'assets')
         fs.mkdirSync(versionDir, { recursive: true })
+        const buildId = process.env.TRONIDE_BUILD_ID || process.env.CI_COMMIT_SHA || process.env.GITHUB_SHA || packageJson.version
         fs.writeFileSync(path.join(versionDir, 'version.json'), JSON.stringify({
           version: packageJson.version,
-          timestamp: Date.now(),
+          buildId,
           mode: stats.compilation.compiler.options.mode || process.env.NODE_ENV || 'development'
         }))
       } catch (e) { /* non-fatal: badge falls back to packageJson.version */ }
@@ -119,7 +208,24 @@ class VersionedEntrypointAssetsPlugin {
   }
 }
 
-module.exports = config => {
+// Nx 15 adds a DefinePlugin that serializes every NX_* task variable into the
+// browser bundle. That includes NX_WORKSPACE_ROOT and NX_TERMINAL_OUTPUT_PATH,
+// leaking the build machine's absolute paths and task hash even in production.
+// The application does not consume NX_* values at runtime; retain any
+// non-Nx definitions while removing the task-runner metadata.
+function stripNxClientEnvironment (plugins = []) {
+  for (const plugin of plugins) {
+    const definitions = plugin && plugin.definitions
+    const clientEnvironment = definitions && definitions['process.env']
+    if (!clientEnvironment || typeof clientEnvironment !== 'object' || Array.isArray(clientEnvironment)) continue
+    definitions['process.env'] = Object.keys(clientEnvironment).reduce((safeEnvironment, key) => {
+      if (!/^NX_/i.test(key)) safeEnvironment[key] = clientEnvironment[key]
+      return safeEnvironment
+    }, {})
+  }
+}
+
+module.exports = composePlugins(withNx(), withReact(), config => {
   // @solidity-parser/parser declares `browser: { path: false }`, which makes
   // webpack resolve its internal require('path') to an empty module — the
   // parser then calls path.join at load time and throws
@@ -152,6 +258,17 @@ module.exports = config => {
     buffer: require.resolve('buffer/'),
     vm: require.resolve('vm-browserify')
   };
+  config.module.rules.push(browserPackageMetadataRule);
+  config.module.rules.push({
+    resource: (resourcePath) => resourcePath === path.resolve(__dirname, '../../libs/remix-ui/i18n/workbench-catalogs.cjs'),
+    use: [path.resolve(__dirname, 'paired-catalog-loader.cjs')]
+  });
+  // Pack the existing lazy AI registration in place: both languages still
+  // register synchronously on AI activation, with no new chunk or preload.
+  config.module.rules.push({
+    resource: (resourcePath) => resourcePath === path.resolve(__dirname, '../../libs/remix-code-reader/src/locales/register.cjs'),
+    use: [{ loader: path.resolve(__dirname, 'paired-catalog-loader.cjs'), options: { catalogDirectory: '.', registerRuntime: '../../../remix-ui/i18n/runtime' } }]
+  });
   config.module.rules.push({
     test: /\.js$/,
     use: ['source-map-loader'],
@@ -162,54 +279,78 @@ module.exports = config => {
     config.devtool = false;
     config.plugins = (config.plugins || []).filter((plugin) => plugin?.constructor?.name !== 'SourceMapDevToolPlugin');
     config.plugins.push(new DropSourceMapAssetsPlugin());
+    config.plugins.push(new PrecompressAssetsPlugin());
   }
+  config.plugins.push(new TeachingAssetsPlugin());
+  config.plugins.push(new InjectMetaCspPlugin());
   config.plugins.push(new VersionedEntrypointAssetsPlugin());
   config.plugins.push(new webpack.DefinePlugin({
     // @solidity-parser/parser loads its ANTLR tokens via fs.readFileSync
     // unless a global `BROWSER` is defined, in which case it uses the bundled
     // tokens. Define it so the parser works in the browser (in-editor linter).
     BROWSER: JSON.stringify(true),
-    'process.env.TRON_PUBLIC_TRONGRID_API_KEY': JSON.stringify(process.env.TRON_PUBLIC_TRONGRID_API_KEY || ''),
-    'process.env.TRONSCAN_MAINNET_CONTRACT_API_URLS': JSON.stringify(process.env.TRONSCAN_MAINNET_CONTRACT_API_URLS || ''),
-    'process.env.TRONSCAN_NILE_CONTRACT_API_URLS': JSON.stringify(process.env.TRONSCAN_NILE_CONTRACT_API_URLS || ''),
-    'process.env.TRONSCAN_SHASTA_CONTRACT_API_URLS': JSON.stringify(process.env.TRONSCAN_SHASTA_CONTRACT_API_URLS || '')
+    // Bank of AI is the v2.3.3 default provider. Set the build variable to
+    // "false" as an operational kill switch if the integration must be hidden.
+    'process.env.TRON_BANK_OF_AI_ENABLED': JSON.stringify(process.env.TRON_BANK_OF_AI_ENABLED || 'true'),
+    // IndexedDB-backed workspaces are enabled by default. "false" remains a
+    // pre-activation kill switch; runtime code refuses unsafe downgrades after
+    // a browser has stored newer work in IndexedDB.
+    'process.env.TRONIDE_INDEXEDDB_WORKSPACES': JSON.stringify(process.env.TRONIDE_INDEXEDDB_WORKSPACES || 'true'),
+    // Public team-owned BFF base URL. It may include a reverse-proxy path;
+    // keep it overridable so test and production can cut over independently.
+    'process.env.TRONIDE_BUILD_SHA': JSON.stringify(process.env.CI_COMMIT_SHA || ''),
+    'process.env.TRONIDE_GITHUB_BFF_ORIGIN': JSON.stringify(process.env.TRONIDE_GITHUB_BFF_ORIGIN || ''),
+    'process.env.TRON_PUBLIC_TRONGRID_API_KEY': JSON.stringify(process.env.TRON_PUBLIC_TRONGRID_API_KEY || '')
   }));
 
-  const nxWebpackConfig = nxWebpack(config, {});
+  const nxWebpackConfig = config;
+  stripNxClientEnvironment(nxWebpackConfig.plugins);
 
   const finalConfig = {
     ...nxWebpackConfig,
     devtool: config.mode === 'production' ? false : nxWebpackConfig.devtool,
-    entry: './src/main.js',
+    // Preserve Nx's entry object so project.json additionalEntryPoints (most
+    // notably the lightweight standalone Release Notes page) are not silently
+    // replaced by the workbench entry.
+    entry: nxWebpackConfig.entry,
     node: {},
     output: {
       ...nxWebpackConfig.output,
+      clean: true,
       scriptType: 'text/javascript',
+      // Entry bundles keep fixed names and receive content-derived query tokens
+      // in VersionedEntrypointAssetsPlugin. Async chunks (including the solc
+      // worker) have no HTML query token, so their filename itself must change
+      // with the bytes. Otherwise a deploy can keep serving an older worker
+      // from the CDN under a stable numeric name such as 4726.js.
+      chunkFilename: config.mode === 'production'
+        ? '[name].[contenthash:12].js'
+        : nxWebpackConfig.output.chunkFilename,
       devtoolModuleFilenameTemplate: 'file:///[absolute-resource-path]'
     }
   };
 
   // When invoked by the nx dev-server (`nx serve`), `config` already carries a
   // `devServer` block (Access-Control-Allow-Origin, historyApiFallback, ...).
-  // Preserve it and add the CSP response header so local dev mirrors how prod
-  // delivers the policy. During a plain `nx build` there is no devServer block,
-  // so this guard is a no-op and nothing is added to the production bundle.
+  // Preserve it and add only the directive that cannot be expressed by the
+  // portable meta policy. GitHub Pages uses the meta policy alone; nginx and
+  // the local server can add this defense-in-depth header without duplicating
+  // the complete workbench source allowlist.
   const devServer = config.devServer || nxWebpackConfig.devServer;
   if (devServer) {
     finalConfig.devServer = {
       ...devServer,
       headers: {
         ...(devServer.headers || {}),
-        'Content-Security-Policy': CONTENT_SECURITY_POLICY,
-        // Mirror nginx.conf / the _headers file so local dev matches prod. These
-        // two are response-header only (browsers ignore them in <meta>), so the
-        // dev server is the only place the app itself can deliver them locally.
+        'Content-Security-Policy': HEADER_ONLY_POLICY,
         'X-Frame-Options': 'SAMEORIGIN',
-        'X-Content-Type-Options': 'nosniff',
-        'Strict-Transport-Security': 'max-age=31536000'
+        'X-Content-Type-Options': 'nosniff'
       }
     };
   }
 
   return finalConfig;
-};
+});
+
+module.exports.stripNxClientEnvironment = stripNxClientEnvironment;
+module.exports.browserPackageMetadataRule = browserPackageMetadataRule;

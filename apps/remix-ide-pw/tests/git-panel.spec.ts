@@ -63,8 +63,97 @@ test.describe('Git panel (local)', () => {
     await expect(page.locator('[data-id="gitBranchHint"]')).toContainText(/first commit/i)
   })
 
+  test('TC-GIT-020: first commit repairs a repository whose HEAD metadata is missing', { tag: '@gate' }, async ({ page }) => {
+    await openHome(page)
+
+    // Browser storage restores and interrupted imports can retain .git/config
+    // while losing .git/HEAD. isomorphic-git init treats config as sufficient
+    // and used to leave this half-initialized repository broken, so committing
+    // the staged template/sample files failed with "Could not find HEAD."
+    const workspace = await page.locator('select[data-id="workspacesSelect"]').inputValue()
+    await page.evaluate(({ workspace }) => {
+      const fs = (window as any).remixFileSystem
+      const gitdir = `.workspaces/${workspace}/.git`
+      try { fs.mkdirSync(gitdir) } catch (error) { /* already exists */ }
+      fs.writeFileSync(`${gitdir}/config`, '[core]\n\trepositoryformatversion = 0\n\tfilemode = false\n\tbare = false\n')
+      try { fs.unlinkSync(`${gitdir}/HEAD`) } catch (error) { /* reproduced state */ }
+    }, { workspace })
+
+    await openGitPanel(page)
+    await page.locator('[data-id="gitStageAll"]').click()
+    await expect(page.locator('[data-id="gitUnstageFile"]').first()).toBeVisible({ timeout: 15_000 })
+    await page.locator('[data-id="gitCommitMessage"]').fill('recover first commit')
+    await page.locator('[data-id="gitCommit"]').click()
+
+    await expect(page.locator('[data-id="gitLogEntry"]').filter({ hasText: 'recover first commit' })).toBeVisible({ timeout: 15_000 })
+    await expect(page.locator('[data-id="gitBranchSelect"]')).toHaveValue('main')
+    await expect(page.locator('[data-id="gitStatus"]')).not.toContainText(/could not find head/i)
+  })
+
+  test('TC-GIT-021: missing HEAD with an existing local branch fails closed', { tag: '@gate' }, async ({ page }) => {
+    await openHome(page)
+    const workspace = await page.locator('select[data-id="workspacesSelect"]').inputValue()
+
+    // A local branch means this is not an unborn repository. Recovery must not
+    // silently point HEAD at a new unrelated root and commit the current index.
+    await page.evaluate(({ workspace }) => {
+      const fs = (window as any).remixFileSystem
+      const gitdir = `.workspaces/${workspace}/.git`
+      const oid = '0123456789012345678901234567890123456789'
+      try { fs.mkdirSync(gitdir) } catch (error) { /* already exists */ }
+      try { fs.mkdirSync(`${gitdir}/refs`) } catch (error) { /* already exists */ }
+      try { fs.mkdirSync(`${gitdir}/refs/heads`) } catch (error) { /* already exists */ }
+      fs.writeFileSync(`${gitdir}/config`, '[core]\n\trepositoryformatversion = 0\n\tfilemode = false\n\tbare = false\n')
+      fs.writeFileSync(`${gitdir}/refs/heads/existing`, `${oid}\n`)
+      try { fs.unlinkSync(`${gitdir}/HEAD`) } catch (error) { /* reproduced state */ }
+    }, { workspace })
+
+    await openGitPanel(page)
+    await page.locator('[data-id="gitStageAll"]').click()
+    await expect(page.locator('[data-id="gitUnstageFile"]').first()).toBeVisible({ timeout: 15_000 })
+    await page.locator('[data-id="gitCommitMessage"]').fill('must not commit')
+    await page.locator('[data-id="gitCommit"]').click()
+
+    await expect(page.locator('[data-id="gitStatus"]')).toContainText(/head is missing or invalid/i)
+    await expect(page.locator('[data-id="gitLogEntry"]')).toHaveCount(0)
+    const headExists = await page.evaluate(({ workspace }) => {
+      const fs = (window as any).remixFileSystem
+      return fs.existsSync(`.workspaces/${workspace}/.git/HEAD`)
+    }, { workspace })
+    expect(headExists).toBe(false)
+  })
+
+  test('TC-GIT-022: switching workspaces clears Git feedback from the previous workspace', { tag: '@gate' }, async ({ page }) => {
+    await openHome(page)
+    await openGitPanel(page)
+    const initBtn = page.locator('[data-id="gitInit"]')
+    if (await initBtn.isVisible().catch(() => false)) await initBtn.click()
+
+    // Produce an unmistakable error in workspace A.
+    await page.locator('[data-id="gitCommitMessage"]').fill('nothing staged')
+    await page.locator('[data-id="gitCommit"]').click()
+    await expect(page.locator('[data-id="gitStatus"]')).toContainText(/stage at least one change/i)
+
+    // Create workspace B from the header. The workspace flow may focus File
+    // Explorer, but Git's retained state must already be clean when reopened.
+    await page.locator('[data-id="headerWorkspaceDropdown"]').click()
+    await page.locator('[data-id="headerCreateWorkspace"]').click()
+    await page.locator('input[data-id="modalDialogCustomPromptTextCreate"]').fill('git-status-clean-workspace')
+    await page.locator('select[data-id="modalDialogCustomSelectTemplate"]').selectOption('empty')
+    await page.locator('[data-id="workspacesModalDialog-modal-footer-ok-react"]').click()
+
+    await expect(page.locator('[data-id="headerWorkspaceDropdown"]')).toContainText('git-status-clean-workspace', { timeout: 15_000 })
+    await openGitPanel(page)
+    await expect(page.locator('[data-id="gitStatus"]')).toHaveCount(0)
+    // Empty workspaces deliberately start without Git. Initialize through the public action.
+    await expect(initBtn).toBeVisible()
+    await initBtn.click()
+    await expect(page.locator('[data-id="gitCommitMessage"]')).toHaveValue('')
+  })
+
   test('TC-GIT-001: init → stage → commit → history', async ({ page }) => {
     await openHome(page)
+    const initialFileCount = Number((((await page.locator('[data-id="landingWorkspaceStatus"]').textContent()) || '').match(/(\d+) files/) || [])[1])
     await openGitPanel(page)
 
     // a fresh workspace has no repo: the init affordance is shown
@@ -76,12 +165,19 @@ test.describe('Git panel (local)', () => {
     // after init the changes section renders (default samples are unstaged)
     await expect(page.locator('[data-id="gitBranchSelect"]')).toBeVisible({ timeout: 15_000 })
 
+    await page.locator('#icon-panel div[plugin="filePanel"]').click()
+    await expect(page.locator('[data-id="treeViewLitreeViewItem.git"], [data-id*="/.git"]')).toHaveCount(0)
+    // Leave another side-panel icon active before editStorage opens File
+    // Explorer; clicking an already-active icon toggles the panel closed.
+    await openGitPanel(page)
+    await expect.poll(async () => Number((((await page.locator('[data-id="landingWorkspaceStatus"]').textContent()) || '').match(/(\d+) files/) || [])[1])).toBe(initialFileCount)
+
     // make a tracked change, stage everything, commit
     await editStorage(page, 'GIT-001-MARKER')
     await openGitPanel(page)
     await page.locator('[data-id="gitStageAll"]').click()
     await page.waitForTimeout(1_000)
-    await expect(page.locator('[data-id="gitFileRow"]').first()).toBeVisible({ timeout: 10_000 })
+    await expect(page.locator('[data-id="gitUnstageFile"]').first()).toBeVisible({ timeout: 10_000 })
 
     await page.locator('[data-id="gitCommitMessage"]').fill('first commit')
     await page.locator('[data-id="gitCommit"]').click()
@@ -154,15 +250,18 @@ test.describe('Git panel (local)', () => {
     expect(typeof sawBusy).toBe('boolean')
 
     // (b) error surfacing: an invalid ref name makes isomorphic-git's branch
-    // reject. _runOp must catch it and write a "Branch failed: …" status (M4:
-    // no silent success), and the button must re-enable afterwards.
+    // reject. Keep the error next to the retained draft, not offscreen in
+    // the panel, and let the user correct it without reopening the dialog.
     await page.locator('[data-id="gitNewBranch"]').click()
     const prompt = page.locator('[data-id="modalDialogCustomPromptText"]')
     await prompt.waitFor({ state: 'visible', timeout: 10_000 })
     await prompt.fill('bad branch name') // spaces are an illegal git ref
     await page.locator('#modal-footer-ok').click()
 
-    await expect(page.locator('[data-id="gitStatus"]')).toContainText(/branch failed/i, { timeout: 15_000 })
+    await expect(page.locator('[data-id="gitDialogError"]')).not.toBeEmpty({ timeout: 15_000 })
+    await expect(prompt).toHaveValue('bad branch name')
+    await expect(page.locator('#modal-footer-ok')).toBeEnabled()
+    await page.locator('#modal-footer-cancel').click()
     // the panel did not get wedged: the branch control is interactive again
     await expect(page.locator('[data-id="gitNewBranch"]')).toBeEnabled({ timeout: 15_000 })
   })
@@ -404,6 +503,7 @@ test.describe('Git panel (local)', () => {
         const bytes = typeof data === 'string' ? data : new TextDecoder().decode(data)
         const callback = args[args.length - 1]
         if (String(path).endsWith('contracts/1_Storage.sol') && bytes.includes('GIT-018-TARGET') && typeof callback === 'function') {
+          ;(window as any).__git018WriteFailureTriggered = true
           const error: any = new Error('simulated checkout write failure')
           error.code = 'EIO'
           queueMicrotask(() => callback(error))
@@ -414,8 +514,17 @@ test.describe('Git panel (local)', () => {
     })
 
     await select.selectOption('partial-target')
-    await expect(page.locator('[data-id="gitStatus"]')).toContainText(/checkout failed:.*did not fully update/i, { timeout: 20_000 })
-    await expect.poll(() => select.inputValue(), { timeout: 15_000 }).toBe('partial-target')
+    // isomorphic-git 1.42 rejects write failures directly with MultipleError;
+    // older versions returned and were caught by the provider's post-check.
+    // Both must surface failure and display the ref that actually reached disk.
+    await expect(page.locator('[data-id="gitStatus"]')).toContainText(/checkout failed:/i, { timeout: 20_000 })
+    await expect.poll(async () => {
+      const head = await page.evaluate(() => {
+        const ws = (document.querySelector('#workspacesSelect') as HTMLSelectElement).value
+        return (window as any).remixFileSystem.readFileSync(`.workspaces/${ws}/.git/HEAD`, 'utf8').trim().replace('ref: refs/heads/', '')
+      })
+      return (await select.inputValue()) === head
+    }, { timeout: 15_000 }).toBe(true)
 
     const state = await page.evaluate(() => {
       const fs = (window as any).remixFileSystem
@@ -424,8 +533,9 @@ test.describe('Git panel (local)', () => {
       const workspace = (document.querySelector('#workspacesSelect') as HTMLSelectElement).value
       const saved = String(fs.readFileSync(`.workspaces/${workspace}/contracts/1_Storage.sol`, 'utf8'))
       const input = document.getElementById('input') as any
-      return { saved, editor: input.editor.session.getValue(), readOnly: input.editor.getReadOnly() }
+      return { saved, editor: input.editor.session.getValue(), readOnly: input.editor.getReadOnly(), writeFailureTriggered: (window as any).__git018WriteFailureTriggered }
     })
+    expect(state.writeFailureTriggered).toBe(true)
     expect(state.saved).not.toContain('GIT-018-TARGET')
     expect(state.editor).toBe(state.saved)
     expect(state.readOnly).toBe(false)

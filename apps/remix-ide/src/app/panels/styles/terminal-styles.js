@@ -40,6 +40,10 @@ var css = csjs`
     min-height           : 35px;
   }
   .toggleTerminal              {
+    background        : transparent;
+    border            : 0;
+    padding           : 0;
+    color             : inherit;
     cursor            : pointer;
   }
   .toggleTerminal:hover              {
@@ -90,6 +94,9 @@ var css = csjs`
     font-size         : 14px;
   }
   .input              {
+    display           : inline-block;
+    min-width         : 1ch;
+    white-space       : pre-wrap;
     word-break        : break-word;
     outline           : none;
     font-family       : monospace;
@@ -131,6 +138,14 @@ var css = csjs`
   .verticalLine {
     border-left       : 1px solid var(--secondary)
     height            : 65%;
+  }
+  .workspaceScope {
+    max-width         : 180px;
+    overflow          : hidden;
+    text-overflow     : ellipsis;
+    white-space       : nowrap;
+    color             : var(--text-info);
+    font-size         : 11px;
   }
   .dragbarHorizontal  {
     position          : absolute;

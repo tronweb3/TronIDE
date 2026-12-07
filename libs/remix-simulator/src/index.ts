@@ -18,3 +18,9 @@
  */
 
 export { Provider, extend } from './provider'
+export {
+  VM_SNAPSHOT_KIND,
+  VM_SNAPSHOT_SCHEMA_VERSION,
+  validateVMSnapshot,
+  createVMSnapshotContentHash
+} from './vm-snapshot'

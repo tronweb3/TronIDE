@@ -25,12 +25,21 @@ input[type="file"] {
 .remixui_newFile            {
     padding           : 0px 5px;
     font-size         : 18px;
+    border            : 0;
+    background        : transparent;
+    color             : inherit;
+    cursor            : pointer;
+    line-height       : 1;
 }
 .remixui_newFile i          {
     cursor            : pointer;
 }
 .remixui_newFile:hover    {
     transform         : scale(1.2);
+}
+.remixui_newFile:focus-visible {
+    outline           : 2px solid var(--primary);
+    outline-offset    : 2px;
 }
 .remixui_menu               {
     margin-left       : 20px;

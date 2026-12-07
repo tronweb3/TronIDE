@@ -1,11 +1,11 @@
 import { test, expect, Page } from '@playwright/test'
-import { dismissWelcomeModal } from './helpers'
+import { dismissWelcomeModal, seedGithubBffSession, createFile, setEditorText, saveCurrentFile } from './helpers'
 
 // TC-GIT-R1/R2/R3 (v2.3.2 remote-git): the Git panel exposes Clone (into a new
 // workspace) + Add-remote + Push/Pull against a GitHub remote, routed through
-// the Deno CORS proxy (services/github-oauth /git). Remix auto-git-inits every
-// workspace, so Clone is offered in the normal (initialized) panel and clones
-// into a FRESH workspace rather than the current one.
+// the Deno CORS proxy (services/github-oauth /git). Clone is available before
+// and after explicit initialization, and always targets a FRESH workspace.
+// Read-only status refresh must not initialize a pristine clone target.
 //
 // R1 is deterministic local UI. R2/R3 use a tiny public multi-branch repo and
 // depend on the deployed proxy + github.com — together they guard clone, Add
@@ -22,14 +22,49 @@ async function openGitPanel (page: Page) {
   await page.locator('[data-id="gitPanel"]').waitFor({ state: 'visible', timeout: 15_000 })
 }
 
-async function connectFakeGithubToken (page: Page) {
+async function connectFakeGithubSession (page: Page) {
+  // Keep this destructive-action test independent of whichever BFF origin the
+  // frontend was built with. A real local/deployed BFF correctly rejects the
+  // synthetic handle and clears it during reload; mock session and installation
+  // hydration (including CORS preflights) before seeding so the fixture remains
+  // an opaque TronIDE session rather than accidentally depending on a DNS error.
+  await page.route('**/session', (route) => {
+    const request = route.request()
+    if (request.method() === 'OPTIONS') {
+      return route.fulfill({
+        status: 204,
+        headers: {
+          'access-control-allow-origin': request.headers().origin || new URL(page.url()).origin,
+          'access-control-allow-methods': 'GET, DELETE, OPTIONS',
+          'access-control-allow-headers': request.headers()['access-control-request-headers'] || 'x-tronide-session'
+        }
+      })
+    }
+    return route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      headers: { 'access-control-allow-origin': request.headers().origin || new URL(page.url()).origin },
+      body: JSON.stringify({ login: 'force-push-tester', repositoryInstallationRequired: false })
+    })
+  })
+  await page.route('**/installations', (route) => {
+    const request = route.request()
+    const corsHeaders = {
+      'access-control-allow-origin': request.headers().origin || new URL(page.url()).origin,
+      'access-control-allow-methods': 'GET, OPTIONS',
+      'access-control-allow-headers': request.headers()['access-control-request-headers'] || 'x-tronide-session'
+    }
+    if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: corsHeaders })
+    return route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      headers: corsHeaders,
+      body: JSON.stringify({ provider: 'oauth_app', required: false, installed: true, installations: [] })
+    })
+  })
+  await seedGithubBffSession(page, 'force-push-tester', { mockBff: false })
   const advanced = page.locator('[data-id="landingAdvancedToolsToggle"]')
   if ((await advanced.getAttribute('aria-expanded')) === 'false') await advanced.click()
-  await page.locator('[data-id="landingGithubTokenConnect"]').click()
-  const tokenInput = page.locator('[data-id="modalDialogCustomPromptText"]')
-  await tokenInput.waitFor({ state: 'visible', timeout: 10_000 })
-  await tokenInput.fill('ghp_force_push_confirmation_test')
-  await page.locator('#modal-footer-ok').click()
   await expect(page.locator('[data-id="landingGithubTokenDisconnect"]')).toBeVisible({ timeout: 10_000 })
 }
 
@@ -37,8 +72,17 @@ test.describe('Git panel (remote)', () => {
   test('TC-GIT-R1: Clone + Add-remote affordances are reachable in a normal workspace', async ({ page }) => {
     await openHome(page)
     await openGitPanel(page)
-    // Clone is offered even though the workspace is already git-initialized.
+    // Clone is available before initialization; status reads must not silently
+    // create repository metadata. Use the existing public init action before
+    // checking the initialized repository's Add-remote controls.
     await expect(page.locator('[data-id="gitCloneUrl"]')).toBeVisible({ timeout: 10_000 })
+    await expect(page.locator('[data-id="gitClone"]')).toBeVisible()
+    const init = page.locator('[data-id="gitInit"]')
+    await expect(init).toBeVisible()
+    await expect(init).toBeEnabled()
+    await expect(page.locator('[data-id="gitAddRemoteUrl"]')).toHaveCount(0)
+    await init.click()
+    await expect(page.locator('[data-id="gitBranchSelect"]')).toBeVisible()
     await expect(page.locator('[data-id="gitClone"]')).toBeVisible()
     // With no remote configured, the Add-remote affordance is shown.
     await expect(page.locator('[data-id="gitAddRemoteUrl"]')).toBeVisible()
@@ -49,6 +93,10 @@ test.describe('Git panel (remote)', () => {
     test.slow() // live all-ref fetch through the proxy
     await openHome(page)
     await openGitPanel(page)
+    // Exercise the documented public initialization step, not status()'s old
+    // accidental mutation of a missing repository.
+    await page.locator('[data-id="gitInit"]').click()
+    await expect(page.locator('[data-id="gitBranchSelect"]')).toBeVisible()
     await page.locator('[data-id="gitAddRemoteUrl"]').fill('https://github.com/octocat/Hello-World.git')
     await page.locator('[data-id="gitAddRemote"]').click()
 
@@ -73,14 +121,8 @@ test.describe('Git panel (remote)', () => {
   })
 
   test('TC-GIT-R7: force push requires confirmation; cancel blocks it and normal push remains direct', { tag: '@gate' }, async ({ page }) => {
-    await page.route('https://api.github.com/user', (route) =>
-      route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({ login: 'force-push-tester' })
-      }))
     await openHome(page)
-    await connectFakeGithubToken(page)
+    await connectFakeGithubSession(page)
     await openGitPanel(page)
 
     const init = page.locator('[data-id="gitInit"]')
@@ -100,8 +142,21 @@ test.describe('Git panel (remote)', () => {
     }
 
     let proxiedPushes = 0
+    const proxiedHeaders: Array<Record<string, string>> = []
     await page.route('**/git/**', (route) => {
+      const request = route.request()
+      if (request.method() === 'OPTIONS') {
+        return route.fulfill({
+          status: 204,
+          headers: {
+            'access-control-allow-origin': request.headers().origin || new URL(page.url()).origin,
+            'access-control-allow-methods': 'GET, POST, OPTIONS',
+            'access-control-allow-headers': request.headers()['access-control-request-headers'] || 'x-tronide-session'
+          }
+        })
+      }
       proxiedPushes++
+      proxiedHeaders.push(request.headers())
       return route.abort()
     })
     await page.locator('[data-id="gitAddRemoteUrl"]').fill('https://github.com/octocat/Hello-World.git')
@@ -110,6 +165,7 @@ test.describe('Git panel (remote)', () => {
     // Add remote now performs an all-ref fetch. This test intentionally aborts
     // that request to remain an offline @gate test; count only later pushes.
     proxiedPushes = 0
+    proxiedHeaders.length = 0
 
     // Approval is scoped to the branch that was visible in the modal. Switch
     // branches programmatically while it is open; confirming the stale modal
@@ -143,6 +199,8 @@ test.describe('Git panel (remote)', () => {
     await page.locator('[data-id="gitForcePush"]').click()
     await page.locator('#modal-footer-ok').click()
     await expect.poll(() => proxiedPushes, { timeout: 15_000 }).toBeGreaterThan(0)
+    expect(proxiedHeaders.every((headers) => headers['x-tronide-session'] === 'test_bff_session_handle_012345678901234567890')).toBe(true)
+    expect(proxiedHeaders.every((headers) => !headers.authorization)).toBe(true)
     await expect(page.locator('[data-id="gitStatus"]')).toContainText(/push failed/i, { timeout: 15_000 })
 
     // Ordinary Push remains direct: no destructive-action modal is introduced.
@@ -155,6 +213,10 @@ test.describe('Git panel (remote)', () => {
   test('TC-GIT-R2: Clone a public repo end-to-end into a new workspace via the Deno proxy', async ({ page }) => {
     test.slow() // network clone through the proxy
     await openHome(page)
+    const sourceWorkspace = await page.locator('select[data-id="workspacesSelect"]').inputValue()
+    await createFile(page, 'source-only.txt')
+    await setEditorText(page, 'Source workspace must not leak into a cloned repository.\n')
+    await saveCurrentFile(page, 'source-only.txt', 'must not leak')
     await openGitPanel(page)
     await page.locator('[data-id="gitCloneUrl"]').fill('https://github.com/octocat/Hello-World.git')
     await page.locator('[data-id="gitClone"]').click()
@@ -163,12 +225,23 @@ test.describe('Git panel (remote)', () => {
     await expect(page.locator('select[data-id="workspacesSelect"]')).toHaveValue('Hello-World', { timeout: 120_000 })
     await expect(page.locator('[data-id="gitStatus"]')).toContainText(/cloned/i, { timeout: 30_000 })
 
+    const isolated = await page.evaluate(sourceWorkspace => {
+      const fs = (window as any).remixFileSystem
+      return { target: fs.existsSync('.workspaces/Hello-World/source-only.txt'), source: fs.readFileSync(`.workspaces/${sourceWorkspace}/source-only.txt`, 'utf8') }
+    }, sourceWorkspace)
+    expect(isolated).toEqual({ target: false, source: 'Source workspace must not leak into a cloned repository.\n' })
+    await expect(page.locator('[data-id="gitFileRow"]')).toHaveCount(0)
+
     // A shallow clone still retains every remote ref. Selecting a remote-only
     // branch creates its local tracking branch and checks it out.
     const branchSelect = page.locator('[data-id="gitBranchSelect"]')
     await expect(branchSelect).toBeEnabled({ timeout: 30_000 })
     await expect.poll(async () => await branchSelect.locator('option').evaluateAll((options) => options.map((option) => (option as HTMLOptionElement).value)), { timeout: 30_000 })
       .toEqual(expect.arrayContaining(['master', 'octocat-patch-1', 'test']))
+    await expect(branchSelect.locator('optgroup[label="Remote branches"] option[value="test"]')).toHaveText('origin/test')
+    await page.locator('[data-id="gitLogEntry"]').first().click()
+    await expect(page.locator('[data-id="gitCommitOid"]')).toHaveText(/^[0-9a-f]{40}$/)
+    await page.locator('#modal-footer-ok').click()
     await branchSelect.selectOption('test')
     await expect.poll(() => branchSelect.inputValue(), { timeout: 30_000 }).toBe('test')
 

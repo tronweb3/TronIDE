@@ -17,7 +17,8 @@
  * limitations under the License.
  */
 
-import React, { useState, useEffect } from 'react' // eslint-disable-line
+import { I18nText, I18nElement } from '../../../i18n/react'
+import React, { useState, useEffect, useLayoutEffect, useRef } from 'react' // eslint-disable-line
 import TxBrowser from './tx-browser/tx-browser' // eslint-disable-line
 import StepManager from './step-manager/step-manager' // eslint-disable-line
 import VmDebugger from './vm-debugger/vm-debugger' // eslint-disable-line
@@ -25,6 +26,8 @@ import VmDebuggerHead from './vm-debugger/vm-debugger-head' // eslint-disable-li
 import { TransactionDebugger as Debugger } from '@remix-project/remix-debug' // eslint-disable-line
 import { DebuggerUIProps } from './idebugger-api' // eslint-disable-line
 import { Toaster } from '@remix-ui/toaster' // eslint-disable-line
+import { highlightMatchingSource } from './source-highlight'
+import { isMissingTxReceiptError } from './api/receipt-normalization'
 /* eslint-disable-next-line */
 import './debugger-ui.css'
 const _paq = ((window as any)._paq = (window as any)._paq || [])
@@ -38,6 +41,10 @@ const isValidHash = (hash) => {
 }
 export const DebuggerUI = (props: DebuggerUIProps) => {
   const debuggerModule = props.debuggerAPI
+  const debuggerRef = useRef(null)
+  const requestId = useRef(0)
+  const loadingTrace = useRef(false)
+  const highlightCleanup = useRef(Promise.resolve())
   const [state, setState] = useState({
     isActive: false,
     statusMessage: '',
@@ -54,11 +61,13 @@ export const DebuggerUI = (props: DebuggerUIProps) => {
     },
     toastMessage: '',
     validationError: '',
+    validationDetails: '',
+    sourceWarning: '',
     txNumberIsEmpty: true
   })
 
   useEffect(() => {
-    return unLoad()
+    return () => unLoad()
   }, [])
 
   debuggerModule.onDebugRequested((hash) => {
@@ -69,7 +78,11 @@ export const DebuggerUI = (props: DebuggerUIProps) => {
     await debuggerModule.discardHighlight()
   })
 
-  useEffect(() => {
+  // Engine subscriptions synchronously replay the last editor event during
+  // ViewPlugin.activate(). Register before ReactDOM.render returns, not in a
+  // deferred passive effect, or activating after an edit leaves a mounted but
+  // inactive debugger when that replay calls an undefined listener.
+  useLayoutEffect(() => {
     const setEditor = () => {
       debuggerModule.onBreakpointCleared((fileName, row) => {
         if (state.debugger) {
@@ -90,7 +103,9 @@ export const DebuggerUI = (props: DebuggerUIProps) => {
       })
 
       debuggerModule.onEditorContentChanged(() => {
-        if (state.debugger) unLoad()
+        const canceled = loadingTrace.current || Boolean(debuggerRef.current)
+        unLoad()
+        if (canceled) setState(prev => ({ ...prev, validationError: 'Source changed. Debugging was canceled. Click Debug again.' }))
       })
     }
 
@@ -101,7 +116,9 @@ export const DebuggerUI = (props: DebuggerUIProps) => {
     if (!debuggerInstance) return
 
     debuggerInstance.event.register('debuggerStatus', async (isActive) => {
+      if (debuggerRef.current !== debuggerInstance) return
       await debuggerModule.discardHighlight()
+      if (debuggerRef.current !== debuggerInstance) return
       setState((prevState) => {
         return { ...prevState, isActive }
       })
@@ -111,41 +128,55 @@ export const DebuggerUI = (props: DebuggerUIProps) => {
       'newSourceLocation',
       async (lineColumnPos, rawLocation, generatedSources, address) => {
         if (!lineColumnPos) return
-        const contracts = await debuggerModule.fetchContractAndCompile(
-          address || currentReceipt.contractAddress || currentReceipt.to,
-          currentReceipt
-        )
-        if (contracts) {
-          let path = contracts.getSourceName(rawLocation.file)
-          if (!path) {
-            // check in generated sources
-            for (const source of generatedSources) {
-              if (source.id === rawLocation.file) {
-                path = `browser/.debugger/generated-sources/${source.name}`
-                let content
-                try {
-                  content = await debuggerModule.getFile(path)
-                } catch (e) {
-                  const message =
-                    "Unable to fetch generated sources, the file probably doesn't exist yet."
-                  console.log(message, ' ', e)
+        if (!rawLocation || !currentReceipt) return
+        const isCurrent = () => debuggerRef.current === debuggerInstance
+        if (!isCurrent()) return
+        try {
+          const contracts = await debuggerModule.fetchContractAndCompile(
+            address || currentReceipt.contractAddress || currentReceipt.to,
+            currentReceipt
+          )
+          if (!isCurrent()) return
+          if (contracts) {
+            let path = contracts.getSourceName(rawLocation.file)
+            let compiledSource = contracts.source?.sources?.[path]?.content
+            if (!path) {
+              // check in generated sources
+              for (const source of generatedSources || []) {
+                if (source.id === rawLocation.file) {
+                  path = `browser/.debugger/generated-sources/${source.name}`
+                  compiledSource = source.contents
+                  let content
+                  try {
+                    content = await debuggerModule.getFile(path)
+                  } catch (e) {
+                    const message =
+                      "Unable to fetch generated sources, the file probably doesn't exist yet."
+                    console.log(message, ' ', e)
+                  }
+                  if (content !== source.contents) {
+                    await debuggerModule.setFile(path, source.contents)
+                  }
+                  break
                 }
-                if (content !== source.contents) {
-                  await debuggerModule.setFile(path, source.contents)
-                }
-                break
               }
             }
+            if (path) {
+              await debuggerModule.discardHighlight()
+              const matched = await highlightMatchingSource(debuggerModule, path, compiledSource, lineColumnPos, isCurrent)
+              if (isCurrent()) setState(prev => ({ ...prev, sourceWarning: matched ? '' : 'Source changed since compilation. Restore the original source to follow this transaction.' }))
+            }
           }
-          if (path) {
-            await debuggerModule.discardHighlight()
-            await debuggerModule.highlight(lineColumnPos, path)
-          }
+        } catch (error) {
+          console.error('Unable to highlight debugger source location', error)
+          if (isCurrent()) setState(prev => ({ ...prev, sourceWarning: 'Source unavailable. You can still inspect the execution steps.' }))
         }
       }
     )
 
-    debuggerInstance.event.register('debuggerUnloaded', () => unLoad())
+    debuggerInstance.event.register('debuggerUnloaded', () => {
+      if (debuggerRef.current === debuggerInstance) unLoad()
+    })
   }
 
   const requestDebug = (blockNumber, txNumber, tx) => {
@@ -153,11 +184,13 @@ export const DebuggerUI = (props: DebuggerUIProps) => {
   }
 
   const updateTxNumberFlag = (empty: boolean) => {
+    unLoad()
     setState((prevState) => {
       return {
         ...prevState,
         txNumberIsEmpty: empty,
-        validationError: ''
+        validationError: '',
+        validationDetails: ''
       }
     })
   }
@@ -167,12 +200,23 @@ export const DebuggerUI = (props: DebuggerUIProps) => {
   }
 
   const unLoad = () => {
-    if (state.debugger) state.debugger.unload()
+    // Invalidate pending receipts/traces as well as an already visible trace.
+    requestId.current++
+    loadingTrace.current = false
+    if (debuggerRef.current) {
+      const activeDebugger = debuggerRef.current
+      debuggerRef.current = null
+      activeDebugger.unload()
+    }
+    // The retired instance's status event is intentionally ignored. Cleanup
+    // belongs to this lifecycle instead; serialize it before any new trace.
+    highlightCleanup.current = highlightCleanup.current.then(() => debuggerModule.discardHighlight()).catch(error => console.error('Unable to clear debugger highlight', error))
     setState((prevState) => {
       return {
         ...prevState,
         isActive: false,
         statusMessage: '',
+        sourceWarning: '',
         debugger: null,
         currentReceipt: {
           contractAddress: null,
@@ -188,117 +232,105 @@ export const DebuggerUI = (props: DebuggerUIProps) => {
     })
   }
   const startDebugging = async (blockNumber, txNumber, tx) => {
-    if (state.debugger) unLoad()
+    unLoad()
+    const id = requestId.current
+    const isCurrent = () => id === requestId.current
+    await highlightCleanup.current
+    if (!isCurrent()) return
     if (!txNumber) return
-    setState((prevState) => {
-      return {
-        ...prevState,
-        txNumber: txNumber
-      }
-    })
+    // TRON explorers display hashes without the EVM-style prefix.
+    txNumber = String(txNumber).trim().replace(/^(?:0x)?([a-f0-9]{64})$/i, '0x$1')
+    setState(prev => ({ ...prev, txNumber, validationError: '', validationDetails: '' }))
     if (!isValidHash(txNumber)) {
-      setState((prevState) => {
-        return {
-          ...prevState,
-          validationError: 'Invalid transaction hash.'
-        }
-      })
+      setState(prev => ({ ...prev, validationError: 'Invalid transaction hash.' }))
       return
     }
 
-    if (debuggerModule.getDebugTraceCapability) {
-      const traceCapability = await debuggerModule.getDebugTraceCapability()
-      if (!traceCapability.supported) {
-        setState((prevState) => {
-          return {
-            ...prevState,
-            debugging: false,
-            validationError: traceCapability.message || 'Step debugging is unavailable for the current provider.'
-          }
-        })
-        return
-      }
-    }
-
-    const web3 = await debuggerModule.getDebugWeb3()
+    // Hex digit casing does not change transaction identity. Keep the user's
+    // display text, but use a canonical key for VM/provider receipt and trace lookup.
+    const lookupHash = txNumber.toLowerCase()
+    loadingTrace.current = true
     try {
-      const networkId = await web3.eth.net.getId()
-      _paq.push(['trackEvent', 'debugger', 'startDebugging', networkId])
-      if (networkId === 42) {
-        setState((prevState) => {
-          return {
-            ...prevState,
-            validationError:
-              'Unfortunately, the Kovan network is not supported.'
-          }
-        })
-        return
-      }
-    } catch (e) {
-      console.error(e)
-    }
-    let currentReceipt
-    try {
-      currentReceipt = await web3.eth.getTransactionReceipt(txNumber)
-    } catch (e) {
-      setState((prevState) => {
-        return {
-          ...prevState,
-          validationError: e.message
+      if (debuggerModule.getDebugTraceCapability) {
+        const capability = await debuggerModule.getDebugTraceCapability()
+        if (!isCurrent()) return
+        if (!capability.supported) {
+          setState(prev => ({ ...prev, validationError: capability.message || 'Step debugging is unavailable for the current provider.' }))
+          return
         }
+      }
+      const web3 = await debuggerModule.getDebugWeb3()
+      if (!isCurrent()) return
+      try {
+        const networkId = await web3.eth.net.getId()
+        if (!isCurrent()) return
+        _paq.push(['trackEvent', 'debugger', 'startDebugging', networkId])
+        if (networkId === 42) {
+          setState(prev => ({ ...prev, validationError: 'Unfortunately, the Kovan network is not supported.' }))
+          return
+        }
+      } catch (error) {
+        if (!isCurrent()) return
+        console.error(error)
+      }
+      let currentReceipt
+      try {
+        currentReceipt = await web3.eth.getTransactionReceipt(lookupHash)
+      } catch (error) {
+        if (!isCurrent()) return
+        if (!isMissingTxReceiptError({ method: 'eth_getTransactionReceipt' }, error)) throw error
+      }
+      if (!isCurrent()) return
+      if (!currentReceipt) {
+        setState(prev => ({ ...prev, validationError: 'Transaction not found in this environment. Check the network; local VM traces are lost when the page reloads.' }))
+        return
+      }
+      const debuggerInstance = new Debugger({
+        web3,
+        offsetToLineColumnConverter: debuggerModule.offsetToLineColumnConverter,
+        compilationResult: async (address) => {
+          if (!isCurrent()) return null
+          try {
+            const result = await debuggerModule.fetchContractAndCompile(address, currentReceipt)
+            return isCurrent() ? result : null
+          } catch (error) { console.error(error) }
+          return null
+        },
+        debugWithGeneratedSources: state.opt.debugWithGeneratedSources
       })
-      console.log(e.message)
-      return
-    }
-
-    const debuggerInstance = new Debugger({
-      web3,
-      offsetToLineColumnConverter: debuggerModule.offsetToLineColumnConverter,
-      compilationResult: async (address) => {
-        try {
-          const ret = await debuggerModule.fetchContractAndCompile(
-            address,
-            currentReceipt
-          )
-          return ret
-        } catch (e) {
-          // debuggerModule.showMessage('Debugging error', 'Unable to fetch a transaction.')
-          console.error(e)
-        }
-        return null
-      },
-      debugWithGeneratedSources: state.opt.debugWithGeneratedSources
-    })
-
-    debuggerInstance
-      .debug(blockNumber, txNumber, tx, () => {
+      // Track the loading instance too, so stop/unmount can clean it up.
+      debuggerRef.current = debuggerInstance
+      if (debuggerModule.getEditorBreakpoints) {
+        const breakpoints = await debuggerModule.getEditorBreakpoints()
+        if (!isCurrent()) return
+        for (const breakpoint of breakpoints) debuggerInstance.breakPointManager.add(breakpoint)
+      }
+      await debuggerInstance.debug(blockNumber, lookupHash, tx, () => {
+        if (!isCurrent()) { debuggerInstance.unload(); return }
         listenToEvents(debuggerInstance, currentReceipt)
-        setState((prevState) => {
-          return {
-            ...prevState,
-            blockNumber,
-            txNumber,
-            debugging: true,
-            currentReceipt,
-            debugger: debuggerInstance,
-            toastMessage: `debugging ${txNumber}`,
-            validationError: ''
-          }
-        })
+        setState(prev => ({
+          ...prev,
+          blockNumber,
+          txNumber,
+          debugging: true,
+          currentReceipt,
+          debugger: debuggerInstance,
+          toastMessage: `debugging ${txNumber}`,
+          validationError: '',
+          validationDetails: ''
+        }))
       })
-      .catch((error) => {
-        if (JSON.stringify(error) !== '{}') {
-          let message = 'Error: ' + JSON.stringify(error)
-          message = message.split('\\"').join("'")
-          setState((prevState) => {
-            return {
-              ...prevState,
-              validationError: message
-            }
-          })
-        }
-        unLoad()
-      })
+    } catch (error) {
+      if (!isCurrent()) return
+      unLoad()
+      setState(prev => ({
+        ...prev,
+        validationError: 'Could not load the transaction. Check the connection and try again.',
+        validationDetails: error?.message || String(error)
+      }))
+    } finally {
+      if (isCurrent()) loadingTrace.current = false
+    }
   }
 
   const debug = (txHash) => {
@@ -306,6 +338,7 @@ export const DebuggerUI = (props: DebuggerUIProps) => {
       return {
         ...prevState,
         validationError: '',
+        validationDetails: '',
         txNumber: txHash
       }
     })
@@ -375,6 +408,7 @@ export const DebuggerUI = (props: DebuggerUIProps) => {
         : null
   }
   const vmDebugger = {
+    compilationUnavailable: Boolean(state.isActive && state.debugger?.vmDebuggerLogic && !Object.keys(state.debugger?.debugger?.solidityProxy?.contracts || {}).length),
     registerEvent:
       state.debugger && state.debugger.vmDebuggerLogic
         ? state.debugger.vmDebuggerLogic.event.register.bind(
@@ -390,12 +424,13 @@ export const DebuggerUI = (props: DebuggerUIProps) => {
   }
   return (
     <div>
-      <Toaster message={state.toastMessage} />
+      <Toaster message={state.toastMessage} onClose={() => setState(previous => ({ ...previous, toastMessage: '' }))} />
       <div className="px-2">
         <div>
-          <p className="my-2 debuggerLabel">Debugger Configuration</p>
+          <p className="my-2 debuggerLabel"><I18nText message={'Debugger Configuration'} /></p>
+          {!state.debugging && <p className="small text-muted"><I18nText message="Run a transaction in the local VM, then select Debug from its receipt." /></p>}
           <div className="mt-2 mb-2 debuggerConfig custom-control custom-checkbox">
-            <input
+            <I18nElement as={'input'} i18nAttrs={['title']}
               className="custom-control-input"
               id="debugGeneratedSourcesInput"
               onChange={({ target: { checked } }) => {
@@ -413,14 +448,13 @@ export const DebuggerUI = (props: DebuggerUIProps) => {
               data-id="debugGeneratedSourcesLabel"
               className="form-check-label custom-control-label"
               htmlFor="debugGeneratedSourcesInput"
-            >
-              Use generated sources (from Solidity v0.7.2)
-            </label>
+            ><I18nText message={'Use generated sources (from Solidity v0.7.2)'} /></label>
           </div>
           {state.validationError && (
-            <span className="w-100 py-1 text-danger validationError">
-              {state.validationError}
-            </span>
+            <div role="alert" className="w-100 py-1 text-danger validationError">
+              <I18nText message={state.validationError} />
+              {state.validationDetails && <details className="small"><summary><I18nText message="Technical details" /></summary>{state.validationDetails}</details>}
+            </div>
           )}
         </div>
         <TxBrowser
@@ -431,6 +465,7 @@ export const DebuggerUI = (props: DebuggerUIProps) => {
           debugging={state.debugging}
         />
         {state.debugging && <StepManager stepManager={stepManager} />}
+        {state.debugging && state.sourceWarning && <p role="status" className="small text-warning" data-id="debuggerSourceWarning"><I18nText message={state.sourceWarning} /></p>}
         {state.debugging && <VmDebuggerHead vmDebugger={vmDebugger} />}
       </div>
       {state.debugging && (

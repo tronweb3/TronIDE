@@ -39,12 +39,14 @@ export class Provider {
   methods
   connected: boolean
   initPromise: Promise<void> | null
+  snapshotRevision: number
 
   constructor (options: Record<string, unknown> = {}) {
     this.options = options
     this.connected = true
     this.initPromise = null
-    this.vmContext = new VMContext(options['fork'])
+    this.snapshotRevision = 0
+    this.vmContext = new VMContext(options['fork'], options['profile'])
 
     this.Accounts = new Accounts(this.vmContext)
     this.Transactions = new Transactions(this.vmContext)
@@ -57,6 +59,15 @@ export class Provider {
     this.methods = lodash.merge(this.methods, netMethods())
     this.methods = lodash.merge(this.methods, this.Transactions.methods())
     this.methods = lodash.merge(this.methods, (new Debug(this.vmContext)).methods())
+    this.methods.tronide_createSnapshot = this.tronide_createSnapshot.bind(this)
+    this.methods.tronide_listSnapshots = this.tronide_listSnapshots.bind(this)
+    this.methods.tronide_getSnapshot = this.tronide_getSnapshot.bind(this)
+    this.methods.tronide_restoreSnapshot = this.tronide_restoreSnapshot.bind(this)
+    this.methods.tronide_deleteSnapshot = this.tronide_deleteSnapshot.bind(this)
+    // EVM-compatible aliases make the simulator usable by existing snapshot
+    // tooling while the TronIDE-specific methods return the portable manifest.
+    this.methods.evm_snapshot = this.evm_snapshot.bind(this)
+    this.methods.evm_revert = this.evm_revert.bind(this)
   }
 
   async init () {
@@ -82,11 +93,18 @@ export class Provider {
       callback(err, res)
     }
 
+    if (!this.connected) {
+      return cbOnce(new Error('Simulator provider is disconnected'))
+    }
+
     if (!this.initPromise) {
       this.initPromise = this.init()
     }
 
     this.initPromise.then(() => {
+      if (!this.connected) {
+        return cbOnce(new Error('Simulator provider is disconnected'))
+      }
       const method = this.methods[payload.method]
       if (this.options.logDetails) {
         info(payload)
@@ -119,11 +137,16 @@ export class Provider {
   }
 
   isConnected () {
-    return true
+    return this.connected
   }
 
   disconnect () {
-    return false
+    if (!this.connected) return true
+    this.connected = false
+    if (this.vmContext && this.vmContext.logsManager && typeof this.vmContext.logsManager.clear === 'function') {
+      this.vmContext.logsManager.clear()
+    }
+    return true
   };
 
   supportsSubscriptions () {
@@ -132,6 +155,81 @@ export class Provider {
 
   on (type, cb) {
     this.vmContext.logsManager.addListener(type, cb)
+  }
+
+  async createSnapshot (label = 'VM snapshot') {
+    await this.init()
+    return this.vmContext.createSnapshot(label)
+  }
+
+  async listSnapshots () {
+    await this.init()
+    return this.vmContext.listSnapshots()
+  }
+
+  async getSnapshot (id) {
+    await this.init()
+    return this.vmContext.getSnapshot(id)
+  }
+
+  async restoreSnapshot (snapshotOrId) {
+    await this.init()
+    const restored = await this.vmContext.restoreSnapshot(snapshotOrId)
+    const blockNumber = Number(BigInt(restored.snapshot.blockContext.latestBlockNumber))
+    if (!Number.isSafeInteger(blockNumber)) throw new Error('Snapshot latest block number exceeds the supported local VM range.')
+
+    // A portable snapshot carries state and the latest block number, not the
+    // in-memory block objects/receipts. Restore a readable head block so RPC
+    // calls for "latest" do not fail with `block not found` after a remount.
+    // A deleted snapshot can still restore its trie root while no longer
+    // having a saved runtime/blocks record. It needs the same readable head
+    // as a fresh-provider import, before the first write asks for latest.
+    const headKey = '0x' + blockNumber.toString(16)
+    if (restored.mode === 'state' || !this.vmContext.blocks[headKey]) await generateBlock(this.vmContext, blockNumber)
+
+    // TxRunnerVM is created at provider initialization, before a portable
+    // snapshot is restored. Continue from the restored head rather than
+    // restarting its block counter at zero (same-process reverts also rewind).
+    this.Transactions.txRunnerVMInstance.blockNumber = blockNumber + 1
+    this.Transactions.tags = {}
+    this.snapshotRevision += 1
+    return restored
+  }
+
+  async importSnapshot (snapshot) {
+    return this.restoreSnapshot(snapshot)
+  }
+
+  deleteSnapshot (id) {
+    return this.vmContext.deleteSnapshot(id)
+  }
+
+  tronide_createSnapshot (payload, cb) {
+    this.createSnapshot(payload?.params?.[0] || 'VM snapshot').then((snapshot) => cb(null, snapshot)).catch((error) => cb(error))
+  }
+
+  tronide_listSnapshots (_payload, cb) {
+    this.listSnapshots().then((snapshots) => cb(null, snapshots)).catch((error) => cb(error))
+  }
+
+  tronide_getSnapshot (payload, cb) {
+    this.getSnapshot(payload?.params?.[0]).then((snapshot) => cb(null, snapshot)).catch((error) => cb(error))
+  }
+
+  tronide_restoreSnapshot (payload, cb) {
+    this.restoreSnapshot(payload?.params?.[0]).then((result) => cb(null, result)).catch((error) => cb(error))
+  }
+
+  tronide_deleteSnapshot (payload, cb) {
+    cb(null, this.deleteSnapshot(payload?.params?.[0]))
+  }
+
+  evm_snapshot (_payload, cb) {
+    this.createSnapshot('EVM-compatible VM snapshot').then((snapshot) => cb(null, snapshot.id)).catch((error) => cb(error))
+  }
+
+  evm_revert (payload, cb) {
+    this.restoreSnapshot(payload?.params?.[0]).then(() => cb(null, true)).catch(() => cb(null, false))
   }
 }
 

@@ -107,7 +107,22 @@ function applyPublicTronGridApiKey (instance) {
 function detectInjectedProvider () {
   if (typeof window === 'undefined') return !!(injectedProvider && tronWebInstance)
   const provider = walletProviderAdapter.getInjectedWalletProvider(window)
-  // Nothing live to (re)bind to right now — keep whatever we already had.
+  // A detected provider with no authorized tronWeb is a locked/disconnected
+  // wallet. Do not keep signing through an older cached instance after the
+  // modern provider has explicitly dropped it.
+  if (provider.tronLink && !provider.tronWeb) {
+    const changed = injectedProvider !== provider.tronLink || !!tronWebInstance
+    injectedProvider = provider.tronLink
+    tronWebInstance = null
+    if (changed) {
+      walletProviderAdapter.clearInjectedWalletConnectionGuard()
+      notifyInjectedProviderRebind()
+    }
+    return false
+  }
+  // Nothing live to (re)bind to right now — keep whatever we already had so
+  // the header liveness probe can distinguish a disabled extension from a
+  // transient late injection.
   if (!provider.tronWeb || !provider.tronLink) return !!(injectedProvider && tronWebInstance)
   // Re-sync if TronLink replaced the injected objects. TronLink re-injects
   // window.tronWeb / window.tronLink on unlock, network switch and (notably)
@@ -135,9 +150,12 @@ function detectInjectedProvider () {
   return true
 }
 
-if (!detectInjectedProvider()) {
-  web3 = new Web3(new Web3.providers.HttpProvider('http://localhost:8545'))
-}
+// The VM provider is still needed when TronLink is already injected at module
+// load. Initializing it only when no wallet was detected left `web3` undefined,
+// so switching from Injected TronWeb to JavaScript VM produced transactions
+// without a sender and made the VM unusable until a reload without TronLink.
+web3 = new Web3(new Web3.providers.HttpProvider('http://localhost:8545'))
+detectInjectedProvider()
 
 /*
   trigger contextChanged, web3EndpointChanged
@@ -150,6 +168,7 @@ export class ExecutionContext {
     this.blockGasLimitDefault = 4300000
     this.blockGasLimit = this.blockGasLimitDefault
     this.currentFork = 'tron'
+    this.currentVMProfile = 'fast'
     this.mainNetGenesisHash = '0xd4e56740f876aef8c010b86a40d5f56745a118d0906a34e69aec8c0db1cb8fa3'
     this.customNetWorks = {}
     this.blocks = {}
@@ -160,6 +179,13 @@ export class ExecutionContext {
     this._networkDetectionCacheKey = null
     this._networkDetectionBackoffUntil = 0
     this._lastNetworkStatus = null
+    // Monotonic identity for the active RPC context. A provider/network can
+    // move A -> B -> A between two async checks; comparing only the final
+    // provider name, network id, or host would miss that ABA transition and
+    // could attach B's RPC response to A's metadata.
+    this._providerContextEpoch = 0
+    this._providerContextObserved = false
+    this._providerContextIdentity = null
     // A TronLink re-injection (network switch / unlock / SW restart) rebinds the
     // shared tronWebInstance to a new node, so any cached network identity here is
     // stale. Flush it on rebind. This is a genuine provider identity change, not the
@@ -174,6 +200,7 @@ export class ExecutionContext {
     this._networkDetectionCacheKey = null
     this._lastNetworkStatus = null
     this._networkDetectionBackoffUntil = 0
+    if (this.executionContext === 'injected') this._observeProviderContext()
   }
 
   init (config) {
@@ -182,7 +209,7 @@ export class ExecutionContext {
       return
     }
     detectInjectedProvider()
-    if (injectedProvider && injectedProvider.ready) {
+    if (walletProviderAdapter.getInjectedWalletStatus(window) === walletProviderAdapter.WALLET_STATUS.connected) {
       this.executionContext = 'injected'
       this.askPermission().catch((error) => console.warn('[execution-context] init askPermission failed', error))
     } else {
@@ -211,8 +238,36 @@ export class ExecutionContext {
     return this.executionContext
   }
 
+  _observeProviderContext () {
+    const context = this.executionContext
+    const instance = this.customWeb3[context] || (this.isVM() ? web3 : tronWebInstance)
+    const node = (instance && (instance.fullNode || instance.currentProvider || instance.solidityNode)) || null
+    const endpoint = (node && node.host) || ''
+    const identity = { context, instance, node, endpoint }
+    if (!this._providerContextObserved) {
+      this._providerContextObserved = true
+      this._providerContextIdentity = identity
+      return this._providerContextEpoch
+    }
+    const previous = this._providerContextIdentity
+    if (!previous || previous.context !== context || previous.instance !== instance || previous.node !== node || previous.endpoint !== endpoint) {
+      this._providerContextEpoch += 1
+      this._providerContextIdentity = identity
+    }
+    return this._providerContextEpoch
+  }
+
+  getProviderContextEpoch () {
+    if (this.executionContext === 'injected') detectInjectedProvider()
+    return this._observeProviderContext()
+  }
+
   getCurrentFork () {
     return this.currentFork
+  }
+
+  getCurrentVMProfile () {
+    return this.currentVMProfile
   }
 
   isVM () {
@@ -224,8 +279,12 @@ export class ExecutionContext {
   }
 
   web3 () {
-    if (this.customWeb3[this.executionContext]) return this.customWeb3[this.executionContext]
+    if (this.customWeb3[this.executionContext]) {
+      this._observeProviderContext()
+      return this.customWeb3[this.executionContext]
+    }
     if (this.isVM()) {
+      this._observeProviderContext()
       return web3
     } else {
       // Re-sync to the live window.tronWeb before handing the instance to the
@@ -233,6 +292,7 @@ export class ExecutionContext {
       // the page sits idle (unlock / service-worker restart), and a stale
       // reference signs into a dead bridge so no popup ever appears (WAL-IDLE-1).
       if (this.executionContext === 'injected') detectInjectedProvider()
+      this._observeProviderContext()
       return tronWebInstance
     }
   }
@@ -296,6 +356,7 @@ export class ExecutionContext {
     // network probe fail and leaves the status indicator / WAL-NET-1 snapshot
     // baseline wrong (WAL-IDLE-1).
     if (this.executionContext === 'injected') detectInjectedProvider()
+    this._observeProviderContext()
     if (this.isVM()) {
       callback(null, { id: '-', name: JS_VM_TRON })
     } else if (tronWebInstance) {
@@ -382,6 +443,7 @@ export class ExecutionContext {
     if (context === 'vm') {
       this.executionContext = context
       this.currentFork = value.fork
+      this.currentVMProfile = value.profile === 'node-constraints' ? 'node-constraints' : 'fast'
       this.event.trigger('contextChanged', ['vm'])
       return cb()
     }

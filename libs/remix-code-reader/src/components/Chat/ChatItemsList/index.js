@@ -14,56 +14,67 @@
  * limitations under the License.
  */
 
-import React, { useEffect, useState, useRef, memo } from 'react';
-import { List } from 'antd';
-import NewSessionItemRender from "../ChatItemsRender/NewSessionItemRender";
-import MeDialogueItemRender from "../ChatItemsRender/MeDialogueItemRender";
-import OtherDialogueItemRender from "../ChatItemsRender/OtherDialogueItemRender";
-import LoadingDialogueItemRender from "../ChatItemsRender/LoadingDialogueItemRender";
-import ChatSetReminderItemRender from "../ChatSetReminderItemRender";
-import "./index.css";
+import React, { useEffect, useState, useRef, memo } from 'react'
+import List from 'antd/lib/list'
+import NewSessionItemRender from '../ChatItemsRender/NewSessionItemRender'
+import MeDialogueItemRender from '../ChatItemsRender/MeDialogueItemRender'
+import OtherDialogueItemRender from '../ChatItemsRender/OtherDialogueItemRender'
+import LoadingDialogueItemRender from '../ChatItemsRender/LoadingDialogueItemRender'
+import ChatSetReminderItemRender from '../ChatSetReminderItemRender'
+import { I18nText } from '../../../../../remix-ui/i18n/react'
+import './index.css'
 
 const ChatItemsList = ({ list, loadingCompleted, toReAnswer = () => {}, setNewSession = () => {} }) => {
+  const [showEarlier, setShowEarlier] = useState(false)
+  const boundary = list.reduce((last, item, index) => item?.newSession ? index : last, -1)
+  const sessionKey = boundary >= 0 ? list[boundary].chatKey : null
+  useEffect(() => { setShowEarlier(false) }, [sessionKey])
+  const visibleList = !showEarlier && boundary > 0 ? list.slice(boundary) : list
 
-    const renderItems = (item, index) => {
-      if(!item) return null;
-      if(item.newSession) {
-        return <NewSessionItemRender  {...item} />
-      }
-      if(item.loading) {
-        return <LoadingDialogueItemRender  {...item} />
-      }
-      if(item.reminder) {
-        return <ChatSetReminderItemRender
-          {...item}
-          toReAnswer={toReAnswer}
-        />
-      }
-      return item.type === "1" ? (
-        <OtherDialogueItemRender
-            {...item}
-            toReAnswer={toReAnswer}
-            chatList={list}
-            index={index}
-            loadingCompleted={loadingCompleted}
-            setNewSession={setNewSession}
-        />
-      ) : (
-        <MeDialogueItemRender {...item} />
-      );
-    };
-    
-    return (
-        <List
-          itemLayout="horizontal"
-          dataSource={list}
-          renderItem={(item, index) => (
-            <List.Item key={index}>
+  const renderItems = (item, index) => {
+    if (!item) return null
+    if (item.newSession) {
+      return <NewSessionItemRender {...item} />
+    }
+    if (item.loading) {
+      return <LoadingDialogueItemRender {...item} />
+    }
+    if (item.reminder) {
+      return <ChatSetReminderItemRender
+        {...item}
+        toReAnswer={toReAnswer}
+      />
+    }
+    return item.type === '1' ? (
+      <OtherDialogueItemRender
+        {...item}
+        toReAnswer={toReAnswer}
+        isLastChat={index === visibleList.length - 1}
+        loadingCompleted={index === visibleList.length - 1 ? loadingCompleted : true}
+        setNewSession={setNewSession}
+      />
+    ) : (
+      <MeDialogueItemRender {...item} />
+    )
+  }
+
+  return (
+    <>
+      {boundary > 0 && <button type="button" className="btn btn-sm btn-link" data-id="aiToggleEarlierConversations" aria-expanded={showEarlier} onClick={() => setShowEarlier(!showEarlier)}>
+        <I18nText message={showEarlier ? 'Hide earlier conversations' : 'Show earlier conversations'} />
+      </button>}
+      <List
+        itemLayout="horizontal"
+        dataSource={visibleList}
+        rowKey={(item, index) => item.chatKey || index}
+        renderItem={(item, index) => (
+          <List.Item key={item.chatKey || index}>
             {renderItems(item, index)}
-            </List.Item>
-          )}
-        />
-    );
-};
+          </List.Item>
+        )}
+      />
+    </>
+  )
+}
 
-export default memo(ChatItemsList);
+export default memo(ChatItemsList)

@@ -19,6 +19,7 @@
 
 'use strict'
 import { NightwatchBrowser } from 'nightwatch'
+import { TronWeb } from 'tronweb'
 import init from '../helpers/init'
 
 module.exports = {
@@ -40,18 +41,15 @@ module.exports = {
     browser.waitForElementVisible('#icon-panel', 10000)
       .testContracts('receiveAndFallback.sol', sources[0]['receiveAndFallback.sol'], ['CheckSpecials']) // compile
       .clickLaunchIcon('udapp')
+      .clickIfPresent('*[data-id="deployAndRunClearInstances"]')
       .selectAccount('0xCA35b7d915458EF540aDe6068dFe2F44E8fa733c') // this account will be used for this test suite
       .selectContract('CheckSpecials')
       .createContract('') // deploy
-      .clickInstance(0)
+      .clickInstance(1)
       .perform((done) => {
         browser.getAddressAtPosition(0, (address) => {
-          browser.sendLowLevelTx(address, '0', '0xaa')
-            .pause(1000)
-            .journalLastChildIncludes('to: CheckSpecials.(fallback)')
-            .journalLastChildIncludes('value: 0 wei')
-            .journalLastChildIncludes('data: 0xaa')
-            .perform(done)
+          sendAndAssertReceipt(browser, address, '0', '0xaa', 'CheckSpecials.(fallback)')
+            .perform(() => done())
         })
       })
   },
@@ -64,7 +62,7 @@ module.exports = {
           .pause(1000)
           .waitForElementVisible(`#instance${address} label[id="deployAndRunLLTxError"]`)
           .assert.containsText(`#instance${address} label[id="deployAndRunLLTxError"]`, 'The calldata should be a valid hexadecimal value with size of at least one byte.')
-          .perform(done)
+          .perform(() => done())
       })
     })
   },
@@ -76,7 +74,7 @@ module.exports = {
           .pause(1000)
           .waitForElementVisible(`#instance${address} label[id="deployAndRunLLTxError"]`)
           .assert.containsText(`#instance${address} label[id="deployAndRunLLTxError"]`, 'The calldata should be a valid hexadecimal value.')
-          .perform(done)
+          .perform(() => done())
       })
     })
   },
@@ -84,12 +82,8 @@ module.exports = {
     // don't need to redeploy it, same contract
     browser.perform((done) => {
       browser.getAddressAtPosition(0, (address) => {
-        browser.sendLowLevelTx(address, '1', '')
-          .pause(1000)
-          .journalLastChildIncludes('to: CheckSpecials.(receive)')
-          .journalLastChildIncludes('value: 1 wei')
-          .journalLastChildIncludes('data: 0x')
-          .perform(done)
+        sendAndAssertReceipt(browser, address, '1', '', 'CheckSpecials.(receive)')
+          .perform(() => done())
       })
     })
   },
@@ -99,9 +93,9 @@ module.exports = {
       browser.getAddressAtPosition(0, (address) => {
         browser.sendLowLevelTx(address, '10', '0xaa')
           .pause(1000)
-          .journalLastChildIncludes('to CheckSpecials.(fallback) errored:')
-          .journalLastChildIncludes('The called function should be payable if you send value')
-          .perform(done)
+          .waitForElementVisible(`#instance${address} label[id="deployAndRunLLTxError"]`)
+          .assert.containsText(`#instance${address} label[id="deployAndRunLLTxError"]`, 'The called function should be payable if you send value')
+          .perform(() => done())
       })
     })
   },
@@ -109,29 +103,29 @@ module.exports = {
     browser.waitForElementVisible('#icon-panel', 10000)
       .testContracts('receiveOnly.sol', sources[1]['receiveOnly.sol'], ['CheckSpecials'])
       .clickLaunchIcon('udapp')
+      .clickIfPresent('*[data-id="deployAndRunClearInstances"]')
       .selectContract('CheckSpecials')
+      .waitForElementVisible('#value')
+      .clearValue('#value')
+      .setValue('#value', '0')
       .createContract('')
       .clickInstance(1)
       .perform((done) => {
-        browser.getAddressAtPosition(1, (address) => {
-          browser.sendLowLevelTx(address, '1', '')
-            .pause(1000)
-            .journalLastChildIncludes('to: CheckSpecials.(receive)')
-            .journalLastChildIncludes('value: 1 wei')
-            .journalLastChildIncludes('data: 0x')
-            .perform(done)
+        browser.getAddressAtPosition(0, (address) => {
+          sendAndAssertReceipt(browser, address, '1', '', 'CheckSpecials.(receive)')
+            .perform(() => done())
         })
       })
   },
   'Use special functions receive/fallback - only receive is declared, failing, fallback is not declared, sending data': function (browser: NightwatchBrowser) {
     // don't need to redeploy it, same contract
     browser.perform((done) => {
-      browser.getAddressAtPosition(1, (address) => {
+      browser.getAddressAtPosition(0, (address) => {
         browser.sendLowLevelTx(address, '0', '0xaa')
           .pause(1000)
           .waitForElementVisible(`#instance${address} label[id="deployAndRunLLTxError"]`)
           .assert.containsText(`#instance${address} label[id="deployAndRunLLTxError"]`, '\'Fallback\' function is not defined')
-          .perform(done)
+          .perform(() => done())
       })
     })
   },
@@ -139,47 +133,52 @@ module.exports = {
     browser.waitForElementVisible('#icon-panel', 10000)
       .testContracts('fallbackOnlyPayable.sol', sources[2]['fallbackOnlyPayable.sol'], ['CheckSpecials'])
       .clickLaunchIcon('udapp')
+      .clickIfPresent('*[data-id="deployAndRunClearInstances"]')
       .selectContract('CheckSpecials')
+      .waitForElementVisible('#value')
+      .clearValue('#value')
+      .setValue('#value', '0')
       .createContract('')
-      .clickInstance(2)
+      .clickInstance(1)
       .perform((done) => {
-        browser.getAddressAtPosition(2, (address) => {
-          browser.sendLowLevelTx(address, '1', '')
-            .pause(1000)
-            .journalLastChildIncludes('to: CheckSpecials.(fallback)')
-            .journalLastChildIncludes('value: 1 wei')
-            .journalLastChildIncludes('data: 0x')
-            .perform(done)
+        browser.getAddressAtPosition(0, (address) => {
+          sendAndAssertReceipt(browser, address, '1', '', 'CheckSpecials.(fallback)')
+            .perform(() => done())
         })
       })
   },
   'Use special functions receive/fallback - only fallback is diclared and is payable, sending data and wei': function (browser: NightwatchBrowser) {
     // don't need to redeploy it, same contract
     browser.perform((done) => {
-      browser.getAddressAtPosition(2, (address) => {
-        browser.sendLowLevelTx(address, '1', '0xaa')
-          .pause(1000)
-          .journalLastChildIncludes('to: CheckSpecials.(fallback)')
-          .journalLastChildIncludes('value: 1 wei')
-          .journalLastChildIncludes('data: 0xaa')
-          .perform(done)
+      browser.getAddressAtPosition(0, (address) => {
+        sendAndAssertReceipt(browser, address, '1', '0xaa', 'CheckSpecials.(fallback)')
+          .perform(() => done())
       })
     })
   },
   'Use special functions receive/fallback - only fallback is declared, fallback should fail cause not payable, sending wei': function (browser: NightwatchBrowser) {
+    let receiptsBefore: string[] = []
     browser.waitForElementVisible('#icon-panel', 10000)
       .testContracts('fallbackOnlyNotPayable.sol', sources[3]['fallbackOnlyNotPayable.sol'], ['CheckSpecials'])
       .clickLaunchIcon('udapp')
+      .clickIfPresent('*[data-id="deployAndRunClearInstances"]')
       .selectContract('CheckSpecials')
+      .waitForElementVisible('#value')
+      .clearValue('#value')
+      .setValue('#value', '0')
       .createContract('')
-      .clickInstance(3)
+      .clickInstance(1)
       .perform((done) => {
-        browser.getAddressAtPosition(3, (address) => {
-          browser.sendLowLevelTx(address, '1', '')
+        browser.getAddressAtPosition(0, (address) => {
+          browser.execute(function () { return Array.from(document.querySelectorAll('[data-id="terminalJournal"] > div[data-id^="block_tx0x"]')).map(el => el.getAttribute('data-id')) }, [], result => { receiptsBefore = result.value as string[] })
+            .sendLowLevelTx(address, '1', '')
             .pause(1000)
             .waitForElementVisible(`#instance${address} label[id="deployAndRunLLTxError"]`)
-            .assert.containsText(`#instance${address} label[id="deployAndRunLLTxError"]`, 'should have either \'receive\' or payable \'fallback\'')
-            .perform(done)
+            .assert.containsText(`#instance${address} label[id="deployAndRunLLTxError"]`, 'The called function should be payable if you send value')
+            .execute(function () { return Array.from(document.querySelectorAll('[data-id="terminalJournal"] > div[data-id^="block_tx0x"]')).map(el => el.getAttribute('data-id')) }, [], result => {
+              browser.assert.equal(JSON.stringify(result.value), JSON.stringify(receiptsBefore), 'nonpayable rejection produces no new transaction receipt')
+            })
+            .perform(() => done())
         })
       })
   },
@@ -187,33 +186,29 @@ module.exports = {
     browser.waitForElementVisible('#icon-panel', 10000)
       .testContracts('receiveAndFallbackBothPayable.sol', sources[4]['receiveAndFallbackBothPayable.sol'], ['CheckSpecials'])
       .clickLaunchIcon('udapp')
+      .clickIfPresent('*[data-id="deployAndRunClearInstances"]')
       .selectContract('CheckSpecials')
       .waitForElementVisible('#value')
       .clearValue('#value')
       .setValue('#value', '0')
       .createContract('')
-      .clickInstance(4)
+      .clickInstance(1)
       .pause(1000)
       .perform((done) => {
-        browser.getAddressAtPosition(4, (address) => {
-          browser.sendLowLevelTx(address, '999999998765257135', '0xaa')
-            .pause(1000)
-            .journalLastChildIncludes('to: CheckSpecials.(fallback)')
-            .journalLastChildIncludes('value: 999999998765257135 wei')
-            .journalLastChildIncludes('data: 0xaa')
-            .perform(done)
+        browser.getAddressAtPosition(0, (address) => {
+          // Keep the value below the VM account balance while exercising a
+          // large SUN amount; the old wei-sized fixture could never succeed
+          // on TRON's 1e12-SUN default VM account.
+          sendAndAssertReceipt(browser, address, '900000000000', '0xaa', 'CheckSpecials.(fallback)')
+            .perform(() => done())
         })
       })
   },
   'Use special functions receive/fallback - receive and fallback are declared and payable, sending wei': function (browser: NightwatchBrowser) {
     browser.perform((done) => {
-      browser.getAddressAtPosition(4, (address) => {
-        browser.sendLowLevelTx(address, '1', '')
-          .pause(1000)
-          .journalLastChildIncludes('to: CheckSpecials.(receive)')
-          .journalLastChildIncludes('value: 1 wei')
-          .journalLastChildIncludes('data: 0x')
-          .perform(done)
+      browser.getAddressAtPosition(0, (address) => {
+        sendAndAssertReceipt(browser, address, '1', '', 'CheckSpecials.(receive)')
+          .perform(() => done())
       })
     })
   },
@@ -221,24 +216,54 @@ module.exports = {
     browser.waitForElementVisible('#icon-panel', 10000)
       .testContracts('notSpecial.sol', sources[5]['notSpecial.sol'], ['CheckSpecials'])
       .clickLaunchIcon('udapp')
+      .clickIfPresent('*[data-id="deployAndRunClearInstances"]')
       .selectContract('CheckSpecials')
       .waitForElementVisible('#value')
       .clearValue('#value')
       .setValue('#value', '0')
       .createContract('')
-      .clickInstance(5)
+      .clickInstance(1)
       .pause(1000)
       .perform((done) => {
-        browser.getAddressAtPosition(5, (address) => {
+        browser.getAddressAtPosition(0, (address) => {
           browser.sendLowLevelTx(address, '0', '')
             .pause(1000)
             .waitForElementVisible(`#instance${address} label[id="deployAndRunLLTxError"]`)
             .assert.containsText(`#instance${address} label[id="deployAndRunLLTxError"]`, 'Both \'receive\' and \'fallback\' functions are not defined')
-            .perform(done)
+            .perform(() => done())
         })
       })
       .end()
   }
+}
+
+// Assert the expanded receipt, not the compact journal's retired to/value/data text.
+function sendAndAssertReceipt (browser: NightwatchBrowser, address: string, value: string, input: string, to: string) {
+  let previous: string[] = []
+  let hash = ''
+  return browser
+    .assert.valueEquals('#selectExEnvOptions', 'vm-tron')
+    .execute(function () { return Array.from(document.querySelectorAll('[data-id="terminalJournal"] > div[data-id^="block_tx0x"]')).map(el => el.getAttribute('data-id')) }, [], result => { previous = result.value as string[] })
+    .sendLowLevelTx(address, value, input)
+    .waitUntil(function () {
+      return new Promise(resolve => {
+        browser.execute(function () { return Array.from(document.querySelectorAll('[data-id="terminalJournal"] > div[data-id^="block_tx0x"]')).map(el => el.getAttribute('data-id')) }, [], result => {
+          const current = result.value as string[]
+          const fresh = current.filter(id => !previous.includes(id))
+          if (fresh.length === 1 && current.length === previous.length + 1) hash = fresh[0].slice('block_tx'.length)
+          resolve(Boolean(hash))
+        })
+      })
+    }, 60000, 250, 'one distinct transaction receipt was produced')
+    .perform((done) => {
+      browser.assert.ok(!previous.includes('block_tx' + hash), 'the receipt is new, not the deployment receipt')
+      browser.testFunction(hash, {
+        status: 'true Transaction mined and execution succeeded',
+        to: to + ' ' + TronWeb.address.fromHex(address),
+        value: value + ' sun',
+        input: input || '0x'
+      }).perform(() => done())
+    })
 }
 
 const sources = [

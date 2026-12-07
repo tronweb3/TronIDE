@@ -206,8 +206,21 @@ export function checkVMError (execResult, abi, contract) {
           const abiCoder = new ethers.utils.AbiCoder()
           const code = abiCoder.decode(['uint256'], returnData.slice(4))[0]
           const hex = '0x' + BigInt(code.toString()).toString(16).padStart(2, '0')
-          msg = `\tThe transaction has been reverted to the initial state.\nPanic error ${hex}.`
-          ret.reason = `reverted with Panic(${hex})`
+          const descriptions = {
+            '0x00': 'Compiler-inserted panic',
+            '0x01': 'Assertion failed',
+            '0x11': 'Arithmetic overflow or underflow',
+            '0x12': 'Division or modulo by zero',
+            '0x21': 'Invalid enum value',
+            '0x22': 'Invalid storage byte array encoding',
+            '0x31': 'Cannot pop an empty array',
+            '0x32': 'Array index out of bounds',
+            '0x41': 'Too much memory allocated',
+            '0x51': 'Uninitialized internal function'
+          }
+          const description = descriptions[hex]
+          msg = `\tThe transaction has been reverted to the initial state.\nPanic error ${hex}${description ? ': ' + description : ''}.`
+          ret.reason = `reverted with Panic(${hex})${description ? ': ' + description : ''}`
         } else {
           msg = '\tThe transaction has been reverted to the initial state.\nNote: The called function should be payable if you send value and the value you send should be less than your current balance.'
           ret.reason = 'reverted (no reason string)'
@@ -222,6 +235,8 @@ export function checkVMError (execResult, abi, contract) {
     msg = '\tState changes is not allowed in Static Call context\n'
     ret.error = true
   }
-  ret.message = `${error}\n${exceptionError}\n${msg}\nDebug the transaction to get more information.`
+  // `error` already includes the exception name. Repeating it on the next line
+  // rendered as "VM error: revert. revert ..." once whitespace collapsed.
+  ret.message = `${error}\n${msg}\nDebug the transaction to get more information.`
   return ret
 }

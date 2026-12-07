@@ -19,8 +19,9 @@
 
 import { AbstractPanel } from './panel'
 import * as packageJson from '../../../../../package.json'
+const { isBuiltinPanel } = require('../../../../../libs/remix-ui/i18n/builtin-panels')
 const csjs = require('csjs-inject')
-const yo = require('yo-yo')
+const { html: yo, i18nText } = require('../../../../../libs/remix-ui/i18n/dom')
 
 const css = csjs`
   .panel {
@@ -32,6 +33,7 @@ const css = csjs`
   }
   .swapitTitle {
     margin: 0;
+    color: var(--ai-title, inherit);
     text-transform: uppercase;
     white-space: nowrap;
     overflow: hidden;
@@ -83,6 +85,7 @@ export class SidePanel extends AbstractPanel {
     this.appManager = appManager
     this.header = yo`<header></header>`
     this.localProfiles = {}
+    this._headerRenderGeneration = 0
     this.renderHeader()
     this.verticalIcons = verticalIcons
 
@@ -152,38 +155,46 @@ export class SidePanel extends AbstractPanel {
 
   /** The header of the side panel */
   async renderHeader () {
+    const generation = ++this._headerRenderGeneration
+    const active = this.active
     let name = ' - '
     let docLink = ''
     let versionWarning
-    if (this.active) {
+    if (active) {
       let profile
       try {
         if (typeof window !== 'undefined' && /[?&]mockGetProfileFail=1/.test(window.location.search)) {
           throw new Error('mockGetProfileFail (e2e fixture)')
         }
-        profile = await this.appManager.getProfile(this.active)
+        profile = await this.appManager.getProfile(active)
+        // A just-activated local plugin can already have its view mounted
+        // while the manager profile lookup still returns no value. Use the
+        // profile captured by addView instead of leaving the previous title.
+        if (!profile) profile = this.localProfiles[active]
       } catch (e) {
-        profile = this.localProfiles[this.active]
+        profile = this.localProfiles[active]
       }
+      if (generation !== this._headerRenderGeneration || active !== this.active) return
       if (!profile) return
       name = profile.displayName ? profile.displayName : profile.name
       // docLink = profile.documentation ? yo`<a href="${profile.documentation}" class="${css.titleInfo}" title="link to documentation" target="_blank"><i aria-hidden="true" class="fas fa-book"></i></a>` : ''
       if (profile.version && profile.version.match(/\b(\w*alpha\w*)\b/g)) {
-        versionWarning = yo`<small title="Version Alpha" class="badge-light ${css.versionBadge}">alpha</small>`
+        versionWarning = yo`<small data-i18n-title="Version Alpha" title="Version Alpha" class="badge-light ${css.versionBadge}">${i18nText('alpha')}</small>`
       }
       // Beta
       if (profile.version && profile.version.match(/\b(\w*beta\w*)\b/g)) {
-        versionWarning = yo`<small title="Version Beta" class="badge-light ${css.versionBadge}">beta</small>`
+        versionWarning = yo`<small data-i18n-title="Version Beta" title="Version Beta" class="badge-light ${css.versionBadge}">${i18nText('beta')}</small>`
       }
     }
 
     const header = yo`
       <header class="${css.swapitHeader}">
-        <h6 class="${css.swapitTitle}" data-id="sidePanelSwapitTitle">${name}</h6>
+        <h6 class="${css.swapitTitle}" data-id="sidePanelSwapitTitle">${isBuiltinPanel(active) ? i18nText(name) : name}</h6>
         ${docLink}
         ${versionWarning}
       </header>
     `
+    if (generation !== this._headerRenderGeneration || active !== this.active) return
     yo.update(this.header, header)
   }
 

@@ -16,15 +16,23 @@ function read (relativePath) {
 
 test('TRONIDE-138 bundled restore permissions use a content-bound profile hash', function (t) {
   var source = read('apps/remix-ide/src/remixAppManager.js')
-  var profileStart = source.indexOf("          name: 'restorebackupzip'")
-  var profileEnd = source.indexOf('\n        }\n      ]', profileStart)
+  var profileStart = source.indexOf("name: 'restorebackupzip'")
+  var profileEnd = source.indexOf('return plugins.map', profileStart)
   var profileSource = source.slice(profileStart, profileEnd)
-  var pluginRoot = path.join(root, 'apps/remix-ide/src/assets/plugins/restorebackupzip')
   var hash = crypto.createHash('sha256')
-  ;['index.html', 'bundle.js'].forEach(function (fileName) {
+  // Permissions cover the ZIP bridge, restore UI and the locale entry/runtime.
+  // The profile hashes repository-relative names as well as each file's bytes.
+  ;[
+    'apps/remix-ide/src/assets/plugins/restorebackupzip/index.html',
+    'apps/remix-ide/src/assets/plugins/restorebackupzip/bundle.js',
+    'apps/remix-ide/src/assets/plugins/restorebackupzip/restore-app.js',
+    'apps/remix-ide/src/assets/plugins/restorebackupzip/locales.json',
+    'apps/remix-ide/src/backup-restore-entry.js',
+    'libs/remix-ui/i18n/runtime.js'
+  ].forEach(function (fileName) {
     hash.update(fileName)
     hash.update('\0')
-    hash.update(fs.readFileSync(path.join(pluginRoot, fileName)))
+    hash.update(fs.readFileSync(path.join(root, fileName)))
     hash.update('\0')
   })
   var fingerprint = 'sha256:' + hash.digest('hex')

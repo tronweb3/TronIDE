@@ -33,6 +33,7 @@ tape('txExecution.checkVMError revert decoding', (t) => {
     st.equal(res.error, true)
     st.equal(res.reason, 'reverted: insufficient balance')
     st.ok(/insufficient balance/.test(res.message))
+    st.notOk(/VM error:\s*revert\.\s*revert\b/i.test(res.message), 'verbose UI message names revert only once')
     st.end()
   })
 
@@ -52,7 +53,16 @@ tape('txExecution.checkVMError revert decoding', (t) => {
     const data = Buffer.concat([selector('Panic(uint256)'), Buffer.from(coder.encode(['uint256'], [0x11]).slice(2), 'hex')])
     const res = checkVMError({ exceptionError: { error: 'revert' }, returnValue: data }, [], null)
     st.equal(res.error, true)
-    st.equal(res.reason, 'reverted with Panic(0x11)')
+    st.equal(res.reason, 'reverted with Panic(0x11): Arithmetic overflow or underflow')
+    st.end()
+  })
+
+  t.test('assertion panic has an explanation; unknown panic retains its code', (st) => {
+    for (const [code, expected] of [[1, 'reverted with Panic(0x01): Assertion failed'], [0xff, 'reverted with Panic(0xff)']] as const) {
+      const data = Buffer.concat([selector('Panic(uint256)'), Buffer.from(coder.encode(['uint256'], [code]).slice(2), 'hex')])
+      const res = checkVMError({ exceptionError: { error: 'revert' }, returnValue: data }, [], null)
+      st.equal(res.reason, expected)
+    }
     st.end()
   })
 

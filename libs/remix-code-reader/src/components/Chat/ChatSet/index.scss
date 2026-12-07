@@ -34,9 +34,13 @@
     margin-right: 10px;
   }
   .chat-set-content{
-    padding: 0 16px;
+    box-sizing: border-box;
+    padding: 0 16px 96px;
     overflow-y: auto;
-    max-height: calc(100vh - 146px);
+    // Keep the expanded settings above the composer. The textarea floats
+    // 20px above its 50px wrapper, so reserve that overlap plus the
+    // wrapper's 20px bottom padding on short laptop viewports.
+    max-height: calc(100vh - 186px);
   }
   .open-ai-title{
     margin-bottom: 5px;
@@ -62,6 +66,19 @@
   }
   .ant-input{
     box-shadow: none;
+    background-color: var(--ai-input);
+    border-color: var(--ai-input-border);
+    color: var(--ai-input-text);
+    &::placeholder {
+      color: var(--ai-text);
+      opacity: 1;
+    }
+    &:hover,
+    &:focus {
+      background-color: var(--ai-input);
+      border-color: var(--ai-input-border);
+      color: var(--ai-input-text);
+    }
   }
   .key-tip{
     font-size: 12px;
@@ -94,13 +111,57 @@
   }
   .gpt-model-wrap{
     margin-top: 20px;
+    .ai-custom-model {
+      margin-top: 10px;
+      label { display: block; margin-bottom: 4px; color: var(--ai-title); }
+    }
+    .ai-model-capabilities {
+      margin-top: 12px;
+      padding: 10px;
+      border: 1px solid var(--ai-input-border);
+      border-radius: 4px;
+      color: var(--ai-text);
+      overflow-wrap: anywhere;
+      h5 { font-size: 13px; margin-bottom: 6px; color: var(--ai-title); }
+      p { font-size: 12px; color: var(--ai-text); line-height: 1.5; }
+      button { margin-top: 8px; margin-right: 6px; white-space: normal; }
+      ul { padding-left: 16px; margin: 10px 0; font-size: 12px; line-height: 1.6; }
+    }
+    .ai-provider-model-list {
+      margin-top: 12px;
+      padding: 10px;
+      border: 1px solid var(--ai-input-border);
+      border-radius: 4px;
+      p { font-size: 12px; line-height: 1.5; color: var(--ai-text); overflow-wrap: anywhere; }
+      .ai-model-list-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+      button { white-space: normal; color: var(--ai-input-text); border-color: var(--ai-input-border); }
+      .ai-model-list-endpoint { font-family: monospace; }
+      .key-tip { color: #ff4d4f; }
+    }
     p{
-      color: #7a5e0e;
+      color: var(--ai-text);
       margin-top: 5px;
       margin-bottom: 0;
     }
     .ant-checkbox-label{
       color: var(--ai-text)
+    }
+    .ai-local-metrics-panel,
+    .ai-local-metrics-panel p {
+      color: var(--ai-text);
+    }
+    .bank-model-load-button {
+      color: var(--ai-input-text);
+      border-color: var(--ai-input-border);
+      &:disabled,
+      &.disabled {
+        color: var(--ai-text);
+        border-color: var(--ai-input-border);
+        opacity: 0.8;
+      }
+    }
+    .bank-model-load-help {
+      color: var(--ai-text);
     }
   }
   .context-wrap{
@@ -113,11 +174,9 @@
   }
   .collapse-wrap{
     margin-top: 16px;
+    padding-bottom: 8px;
     text-align: center;
     color: var(--ai-title);
-    &>span{
-      cursor: pointer;
-    }
     .tron-icon{
       transform: rotate(180deg);
     }

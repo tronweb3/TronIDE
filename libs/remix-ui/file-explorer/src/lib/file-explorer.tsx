@@ -17,15 +17,18 @@
  * limitations under the License.
  */
 
-import React, { useEffect, useState, useRef, useReducer } from 'react'; // eslint-disable-line
+import { I18nElement, I18nText } from '../../../i18n/react'
+import { uiMessage } from '../../../i18n/runtime'
+import { isUiError, uiError, uiErrorMessage } from '../../../i18n/messages'
+import React, { useEffect, useLayoutEffect, useState, useRef, useReducer } from 'react'; // eslint-disable-line
 // import { DragDropContext, Droppable, Draggable } from 'react-beautiful-dnd' // eslint-disable-line
 import { TreeView, TreeViewItem } from '@remix-ui/tree-view'; // eslint-disable-line
 import { ModalDialog } from '@remix-ui/modal-dialog'; // eslint-disable-line
 import { Toaster } from '@remix-ui/toaster'; // eslint-disable-line
-import Gists from 'gists'
 import { FileExplorerMenu } from './file-explorer-menu'; // eslint-disable-line
 import { FileExplorerContextMenu } from './file-explorer-context-menu'; // eslint-disable-line
 import { FileExplorerProps, File, MenuItems } from './types'
+import { getRenamedPath } from './utils'
 import {
   fileSystemReducer,
   fileSystemInitialState
@@ -38,14 +41,16 @@ import {
   removeInputField
 } from './actions/fileSystem'
 import * as helper from '../../../../../apps/remix-ide/src/lib/helper'
-import QueryParams from '../../../../../apps/remix-ide/src/lib/query-params'
+import type { GistPayload } from './gist-preview'
 import * as githubAuth from '../../../../../apps/remix-ide/src/lib/github-auth'
+import { githubRequest } from '../../../../../apps/remix-ide/src/lib/github-bff'
 import { customAction } from '@remixproject/plugin-api'
 
 import './css/file-explorer.css'
+const { githubGistResponseError, assertGithubRequestBody } = require('../../../../../apps/remix-ide/src/lib/github-overload')
 
-// @ts-ignore
-const queryParams = new QueryParams()
+// The exact-payload dialog is only needed when the user chooses to publish.
+const loadGistPreview = () => import(/* webpackChunkName: "gist-publish-preview" */ './gist-preview')
 
 export const FileExplorer = (props: FileExplorerProps) => {
   const {
@@ -55,6 +60,7 @@ export const FileExplorer = (props: FileExplorerProps) => {
     focusRoot,
     contextMenuItems,
     displayInput,
+    newFileName,
     externalUploads,
     removedContextMenuItems
   } = props
@@ -206,7 +212,7 @@ export const FileExplorer = (props: FileExplorerProps) => {
       handleHide: null
     },
     modals: [],
-    toasterMsg: '',
+    toasterMsg: '' as string | ReturnType<typeof uiMessage>,
     mouseOverElement: null,
     showContextMenu: false,
     reservedKeywords: [name, 'gist-'],
@@ -218,15 +224,24 @@ export const FileExplorer = (props: FileExplorerProps) => {
     fileSystemInitialState
   )
   const editRef = useRef(null)
+  const contextMenuTriggerRef = useRef<HTMLElement | null>(null)
   // In-flight guard for the Format action: prettier's chunk is ~1.6 MB and the
   // format itself is synchronous, so a slow fetch or large file can take a
   // while. Without this a second click would queue another format (M2) — we
   // ignore re-clicks while one is running and reset in finally (v2.3.0 spirit).
   const formatInFlight = useRef(false)
 
+  useLayoutEffect(() => {
+    // Clipboard paths are relative to this explorer. Keeping them after a
+    // workspace/provider switch would copy a same-named file from the new
+    // workspace instead of the source the user selected.
+    setCanPaste(false)
+    setState(prevState => ({ ...prevState, copyElement: [], showContextMenu: false }))
+  }, [name, props.filesProvider])
+
   useEffect(() => {
-    init(props.filesProvider, props.plugin, props.registry)(dispatch)
-  }, [])
+    return init(props.filesProvider, props.plugin, props.registry)(dispatch)
+  }, [props.filesProvider, props.plugin, props.registry])
 
   useEffect(() => {
     const provider = fileSystem.provider.provider
@@ -265,22 +280,32 @@ export const FileExplorer = (props: FileExplorerProps) => {
     }
   }, [fileSystem.files.expandPath])
 
-  useEffect(() => {
-    if (state.focusEdit.element) {
-      setTimeout(() => {
-        if (editRef && editRef.current) {
-          editRef.current.focus()
-        }
-      }, 150)
+  useLayoutEffect(() => {
+    const editElement = editRef.current
+    if (!state.focusEdit.element || !editElement) return
+
+    if (state.focusEdit.isNew && state.newFileName && !editElement.innerText) {
+      const label = editElement.querySelector('.remixui_label')
+      if (label) label.textContent = state.newFileName
+      editElement.focus()
+      const selection = window.getSelection()
+      const range = document.createRange()
+      range.selectNodeContents(editElement)
+      if (selection) {
+        selection.removeAllRanges()
+        selection.addRange(range)
+      }
+    } else {
+      editElement.focus()
     }
-  }, [state.focusEdit.element])
+  }, [state.focusEdit.element, state.focusEdit.isNew, state.newFileName])
 
   useEffect(() => {
     (async () => {
       const fileManager = registry.get('filemanager').api
 
       setState(prevState => {
-        return { ...prevState, fileManager, expandPath: [name] }
+        return { ...prevState, fileManager, expandPath: [name], focusElement: [{ key: '', type: 'folder' }] }
       })
     })()
   }, [name])
@@ -304,11 +329,11 @@ export const FileExplorer = (props: FileExplorerProps) => {
     if (removedContextMenuItems) {
       removeMenuItems(removedContextMenuItems)
     }
-  }, [contextMenuItems])
+  }, [removedContextMenuItems])
 
   useEffect(() => {
     if (displayInput) {
-      handleNewFileInput()
+      handleNewFileInput(undefined, newFileName)
       plugin.resetNewFile()
     }
   }, [displayInput])
@@ -488,6 +513,11 @@ export const FileExplorer = (props: FileExplorerProps) => {
             : newName
 
         await fileManager.open(path)
+        if (newName !== newFilePath) {
+          toast(uiMessage('{requested} already exists. Created {created} instead.', {
+            requested: extractNameFromKey(newFilePath), created: extractNameFromKey(newName)
+          }))
+        }
         setState(prevState => {
           return {
             ...prevState,
@@ -518,7 +548,7 @@ export const FileExplorer = (props: FileExplorerProps) => {
 
       if (exists) {
         return modal(
-          'Rename File Failed',
+          'Folder Creation Failed',
           `A file or folder ${extractNameFromKey(
             newFolderPath
           )} already exists at this location. Please choose a different name.`,
@@ -558,6 +588,12 @@ export const FileExplorer = (props: FileExplorerProps) => {
         )
       }
     }
+    // Deleting a selected folder already removes its selected descendants.
+    // Confirm and execute one plan, without retrying those now-missing paths.
+    const selectedPaths = [...new Set(path)]
+    path = selectedPaths.filter(p => !selectedPaths.some(parent =>
+      parent !== p && p.startsWith(parent.replace(/\/+$/, '') + '/')
+    ))
     modal(
       `Delete ${path.length > 1 ? 'items' : 'item'}`,
       deleteMessage(path),
@@ -565,10 +601,13 @@ export const FileExplorer = (props: FileExplorerProps) => {
       async () => {
         const fileManager = state.fileManager
         for (const p of path) {
+          let isDir = false
           try {
-            await fileManager.remove(p, mutationContext)
-          } catch (e) {
-            const isDir = await state.fileManager.isDirectory(p)
+            isDir = await fileManager.isDirectory(p)
+            if (await fileManager.remove(p, mutationContext) === false) {
+              throw new Error('Removal was not completed.')
+            }
+          } catch {
             toast(`Failed to remove ${isDir ? 'folder' : 'file'} ${p}.`)
           }
         }
@@ -611,108 +650,99 @@ export const FileExplorer = (props: FileExplorerProps) => {
     }
   }
 
-  const uploadFile = target => {
+  const uploadFile = async target => {
     const filesProvider = fileSystem.provider.provider
-    // Bind the user's upload intent before FileReader / overwrite confirmation
-    // yields. A checkout or workspace switch invalidates this generation, so a
-    // late onload cannot write the source-workspace file into the new branch.
+    // Bind the whole selection before file reads or overwrite approvals yield.
     const mutationContext = typeof filesProvider.captureMutationContext === 'function'
       ? filesProvider.captureMutationContext()
       : undefined
-    // TODO The file explorer is merely a view on the current state of
-    // the files module. Please ask the user here if they want to overwrite
-    // a file and then just use `files.add`. The file explorer will
-    // pick that up via the 'fileAdded' event from the files module.
     const parentFolder = getFocusedFolder()
+    const files = Array.from(target.files as FileList)
+    // Allow selecting the same file again after a failed read or a cancelled overwrite.
+    target.value = ''
     const expandPath = [...new Set([...state.expandPath, parentFolder])]
+    setState(prevState => ({ ...prevState, expandPath }))
 
-    setState(prevState => {
-      return { ...prevState, expandPath }
-    });
-
-    [...target.files].forEach(file => {
-      const loadFile = (name: string): void => {
-        const fileReader = new FileReader()
-
-        fileReader.onload = async function (event) {
-          if (helper.checkSpecialChars(file.name)) {
-            modal(
-              'File Upload Failed',
-              'Special characters are not allowed',
-              'Close',
-              async () => {}
-            )
-            return
-          }
-          // Decode the upload as UTF-8 text. If the bytes are not valid UTF-8 the
-          // file is binary, so store it as a base64 data URL: the file storage and
-          // workspace backup are string-based, and reading binary as text (the old
-          // readAsText path) silently corrupted the bytes (finding WS-BIN-1).
-          const buffer = event.target.result as ArrayBuffer
-          let content: string
-          try {
-            content = new TextDecoder('utf-8', { fatal: true }).decode(new Uint8Array(buffer))
-          } catch (e) {
-            const bytes = new Uint8Array(buffer)
-            let binary = ''
-            const chunkSize = 0x8000
-            for (let i = 0; i < bytes.length; i += chunkSize) {
-              binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize) as unknown as number[])
-            }
-            content = 'data:application/octet-stream;base64,' + btoa(binary)
-          }
-          const success = await filesProvider.set(name, content, undefined, mutationContext)
-
-          if (!success) {
-            return modal(
-              'File Upload Failed',
-              'Failed to create file ' + name,
-              'Close',
-              async () => {}
-            )
-          }
-          const config = registry.get('config').api
-          const editor = registry.get('editor').api
-
-          if (
-            config.get('currentFile') === name &&
-            editor.currentContent() !== content
-          ) {
-            editor.setText(content)
-          }
-        }
-        fileReader.readAsArrayBuffer(file)
-      }
+    // Wait for each write before checking the next name. Two selected files may
+    // have the same basename even when neither existed before this batch.
+    for (const file of files) {
       const name = `${parentFolder}/${file.name}`
-
-      filesProvider
-        .exists(name)
-        .then(exist => {
-          if (!exist) {
-            loadFile(name)
-          } else {
-            modal(
-              'Confirm overwrite',
-              `The file ${name} already exists! Would you like to overwrite it?`,
-              'OK',
-              () => {
-                loadFile(name)
-              },
-              'Cancel',
-              () => {}
-            )
+      try {
+        if (helper.checkSpecialChars(file.name)) throw new Error('Special characters are not allowed')
+        // Browser uploads are a confirmed file replacement, just like bundle
+        // imports. Bind both saved bytes and any open Ace buffer before the
+        // confirmation/FileReader awaits, including the absent-file case.
+        const guardedPath = typeof filesProvider.setIfUnchanged === 'function'
+          ? filesProvider.removePrefix(name).slice(filesProvider.removePrefix('/').length).replace(/^\/+/, '')
+          : null
+        const expected = guardedPath !== null ? state.fileManager._workspaceBundleFileState(guardedPath) : null
+        if (expected ? expected.exists : await filesProvider.exists(name)) {
+          const overwrite = await new Promise<boolean>(resolve => modal(
+            'Confirm overwrite',
+            `The file ${name} already exists! Would you like to overwrite it?`,
+            'OK', () => resolve(true), 'Cancel', () => resolve(false)
+          ))
+          if (!overwrite) continue
+        }
+        const buffer = await new Promise<ArrayBuffer>((resolve, reject) => {
+          const reader = new FileReader()
+          const failed = () => reject(uiError('Could not read {file}. Select the file again and retry.', { file: name }))
+          reader.onerror = failed
+          reader.onabort = failed
+          reader.onload = () => resolve(reader.result as ArrayBuffer)
+          try { reader.readAsArrayBuffer(file) } catch { failed() }
+        })
+        let content: string
+        try {
+          content = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(new Uint8Array(buffer))
+        } catch {
+          // The string-backed workspace represents non-UTF-8 files as data URLs.
+          const bytes = new Uint8Array(buffer)
+          let binary = ''
+          for (let i = 0; i < bytes.length; i += 0x8000) {
+            binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000) as unknown as number[])
           }
-        })
-        .catch(error => {
-          if (error) console.log(error)
-          modal(
-            'File Upload Failed',
-            `Failed to upload file ${name}: ${typeof error === 'string' ? error : (error && error.message) || 'could not check if the file already exists'}`,
-            'Close',
-            async () => {}
-          )
-        })
-    })
+          content = 'data:application/octet-stream;base64,' + btoa(binary)
+        }
+        if (expected) {
+          const current = state.fileManager._workspaceBundleFileState(guardedPath)
+          // Autosaving the exact buffer that was approved is not a new edit.
+          if (expected.buffer !== null && current.buffer === expected.buffer && current.saved === expected.buffer) expected.saved = current.saved
+          if (JSON.stringify(current) !== JSON.stringify(expected)) {
+            throw uiError('The file changed. Select the file again and retry.')
+          }
+          // Reuse the provider CAS and synchronous editor update. Updating Ace
+          // only after IndexedDB settles would erase input made during flush.
+          await state.fileManager._applyWorkspaceBundleFile(guardedPath, content, expected, mutationContext)
+          continue
+        }
+        if (!await filesProvider.set(name, content, undefined, mutationContext)) throw new Error('Failed to create file ' + name)
+        const config = registry.get('config').api
+        const editor = registry.get('editor').api
+        const currentFile = config.get('currentFile')
+        // Upload paths include the workspace root, while editor paths are
+        // relative. Compare their provider paths or autosave restores the old
+        // buffer over the newly uploaded file a few seconds later.
+        if (currentFile && state.fileManager.fileProviderOf(currentFile) === filesProvider &&
+          filesProvider.removePrefix(currentFile) === filesProvider.removePrefix(name) &&
+          editor.current() === currentFile && editor.currentContent() !== content) editor.setText(content, currentFile)
+      } catch (error) {
+        // A failed durable flush retains the accepted mirror write for Retry.
+        // Read/permission/CAS failures must not claim that a draft was accepted.
+        const retainedDraft = error?.fileWritten === true &&
+          (window as any).tronideWorkspaceStorage?.getStatus?.().state === 'failed'
+        modal(
+          'File Upload Failed',
+          <>
+            <I18nText message={'Failed to upload file {file}: {error}'} values={{ file: name, error: uiErrorMessage(error) }} />
+            {retainedDraft && <p className="mt-2 mb-0" data-id="uploadRetainedDraftGuidance">
+              <I18nText message={'New content is kept in this tab but is not saved yet. Close this message and choose Retry local save. Do not refresh or close the tab until saving succeeds.'} />
+            </p>}
+          </>,
+          'Close', () => {}
+        )
+      }
+    }
   }
 
   const copyFile = async (src: string, dest: string) => {
@@ -744,93 +774,33 @@ export const FileExplorer = (props: FileExplorerProps) => {
       )
       modal(
         'Copy Folder Failed',
-        `Failed to copy folder ${src}: ${typeof error === 'string' ? error : error.message}`,
+        <I18nText message={'Failed to copy folder {path}: {error}'} values={{ path: src, error: uiMessage((typeof error === 'string' ? error : error.message).replace(/^Error: /, '')) }} />,
         'Close',
         () => {}
       )
     }
   }
 
-  const publishToGist = (path?: string, type?: string) => {
-    modal(
-      'Create a public gist',
-      `Are you sure you want to anonymously publish all your files in the ${name} workspace as a public gist on github.com?`,
-      'OK',
-      () => toGist(path, type),
-      'Cancel',
-      () => {}
-    )
-  }
+  const publishToGist = (path?: string, type?: string) => toGist(path, type)
 
-  const pushChangesToGist = (path?: string, type?: string) => {
-    modal(
-      'Update gist',
-      'Are you sure you want to push your changes to the remote gist on github.com?',
-      'OK',
-      () => toGist(path, type),
-      'Cancel',
-      () => {}
-    )
-  }
+  const pushChangesToGist = (path?: string, type?: string) => toGist(path, type)
 
-  const publishFolderToGist = (path?: string, type?: string) => {
-    modal(
-      'Create a public gist',
-      `Are you sure you want to anonymously publish all your files in the ${path} folder as a public gist on github.com?`,
-      'OK',
-      () => toGist(path, type),
-      'Cancel',
-      () => {}
-    )
-  }
+  const publishFolderToGist = (path?: string, type?: string) => toGist(path, type)
 
-  const publishFileToGist = (path?: string, type?: string) => {
-    modal(
-      'Create a public gist',
-      `Are you sure you want to anonymously publish ${path} file as a public gist on github.com?`,
-      'OK',
-      () => toGist(path, type),
-      'Cancel',
-      () => {}
-    )
-  }
+  const publishFileToGist = (path?: string, type?: string) => toGist(path, type)
 
-  const toGist = (path?: string, type?: string) => {
+  const toGist = async (path?: string, type?: string) => {
     const filesProvider = fileSystem.provider.provider
     const proccedResult = function (error, data) {
       if (error) {
-        // Try to give a cause-specific message instead of the generic "Failed to manage gist".
-        // The error may be a thrown Error (e.g. from getOriginalFiles), a fetch/network failure,
-        // or a rejection from the gists library which carries a statusCode/status and a message.
-        const status = error.statusCode || error.status || 0
-        const rawMessage =
-          (typeof error === 'string' ? error : (error && error.message)) || ''
-        // Surface the GitHub response body when the library provides one (more specific than the message).
-        const body =
-          error && error.body
-            ? typeof error.body === 'string'
-              ? error.body
-              : (error.body.message || '')
-            : ''
-        const detail = [rawMessage, body].filter(Boolean).join(' ').trim()
-        let message: string
-
-        if (status === 404 || /\b404\b|Not Found/i.test(detail)) {
-          message =
-            'The gist could not be found. It may have been deleted, or the configured access token does not have permission to read it.'
-        } else if (status === 401 || status === 403 || /\b401\b|\b403\b|Bad credentials|rate limit/i.test(detail)) {
-          message =
-            'GitHub rejected the request. Reconnect GitHub with gist permission ("Connect GitHub" on the Home page or the header button), then try again. ' +
-            detail
-        } else if (
-          error instanceof TypeError ||
-          /Failed to fetch|NetworkError|network/i.test(detail)
-        ) {
-          message =
-            'A network error occurred while contacting github.com. Please check your connection and try again.'
-        } else {
-          message = 'Failed to manage gist: ' + (detail || error)
-        }
+        // HTTP failures already carry the shared mapper's authored guidance.
+        // Do not guess a GitHub permission failure from a local preview error.
+        const detail = (typeof error === 'string' ? error : error.message) || ''
+        const message = !isUiError(error) && (
+          error instanceof TypeError || /Failed to fetch|NetworkError|network/i.test(detail)
+        )
+          ? 'A network error occurred while contacting github.com. Please check your connection and try again.'
+          : <I18nText message={'Failed to manage gist: {error}'} values={{ error: uiErrorMessage(error) }} />
         modal('Publish to gist Failed', message, 'Close', () => {})
       } else {
         if (data.html_url) {
@@ -861,28 +831,15 @@ export const FileExplorer = (props: FileExplorerProps) => {
       }
     }
 
-    /**
-     * This function is to get the original content of given gist
-     * @params id is the gist id to fetch
-     */
-    const getOriginalFiles = async (id, accessToken?) => {
-      if (!id) {
-        return []
+    const readGistResponse = async (response) => {
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}))
+        throw githubGistResponseError(response.status, body, response.headers)
       }
-
-      const url = `https://api.github.com/gists/${id}`
-      // Authenticate with the configured gist token so this update-path read shares the higher
-      // GitHub rate limit (anonymous reads were hitting "API rate limit exceeded"). The caller
-      // only reaches here once a token is present, but stay safe if it is ever called without one.
-      const res = await fetch(url, accessToken ? { headers: { Authorization: `token ${accessToken}` } } : undefined)
-      // A 404 (gist does not exist) or 401/403 (no permission) still returns a JSON body, but it is a
-      // GitHub *error* object with no `files` key. Parsing it and falling back to `data.files || []`
-      // silently yields `[]`, which the update flow then treats as a successful empty read and the
-      // user is left hanging on "Saving gist...". Surface the failure instead of swallowing it.
-      if (!res.ok) {
-        throw new Error(`GitHub gist ${id} 不可读: ${res.status}`)
-      }
-      const data = await res.json()
+      return response.json()
+    }
+    const getOriginalFiles = async (id) => {
+      const data = await readGistResponse(await githubRequest(`/gists/${id}`))
       return data.files || []
     }
 
@@ -890,101 +847,98 @@ export const FileExplorer = (props: FileExplorerProps) => {
     const folder = path || '/'
     const id = type === 'gist' ? extractNameFromKey(path).split('-')[1] : null
 
-    packageFiles(filesProvider, folder, async (error, packaged) => {
-      if (error) {
-        console.log(error)
-        modal(
-          'Publish to gist Failed',
-          'Failed to create gist: ' + error.message,
-          'Close',
-          async () => {}
-        )
-      } else {
-        // Publishing needs the in-memory GitHub connect token (lib/github-auth, set
-        // by the Home/Header "Connect GitHub" flow). The legacy Settings-tab PAT
-        // channel is retired — tokens are tab-scoped and never read from config.
-        const accessToken = (githubAuth.getToken() || '').trim()
+    // Publishing is authenticated by the opaque BFF session. GitHub's token is
+    // never available to this component or included in the previewed payload.
+    if (!githubAuth.isConnected()) {
+      modal(
+        'Connect GitHub',
+        'Publishing a gist needs a GitHub connection that can create gists. Use "Connect GitHub" on the Home page (or the header button) to sign in, then publish again.',
+        'Close',
+        () => {}
+      )
+      return
+    }
 
-        if (!accessToken) {
-          modal(
-            'Connect GitHub',
-            'Publishing a gist needs a GitHub connection that can create gists. Use "Connect GitHub" on the Home page (or the header button) to sign in, then publish again.',
-            'Close',
-            () => {}
-          )
-        } else {
-          const description =
-            'Created using tron-ide: Realtime Tron Contract Compiler and Runtime. \n Load this file by pasting this gists URL or ID at http://tronide.io/#version=' +
-            queryParams.get().version +
-            '&optimize=' +
-            queryParams.get().optimize +
-            '&runs=' +
-            queryParams.get().runs +
-            '&gist='
-          const gists = new Gists({ token: accessToken })
-
-          if (id) {
-            try {
-              const originalFileList = await getOriginalFiles(id, accessToken)
-              // Telling the GIST API to remove files
-              const updatedFileList = Object.keys(packaged)
-              const allItems = Object.keys(originalFileList)
-                .filter(fileName => updatedFileList.indexOf(fileName) === -1)
-                .reduce(
-                  (acc, deleteFileName) => ({
-                    ...acc,
-                    [deleteFileName]: null
-                  }),
-                  originalFileList
-                )
-              // adding new files
-              updatedFileList.forEach(file => {
-                const _items = file.split('/')
-                const _fileName = _items[_items.length - 1]
-                allItems[_fileName] = packaged[file]
-              })
-
-              toast('Saving gist (' + id + ') ...')
-              await gists.edit(id,
-                {
-                  description: description,
-                  public: true,
-                  files: allItems
-                }
-              ).then((result) => {
-                proccedResult(null, result.body)
-                for (const key in allItems) {
-                  if (allItems[key] === null) delete allItems[key]
-                }
-              })
-            } catch (error) {
-              // Clear the "Saving gist..." toast so it does not linger next to the error modal,
-              // then surface a clear failure (e.g. the gist id does not exist or token lacks access)
-              // instead of leaving the user stuck on the loading message forever.
-              toast('')
-              proccedResult(error, {})
-            }
-          } else {
-            // id is not existing, need to create a new gist
-            toast('Creating a new gist ...')
-            gists.create(
-              {
-                description: description,
-                public: true,
-                files: packaged
-              }
-            ).then(result => {
-              proccedResult(null, result.body)
-            }).catch(error => {
-              // Clear the "Creating a new gist..." toast first so it does not linger
-              // behind the error modal (avoids a stacked toast + modal).
-              toast('')
-              proccedResult(error, {})
-            })
-          }
-        }
+    toast('Preparing exact gist preview ...')
+    try {
+      // Preview the buffers the user is looking at, not an older autosave.
+      // Taking a read-only snapshot also keeps publication available in Review mode.
+      const fileManager = state.fileManager
+      const readContext = fileManager._captureFileReadContext(folder, filesProvider)
+      const { gistDescription, gistPayloadConfirmation, packageFiles } = await loadGistPreview()
+      if (!fileManager._isFileReadContextCurrent(folder, readContext)) throw uiError('The workspace changed. Prepare the gist preview again.')
+      const editor = registry.get('editor').api
+      const buffers = new Map<string, string>()
+      for (const openPath of Object.keys(fileManager.openedFiles || {})) {
+        if (fileManager.fileProviderOf(openPath) !== filesProvider) continue
+        const content = editor.get(openPath)
+        if (typeof content === 'string') buffers.set(openPath.replace(/^\/+/, ''), content)
       }
-    })
+      const snapshotContent = (filePath: string, saved: string) => buffers.get(filePath.replace(/^\/+/, '')) ?? saved
+      const excluded: string[] = []
+      const packaged = await new Promise<Record<string, { content: string }>>((resolve, reject) => {
+        packageFiles(filesProvider, folder, (error, files) => {
+          if (error) reject(error)
+          else resolve(files)
+        }, excluded, snapshotContent)
+      })
+      if (!fileManager._isFileReadContextCurrent(folder, readContext)) throw uiError('The workspace changed. Prepare the gist preview again.')
+      if (!Object.keys(packaged).length) throw new Error('No publishable text files remain. Metadata, credentials and binary files are excluded.')
+      const description = gistDescription()
+
+      let files: GistPayload['files'] = packaged
+      if (id) {
+        const originalFileList = await getOriginalFiles(id)
+        const updatedFileList = Object.keys(packaged)
+        files = Object.keys(originalFileList)
+          .filter(fileName => updatedFileList.indexOf(fileName) === -1)
+          .reduce((acc, deleteFileName) => ({ ...acc, [deleteFileName]: null }), {})
+        updatedFileList.forEach(file => {
+          const items = file.split('/')
+          files[items[items.length - 1]] = packaged[file]
+        })
+      }
+
+      const payload: GistPayload = { description, public: true, files }
+      const requestBody = JSON.stringify(payload)
+      assertGithubRequestBody(requestBody)
+      const target = id
+        ? `public gist ${id}`
+        : type === 'file'
+          ? `${path} as a public gist`
+          : type === 'folder'
+            ? `${path} as a public gist`
+            : `all files in the ${name} workspace as a public gist`
+
+      if (!fileManager._isFileReadContextCurrent(folder, readContext)) throw uiError('The workspace changed. Prepare the gist preview again.')
+      toast('')
+      modal(
+        id ? 'Update public gist' : 'Create a public gist',
+        gistPayloadConfirmation(payload, requestBody, target, id ? 'update' : 'create', excluded),
+        id ? 'Update public gist' : 'Create public gist',
+        async () => {
+          try {
+            toast(id ? `Saving gist (${id}) ...` : 'Creating a new gist ...')
+            const response = await githubRequest(id ? `/gists/${id}` : '/gists', {
+              method: id ? 'PATCH' : 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: requestBody
+            })
+            const result = await readGistResponse(response)
+            proccedResult(null, result)
+          } catch (error) {
+            toast('')
+            proccedResult(error, {})
+          }
+        },
+        'Cancel',
+        () => {}
+      )
+    } catch (error) {
+      toast('')
+      console.log(error)
+      proccedResult(error, {})
+    }
   }
 
   const runScript = async (path: string) => {
@@ -1005,27 +959,44 @@ export const FileExplorer = (props: FileExplorerProps) => {
     // Ignore re-clicks while a format is already running so we don't queue a
     // second (unbounded) lazy-import + format on the same or another file.
     if (formatInFlight.current) {
-      return toast('Formatting in progress, please wait…')
+      return toast(uiMessage('Formatting in progress, please wait…'))
     }
     formatInFlight.current = true
     // Surface that work started — the prettier chunk fetch + format can take a
     // moment, so we never leave the action silently hanging.
-    toast(`Formatting ${extractNameFromKey(path)}…`)
+    toast(uiMessage('Formatting {file}…', { file: extractNameFromKey(path) }))
     try {
       // fileManager.readFile returns the LIVE editor content when the file is
       // open — reading the provider directly would format the stale on-disk
       // copy and wipe any unsaved edits on write-back (DEF-R2-1)
+      // Bind the complete read/format/write sequence to the active workspace;
+      // a checkout or workspace switch while Prettier is loading must not
+      // write the old file into the newly selected workspace.
+      const provider = state.fileManager.fileProviderOf(path)
+      const mutationContext = typeof provider?.captureFormatContext === 'function'
+        ? await provider.captureFormatContext()
+        : typeof state.fileManager?.captureWorkspaceMutationContext === 'function'
+          ? await state.fileManager.captureWorkspaceMutationContext(path)
+          : undefined
       const content: string = await plugin.call('fileManager', 'readFile', path)
+      const savedContent = await new Promise<string>((resolve, reject) => provider.get(path, (error, value) => error ? reject(error) : resolve(value)))
       const { formatSource } = await import('./code-formatter')
       const formatted = await formatSource(path, content)
-      if (formatted === content) return toast(`${extractNameFromKey(path)} is already formatted.`)
-      // fileManager.writeFile syncs the editor when the file is open
-      await plugin.call('fileManager', 'writeFile', path, formatted)
-      toast(`Formatted ${extractNameFromKey(path)}.`)
+      if (formatted === content) return toast(uiMessage('{file} is already formatted.', { file: extractNameFromKey(path) }))
+      // The internal writer retains the writeFile permission gate and workspace
+      // authorization, and atomically checks saved bytes plus the Ace buffer.
+      await state.fileManager._writeFileIfUnchanged(path, formatted, content, mutationContext, savedContent)
+      toast(uiMessage('Formatted {file}.', { file: extractNameFromKey(path) }))
     } catch (e) {
+      if (e?.code === 'FORMAT_PROVIDER_UNSUPPORTED') {
+        return toast(uiMessage('Safe formatting requires the TronIDE v2.3.3 remixd. Update and reconnect remixd, or copy the file into a browser workspace to format it. No files were changed.'))
+      }
+      if (e?.code === 'AI_FILE_CHANGED') {
+        return toast(uiMessage('Formatting cancelled because {file} changed. Your edits were kept. Run Format code again.', { file: extractNameFromKey(path) }))
+      }
       // syntax errors abort the format and leave the file untouched
       const message = (e && e.message) ? e.message.split('\n')[0] : String(e)
-      toast(`Could not format ${extractNameFromKey(path)}: ${message}`)
+      toast(uiMessage('Could not format {file}: {error}', { file: extractNameFromKey(path), error: message }))
     } finally {
       // Always release the guard so the action stays usable after success,
       // syntax error, or a slow/failed chunk fetch.
@@ -1070,7 +1041,7 @@ export const FileExplorer = (props: FileExplorerProps) => {
     })
   }
 
-  const toast = (message: string) => {
+  const toast = (message: string | ReturnType<typeof uiMessage>) => {
     setState(prevState => {
       return { ...prevState, toasterMsg: message }
     })
@@ -1192,7 +1163,8 @@ export const FileExplorer = (props: FileExplorerProps) => {
     })
   }
 
-  const hideContextMenu = () => {
+  const hideContextMenu = (restoreFocus = false) => {
+    const trigger = contextMenuTriggerRef.current
     setState(prevState => {
       return {
         ...prevState,
@@ -1200,13 +1172,17 @@ export const FileExplorer = (props: FileExplorerProps) => {
         showContextMenu: false
       }
     })
+    if (restoreFocus && trigger && trigger.isConnected) {
+      window.requestAnimationFrame(() => trigger.focus({ preventScroll: true }))
+    }
   }
 
-  const editModeOn = (path: string, type: string, isNew: boolean = false) => {
+  const editModeOn = (path: string, type: string, isNew: boolean = false, suggestedName: string = '') => {
     if (fileSystem.provider.provider.isReadOnly(path)) return
     setState(prevState => {
       return {
         ...prevState,
+        newFileName: suggestedName,
         focusEdit: { ...prevState.focusEdit, element: path, isNew, type }
       }
     })
@@ -1222,6 +1198,7 @@ export const FileExplorer = (props: FileExplorerProps) => {
         setState(prevState => {
           return {
             ...prevState,
+            newFileName: '',
             focusEdit: { element: null, isNew: false, type: '', lastEdit: '' }
           }
         })
@@ -1230,6 +1207,7 @@ export const FileExplorer = (props: FileExplorerProps) => {
         setState(prevState => {
           return {
             ...prevState,
+            newFileName: '',
             focusEdit: { element: null, isNew: false, type: '', lastEdit: '' }
           }
         })
@@ -1240,6 +1218,7 @@ export const FileExplorer = (props: FileExplorerProps) => {
         return setState(prevState => {
           return {
             ...prevState,
+            newFileName: '',
             focusEdit: { element: null, isNew: false, type: '', lastEdit: '' }
           }
         })
@@ -1278,8 +1257,7 @@ export const FileExplorer = (props: FileExplorerProps) => {
             )
           } else {
             const oldPath: string = state.focusEdit.element
-            const oldName = extractNameFromKey(oldPath)
-            const newPath = oldPath.replace(oldName, content)
+            const newPath = getRenamedPath(oldPath, content)
 
             editRef.current.textContent = extractNameFromKey(oldPath)
             renamePath(oldPath, newPath)
@@ -1288,6 +1266,7 @@ export const FileExplorer = (props: FileExplorerProps) => {
         setState(prevState => {
           return {
             ...prevState,
+            newFileName: '',
             focusEdit: { element: null, isNew: false, type: '', lastEdit: '' }
           }
         })
@@ -1295,7 +1274,7 @@ export const FileExplorer = (props: FileExplorerProps) => {
     }
   }
 
-  const handleNewFileInput = async (parentFolder?: string) => {
+  const handleNewFileInput = async (parentFolder?: string, suggestedName: string = '') => {
     if (!parentFolder) parentFolder = getFocusedFolder()
     const expandPath = [...new Set([...state.expandPath, parentFolder])]
 
@@ -1307,15 +1286,11 @@ export const FileExplorer = (props: FileExplorerProps) => {
     setState(prevState => {
       return { ...prevState, expandPath }
     })
-    editModeOn(parentFolder + '/blank', 'file', true)
+    editModeOn(parentFolder + '/blank', 'file', true, suggestedName)
   }
 
   const handleNewFolderInput = async (parentFolder?: string) => {
     if (!parentFolder) parentFolder = getFocusedFolder()
-    else if (
-      parentFolder.indexOf('.sol') !== -1 ||
-      parentFolder.indexOf('.js') !== -1
-    ) { parentFolder = extractParentFromKey(parentFolder) }
     const expandPath = [...new Set([...state.expandPath, parentFolder])]
 
     await addInputField(
@@ -1330,7 +1305,11 @@ export const FileExplorer = (props: FileExplorerProps) => {
   }
 
   const handleEditInput = event => {
-    if (event.which === 13) {
+    if (event.key === 'Escape' || event.which === 27) {
+      event.preventDefault()
+      event.stopPropagation()
+      editModeOff('')
+    } else if (event.key === 'Enter' || event.which === 13) {
       event.preventDefault()
       editModeOff(editRef.current.innerText)
     }
@@ -1367,9 +1346,8 @@ export const FileExplorer = (props: FileExplorerProps) => {
   const deleteMessage = (path: string[]) => {
     return (
       <div>
-        <div>
-          Are you sure you want to delete{' '}
-          {path.length > 1 ? 'these items' : 'this item'}?
+        <div><I18nText message={'Are you sure you want to delete'} />{' '}
+          {path.length > 1 ? <I18nText message={'these items'} /> : <I18nText message={'this item'} />}?
         </div>
         {path.map((item, i) => (
           <li key={i}>{item}</li>
@@ -1379,12 +1357,17 @@ export const FileExplorer = (props: FileExplorerProps) => {
   }
 
   const label = (file: File) => {
+    const isEditing = state.focusEdit.element === file.path
     return (
-      <div
+      <I18nElement as={'div'} i18nAttrs={['aria-label']}
+        key={`${file.path}:${isEditing ? 'editing' : 'display'}`}
         className="remixui_items d-inline-block w-100"
-        ref={state.focusEdit.element === file.path ? editRef : null}
+        ref={isEditing ? editRef : null}
         suppressContentEditableWarning={true}
-        contentEditable={state.focusEdit.element === file.path}
+        contentEditable={isEditing}
+        role={isEditing ? 'textbox' : undefined}
+        aria-label={isEditing ? (file.isDirectory ? 'Folder name' : 'File name') : undefined}
+        aria-multiline={isEditing ? false : undefined}
         onKeyDown={handleEditInput}
         onBlur={e => {
           e.stopPropagation()
@@ -1400,7 +1383,7 @@ export const FileExplorer = (props: FileExplorerProps) => {
         >
           {file.name}
         </span>
-      </div>
+      </I18nElement>
     )
   }
 
@@ -1419,7 +1402,7 @@ export const FileExplorer = (props: FileExplorerProps) => {
     }
   }
 
-  const renderFiles = (file: File, index: number) => {
+  const renderFiles = (file: File) => {
     if (
       !file ||
       !file.path ||
@@ -1449,7 +1432,7 @@ export const FileExplorer = (props: FileExplorerProps) => {
           id={`treeViewItem${file.path}`}
           iconX="pr-3 fa fa-folder"
           iconY="pr-3 fa fa-folder-open"
-          key={`${file.path + index}`}
+          key={file.path}
           label={label(file)}
           onClick={e => {
             e.stopPropagation()
@@ -1458,6 +1441,9 @@ export const FileExplorer = (props: FileExplorerProps) => {
           onContextMenu={e => {
             e.preventDefault()
             e.stopPropagation()
+            contextMenuTriggerRef.current = e.currentTarget as HTMLElement
+            contextMenuTriggerRef.current.tabIndex = -1
+            contextMenuTriggerRef.current.focus({ preventScroll: true })
             const position = contextMenuPosition(e)
             handleContextMenuFolder(
               position.x,
@@ -1485,8 +1471,8 @@ export const FileExplorer = (props: FileExplorerProps) => {
               key={`treeView${file.path}`}
               {...spreadProps}
             >
-              {Object.keys(file.child).map((key, index) => {
-                return renderFiles(file.child[key], index)
+              {Object.keys(file.child).map((key) => {
+                return renderFiles(file.child[key])
               })}
             </TreeView>
           ) : (
@@ -1511,6 +1497,9 @@ export const FileExplorer = (props: FileExplorerProps) => {
           onContextMenu={e => {
             e.preventDefault()
             e.stopPropagation()
+            contextMenuTriggerRef.current = e.currentTarget as HTMLElement
+            contextMenuTriggerRef.current.tabIndex = -1
+            contextMenuTriggerRef.current.focus({ preventScroll: true })
             const position = contextMenuPosition(e)
             handleContextMenuFile(
               position.x,
@@ -1594,11 +1583,8 @@ export const FileExplorer = (props: FileExplorerProps) => {
             <TreeView id="treeViewMenu">
               {fileSystem.files.files[props.name] &&
                 Object.keys(fileSystem.files.files[props.name]).map(
-                  (key, index) => {
-                    return renderFiles(
-                      fileSystem.files.files[props.name][key],
-                      index
-                    )
+                  (key) => {
+                    return renderFiles(fileSystem.files.files[props.name][key])
                   }
                 )}
             </TreeView>
@@ -1618,7 +1604,7 @@ export const FileExplorer = (props: FileExplorerProps) => {
           handleHide={handleHideModal}
         />
       )}
-      <Toaster message={state.toasterMsg} />
+      <Toaster message={state.toasterMsg} onClose={() => toast('')} />
       {state.showContextMenu && (
         <FileExplorerContextMenu
           actions={
@@ -1655,58 +1641,6 @@ export const FileExplorer = (props: FileExplorerProps) => {
 }
 
 export default FileExplorer
-
-async function packageFiles (filesProvider, directory, callback) {
-  const isFile = filesProvider.isFile(directory)
-  const ret = {}
-
-  if (isFile) {
-    try {
-      filesProvider.get(directory, (error, content) => {
-        if (error) {
-          throw new Error(
-            'An error ocurred while getting file content. ' + directory
-          )
-        }
-        if (/^\s+$/.test(content) || !content.length) {
-          content =
-            '// this line is added to create a gist. Empty file is not allowed.'
-        }
-        directory = directory.replace(/\//g, '...')
-        ret[directory] = { content }
-        callback(null, ret)
-      })
-    } catch (e) {
-      return callback(e)
-    }
-  } else {
-    try {
-      await filesProvider.copyFolderToJson(directory, ({ path, content }) => {
-        if (path.indexOf('gist-') === 0) {
-          path = path.split('/')
-          path.shift()
-          path = path.join('/')
-        }
-        // Don't pack the resolved dependency cache (.deps/npm/...) into the gist.
-        // On reload those files are written back into the workspace and, because
-        // the import resolver prefers an existing local file over a fresh fetch,
-        // a stale cached file (e.g. utils/Arrays.sol) shadows the version a newer
-        // contract expects -> "Declaration ... not found" version-skew. Deps are
-        // always re-resolved on compile, so they don't belong in the gist.
-        if (path === '.deps' || path.indexOf('.deps/') === 0 || path.indexOf('/.deps/') !== -1) return
-        if (/^\s+$/.test(content) || !content.length) {
-          content =
-            '// this line is added to create a gist. Empty file is not allowed.'
-        }
-        path = path.replace(/\//g, '...')
-        ret[path] = { content }
-      })
-      callback(null, ret)
-    } catch (e) {
-      return callback(e)
-    }
-  }
-}
 
 function joinPath (...paths) {
   paths = paths

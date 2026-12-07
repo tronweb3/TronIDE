@@ -23,6 +23,7 @@ export interface ModalDialogProps {
   message?: string | JSX.Element,
   okLabel?: string,
   okFn?: () => void,
+  beforeConfirm?: () => boolean,
   cancelLabel?: string,
   cancelFn?: () => void,
   modalClass?: string,

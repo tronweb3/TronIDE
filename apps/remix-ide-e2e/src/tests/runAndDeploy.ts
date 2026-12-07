@@ -19,6 +19,7 @@
 
 'use strict'
 import { NightwatchBrowser } from 'nightwatch'
+import { TronWeb, Trx, utils } from 'tronweb'
 import init from '../helpers/init'
 
 const passphrase = process.env.account_passphrase
@@ -66,6 +67,9 @@ module.exports = {
     browser
       .clickLaunchIcon('udapp')
       .selectAccount('0x4B20993Bc481177ec7E8f571ceCaE8A9e22C02db')
+      .clickIfPresent('#extendbtn[aria-expanded="false"]')
+      .waitForElementVisible('#tokenId')
+      .waitForElementVisible('#tokenValue')
       .clearValue('#tokenId')
       .setValue('#tokenId', '1000001')
       .clearValue('#tokenValue')
@@ -78,19 +82,54 @@ module.exports = {
   },
 
   'Should sign message using account key': function (browser: NightwatchBrowser) {
+    let context: { provider: string, network: string, account: string }
+    const account = '0xCA35b7d915458EF540aDe6068dFe2F44E8fa733c'
+    const message = 'Remix is cool!'
+    let signedHash: string
     browser.waitForElementPresent('*[data-id="settingsRemixRunSignMsg"]')
-      .click('select[id="selectExEnvOptions"] option[value="vm-berlin"]')
+      .click('select[id="selectExEnvOptions"] option[value="vm-tron"]')
+      .selectAccount(account)
       .pause(2000)
+      .execute(function () {
+        return {
+          provider: (document.querySelector('#selectExEnvOptions') as HTMLSelectElement).value,
+          network: document.querySelector('[data-id="settingsNetworkEnv"]').textContent.trim(),
+          account: (document.querySelector('#txorigin') as HTMLSelectElement).value
+        }
+      }, [], result => {
+        context = result.value as typeof context
+        browser.assert.equal(context.provider, 'vm-tron', 'the signing case stays in the isolated VM')
+        browser.assert.equal(context.account, account, 'only the exact built-in VM account is used')
+        console.log('VM_SIGNING_OBSERVED_NETWORK ' + JSON.stringify(context.network))
+      })
       .click('*[data-id="settingsRemixRunSignMsg"]')
       .pause(2000)
       .waitForElementPresent('*[data-id="modalDialogCustomPromptText"]')
-      .setValue('*[data-id="modalDialogCustomPromptText"]', 'Remix is cool!')
+      .setValue('*[data-id="modalDialogCustomPromptText"]', message)
       .assert.elementNotPresent('*[data-id="settingsRemixRunSignMsgHash"]')
       .assert.elementNotPresent('*[data-id="settingsRemixRunSignMsgSignature"]')
       .modalFooterOKClick()
+      .waitForElementVisible('#modal-dialog')
+      .waitForElementContainsText('#modal-dialog', 'Confirm message signature', 10000)
+      .getText('#modal-dialog', result => {
+        const disclosure = String(result.value)
+        browser.assert.ok(/Provider\s*:\s*vm(?:\s|$)/.test(disclosure), 'confirmation uses the VM provider')
+        for (const value of [context.network || 'Unknown', context.account, message]) {
+          browser.assert.ok(disclosure.includes(value), `signature confirmation discloses ${value}`)
+        }
+      })
+      .assert.containsText('#modal-footer-ok', 'Sign')
+      .modalFooterOKClick()
       .waitForElementPresent('*[data-id="modalDialogContainer"]', 12000)
+      .waitForElementVisible('*[data-id="settingsRemixRunSignMsgHash"]')
       .assert.elementPresent('*[data-id="settingsRemixRunSignMsgHash"]')
       .assert.elementPresent('*[data-id="settingsRemixRunSignMsgSignature"]')
+      .getText('*[data-id="settingsRemixRunSignMsgHash"]', result => { signedHash = String(result.value) })
+      .getText('*[data-id="settingsRemixRunSignMsgSignature"]', result => {
+        const signature = String(result.value)
+        browser.assert.equal(signedHash, utils.message.hashMessage(message), 'the signed hash binds the exact original message')
+        browser.assert.equal(Trx.verifyMessageV2(message, signature), TronWeb.address.fromHex(account), 'actual signature recovers the exact built-in VM account')
+      })
       .modalFooterOKClick()
   },
 
@@ -99,29 +138,45 @@ module.exports = {
       .clickLaunchIcon('filePanel')
       .addFile('Greet.sol', sources[0]['Greet.sol'])
       .clickLaunchIcon('udapp')
-      .waitForElementNotVisible('i[title="No contract compiled yet or compilation failed. Please check the compile tab for more information."]', 10000)
+      // A hidden warning has no title, so wait for absence rather than visibility.
+      // Also require the exact real artifact before deploying, not only no warning.
+      .waitForElementPresent('[data-id="contractDropdownContainer"] select option[data-contract-name="helloWorld"][data-contract-file="Greet.sol"]', 60000)
+      .click('[data-id="contractDropdownContainer"] select option[data-contract-name="helloWorld"][data-contract-file="Greet.sol"]')
+      .waitForElementNotPresent('i[title="No contract compiled yet or compilation failed. Please check the compile tab for more information."]', 10000)
       .assert.not.containsText('*[data-id="contractDropdownContainer"]', 'No contract compiled yet or compilation failed')
       .clickLaunchIcon('solidity')
       .waitForElementNotPresent('*[data-id="verticalIconsKindsolidity"] i[title="loading compiler..."]', 10000)
       .clickLaunchIcon('udapp')
+      .assert.valueEquals('#selectExEnvOptions', 'vm-tron')
       .selectAccount('0xCA35b7d915458EF540aDe6068dFe2F44E8fa733c')
+      // The preceding balance-error cases intentionally leave nonzero values.
+      // Start this zero-value deployment from an explicit committed empty value.
+      .validateValueInput('#value', '', '0')
+      .clickIfPresent('#extendbtn[aria-expanded="false"]')
+      .waitForElementVisible('#tokenValue')
+      .clearValue('#tokenValue')
+      .setValue('#tokenValue', '0')
+      .sendKeys('#tokenValue', browser.Keys.TAB)
       .waitForElementPresent('*[data-id="Deploy - transact (not payable)"]', 45000)
       .click('*[data-id="Deploy - transact (not payable)"]')
       .pause(5000)
       .testFunction('last', {
-        status: 'true Transaction mined and execution succeed'
+        status: 'true Transaction mined and execution succeeded',
+        value: '0 sun'
       })
   },
 
   'Should run low level interaction (fallback function)': function (browser: NightwatchBrowser) {
     browser.waitForElementPresent('*[data-id="remixIdeSidePanel"]')
+      .assert.valueEquals('#selectExEnvOptions', 'vm-tron')
       .waitForElementPresent('*[data-id="universalDappUiTitleExpander"]')
       .click('*[data-id="universalDappUiTitleExpander"]')
       .waitForElementPresent('*[data-id="pluginManagerSettingsDeployAndRunLLTxSendTransaction"]')
       .click('*[data-id="pluginManagerSettingsDeployAndRunLLTxSendTransaction"]')
       .pause(5000)
       .testFunction('last', {
-        status: 'true Transaction mined and execution succeed'
+        status: 'true Transaction mined and execution succeeded',
+        value: '0 sun'
       })
       // When this is removed and tests are running by connecting to metamask
       // Consider adding tests to check return value of contract call

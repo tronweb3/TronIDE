@@ -235,21 +235,7 @@ function struct (type, stateDefinitions, contractName, location) {
   * @return {Array} - containing all value declaration of the current enum type
   */
 function getEnum (type, stateDefinitions, contractName) {
-  const split = type.split('.')
-  if (!split.length) {
-    type = contractName + '.' + type
-  } else {
-    contractName = split[0]
-  }
-  const state = stateDefinitions[contractName]
-  if (state) {
-    for (const dec of state.stateDefinitions) {
-      if (dec && dec.name && type === contractName + '.' + dec.name) {
-        return dec
-      }
-    }
-  }
-  return null
+  return userDefinedType(type, stateDefinitions, contractName, 'EnumDefinition')
 }
 
 /**
@@ -262,28 +248,30 @@ function getEnum (type, stateDefinitions, contractName) {
   * @return {Array} containing all members of the current struct type
   */
 function getStructMembers (type, stateDefinitions, contractName, location) {
-  if (type.indexOf('.') === -1) {
-    type = contractName + '.' + type
-  }
-  if (!contractName) {
-    contractName = type.split('.')[0]
-  }
-  const state = stateDefinitions[contractName]
-  if (state) {
-    for (const dec of state.stateDefinitions) {
-      if (dec.nodeType === 'StructDefinition' && type === contractName + '.' + dec.name) {
-        const offsets = computeOffsets(dec.members, stateDefinitions, contractName, location)
-        if (!offsets) {
-          return null
-        }
-        return {
-          members: offsets.typesOffsets,
-          storageSlots: offsets.endLocation.slot
-        }
-      }
-    }
-  }
-  return null
+  const dec = userDefinedType(type, stateDefinitions, contractName, 'StructDefinition')
+  if (!dec) return null
+  const offsets = computeOffsets(dec.members, stateDefinitions, contractName, location)
+  if (!offsets) return null
+  return { members: offsets.typesOffsets, storageSlots: offsets.endLocation.slot }
+}
+
+/** Resolve in the matched source's inheritance context before any legacy alias. */
+function userDefinedType (type, stateDefinitions, contractName, nodeType) {
+  const bareName = contractName && contractName.slice(contractName.lastIndexOf(':') + 1)
+  const matches = (state, owner) => (state?.stateDefinitions || []).filter(dec => {
+    if (dec?.nodeType !== nodeType) return false
+    // Modern AST canonical names also identify inherited declarations. A file
+    // qualifier selects the context; it is not part of Solidity's type string.
+    const canonical = dec.canonicalName || owner + '.' + dec.name
+    return type === canonical || (!type.includes('.') && dec.name === type)
+  })
+  const scoped = matches(stateDefinitions[contractName], bareName)
+  if (scoped.length) return scoped.length === 1 ? scoped[0] : null
+  // Cross-contract / old-solc callers retain unique bare aliases only. Never
+  // guess between two source files with the same contract/type name.
+  const owner = type.includes('.') ? type.split('.')[0] : bareName
+  const legacy = matches(stateDefinitions[owner], owner)
+  return legacy.length === 1 ? legacy[0] : null
 }
 
 /**

@@ -1,0 +1,22 @@
+{
+  "extends": "../../.eslintrc",
+  "env": {
+    "browser": true,
+    "es2020": true
+  },
+  "plugins": ["react-hooks"],
+  "rules": {
+    "react-hooks/rules-of-hooks": "error",
+    "react-hooks/exhaustive-deps": "error"
+  },
+  "ignorePatterns": ["src/fonts/iconfont.js"],
+  "overrides": [
+    {
+      "files": ["src/services/aiTronDocsCorpus.js"],
+      "rules": {
+        "quotes": ["error", "double"],
+        "quote-props": ["error", "always"]
+      }
+    }
+  ]
+}

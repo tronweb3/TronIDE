@@ -1,0 +1,8 @@
+{
+  "name": "@tronide/glob-legacy-compat",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Callback and ordered-result compatibility for build tools that request glob 7 or 8",
+  "main": "index.cjs",
+  "dependencies": { "glob": "14.0.6" }
+}

@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "release": "2.4.0",
+  "dataPolicy": "Home and settings show the current local UI. Task, workflow, approval and deployment scenes use deterministic demo fixtures. No real AI requests, wallet signatures or chain broadcasts.",
+  "images": [
+    {
+      "id": "home-ai-task-cards",
+      "png": "home-ai-task-cards.png",
+      "webp": "home-ai-task-cards.webp",
+      "pngSha256": "37b76d9db020c7735f3fac199e228a5e129f5ea4d240260de35d91d1db6a4c1c",
+      "webpSha256": "da3a5438867069f0f71feaf5e06e61cb7a7c1b14df6cc5a988b1c8379242a6f4"
+    },
+    {
+      "id": "bank-of-ai-provider",
+      "png": "bank-of-ai-provider.png",
+      "webp": "bank-of-ai-provider.webp",
+      "pngSha256": "5013fbdf45ba7e74c2cefaa18ff6a10988fa5e726e63fd4556d2862e1cc5bb92",
+      "webpSha256": "674cfcd59eade0941dcbebe92adc98f32fb23c8f45401ded2e816c865c7adcd2"
+    },
+    {
+      "id": "task-timeline-history",
+      "png": "task-timeline-history.png",
+      "webp": "task-timeline-history.webp",
+      "pngSha256": "ebe2524173fca1b92cd7e6068bbd3a57c3ee8deff77270a27f9541891b8c4910",
+      "webpSha256": "d9da4e90acdb797c92b3d111cfb4d9a18a8b0858971604e9fbe3eee3b438d653"
+    },
+    {
+      "id": "tron-skill-result",
+      "png": "tron-skill-result.png",
+      "webp": "tron-skill-result.webp",
+      "pngSha256": "dc34315e77b682eee3618b7b5588c49d11eb3834b592ec888487eaa304a134af",
+      "webpSha256": "ff4f234042343ac497fa90c12aeeec2ba09c0f925673725a950d21a22028d6bc"
+    },
+    {
+      "id": "approval-write-lock",
+      "png": "approval-write-lock.png",
+      "webp": "approval-write-lock.webp",
+      "pngSha256": "e62dfaadc3e433a71b2ce53cf2dc1cc82628cb08f98ddb600c52d07275e206c4",
+      "webpSha256": "757281a2599de5401ad2056577c69bb4261e4ca22edaff870c2d7c6eba12f526"
+    },
+    {
+      "id": "deploy-next-steps",
+      "png": "deploy-next-steps.png",
+      "webp": "deploy-next-steps.webp",
+      "pngSha256": "9caa2a42a0b7cf0e988360a82dc17fdf087b6568616818fa1ac4251bbc97b107",
+      "webpSha256": "48cb387e6f088dc1370c21a4d59cb632e9c821be62874904ef0267304a4c73a6"
+    }
+  ]
+}

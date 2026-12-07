@@ -188,9 +188,9 @@ class AutoCompletePopup {
         this.removeAutoComplete()
         return
       }
-      if (this.data._options.length) this.isOpen = true
+      this.isOpen = this.data._options.length > 0
       yo.update(this._view, this.render())
-      return true
+      return this.isOpen
     }
     return false
   }

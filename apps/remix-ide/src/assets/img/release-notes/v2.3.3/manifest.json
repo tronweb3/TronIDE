@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "release": "2.3.3",
+  "images": [
+    {
+      "id": "home-ai-task-cards",
+      "png": "home-ai-task-cards.png",
+      "webp": "home-ai-task-cards.webp",
+      "pngSha256": "398acba11a9506c7ecfb5dc82c95d57269b9b43856ba17aacc1d6f7122dfbf9a",
+      "webpSha256": "df742dbb50d58266d9a4900d6767591cd68abe5443f7b1b79400ce783475495b"
+    },
+    {
+      "id": "bank-of-ai-provider",
+      "png": "bank-of-ai-provider.png",
+      "webp": "bank-of-ai-provider.webp",
+      "pngSha256": "ec0915dfc822f957fd444f2f4de58c82dc9a22553c92ee8dcdfeb66035ae9ed2",
+      "webpSha256": "8036d305ab91f3bb89df5f67eb641666f7e51d927cd0abcbe14cd70e162d4e03"
+    },
+    {
+      "id": "task-timeline-history",
+      "png": "task-timeline-history.png",
+      "webp": "task-timeline-history.webp",
+      "pngSha256": "22f570a5dbbfae6525dbf79771c0b36d1fac8e6b7bbf8fdd8172f4f78bd791a0",
+      "webpSha256": "d38688e3a469fd0075ce93f22eb03569f9763dd95f1ca2444317bb9e964d3f8c"
+    },
+    {
+      "id": "tron-skill-result",
+      "png": "tron-skill-result.png",
+      "webp": "tron-skill-result.webp",
+      "pngSha256": "3fcef80e4770ce65e0ebb8c031d9c02ce74e30955f856532652cb3bfb6109810",
+      "webpSha256": "cf4b8c49139f3803ff7185693e358b4f91319659855c6d8eecd4fe80bbbec360"
+    },
+    {
+      "id": "approval-write-lock",
+      "png": "approval-write-lock.png",
+      "webp": "approval-write-lock.webp",
+      "pngSha256": "dbabc7bb3895a217d1c93f4ead16b531df9833062af5ac6fc660c100c7d42e2f",
+      "webpSha256": "599eb8044195a1a1357ea371c425196b1df0cd4e50207f44b4bfc2c4bb666116"
+    },
+    {
+      "id": "deploy-next-steps",
+      "png": "deploy-next-steps.png",
+      "webp": "deploy-next-steps.webp",
+      "pngSha256": "04925ac964146db3588c34a49b5b2b4707726053747782246f97e3ba95f411b3",
+      "webpSha256": "df82060f008dea1a3fd30f0aebc24c7b59afe3d48a7385cdb4a20c42e61754d9"
+    }
+  ]
+}

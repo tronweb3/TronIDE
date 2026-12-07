@@ -19,27 +19,19 @@
  * limitations under the License.
  */
 
-import latestVersion from 'latest-version'
-import * as semver from 'semver'
 import WebSocket from '../websocket'
 import * as servicesList from '../serviceList'
 import * as WS from 'ws' // eslint-disable-line
-import { getDomain, absolutePath } from '../utils'
-import Axios from 'axios'
+import { absolutePath } from '../utils'
+import { allowedRemixdOrigin } from '../allowed-origin'
+import { stopFileWrites } from '../services/remixdClient'
 import * as fs from 'fs-extra'
-import * as path from 'path'
 import * as program from 'commander'
 
-async function warnLatestVersion () {
-  const latest = await latestVersion('@remix-project/remixd')
+function reportHelperVersion () {
   const pjson = require('../../package.json')
-  if (semver.eq(latest, pjson.version)) {
-    console.log('\x1b[32m%s\x1b[0m', `[INFO] you are using the latest version ${latest}`)
-  } else if (semver.gt(latest, pjson.version)) {
-    console.log('\x1b[33m%s\x1b[0m', `[WARN] latest version of remixd is ${latest}, you are using ${pjson.version}`)
-    console.log('\x1b[33m%s\x1b[0m', '[WARN] please update using the following command:')
-    console.log('\x1b[33m%s\x1b[0m', '[WARN] npm install @remix-project/remixd -g')
-  }
+  console.log('\x1b[32m%s\x1b[0m', `[INFO] TronIDE authenticated RemixD helper ${pjson.version}${pjson.tronideBuild ? ' (' + pjson.tronideBuild + ')' : ' (source checkout)'}`)
+  console.log('[INFO] Use the helper included with your TronIDE release; do not replace it with the upstream remixd package.')
 }
 
 const services = {
@@ -78,9 +70,9 @@ function errorHandler (error: any, service: string) {
   program.version(version, '-v, --version')
 
   program
-    .usage('-s <shared folder>')
+    .usage('-s <shared folder> -u <allowed IDE URL>')
     .description('Provide a two-way connection between the local computer and Remix IDE')
-    .option('-u, --remix-ide  <url>', 'URL of remix instance allowed to connect to this web sockect connection')
+    .option('-u, --remix-ide <url>', 'Required HTTP(S) IDE URL allowed to connect to this WebSocket connection')
     .option('-s, --shared-folder <path>', 'Folder to share with Remix IDE')
     .option('-r, --read-only', 'Treat shared folder as read-only (experimental)')
     .on('--help', function () {
@@ -88,20 +80,21 @@ function errorHandler (error: any, service: string) {
     }).parse(process.argv)
   // eslint-disable-next-line
 
-  await warnLatestVersion()
-
-  if (!program.remixIde) {
-    console.log('\x1b[33m%s\x1b[0m', '[WARN] You can only connect to remixd from one of the supported origins.')
-  } else {
-    const isValid = await isValidOrigin(program.remixIde)
-    /* Allow unsupported origins and display warning. */
-    if (!isValid) {
-      console.log('\x1b[33m%s\x1b[0m', '[WARN] You are using IDE from an unsupported origin.')
-      console.log('\x1b[33m%s\x1b[0m', 'Check https://gist.github.com/EthereumRemix/091ccc57986452bbb33f57abfb13d173 for list of all supported origins.\n')
-      // return
-    }
-    console.log('\x1b[33m%s\x1b[0m', '[WARN] You may now only use IDE at ' + program.remixIde + ' to connect to that instance')
+  // Validate before filesystem probes, listeners or any optional network I/O.
+  // A public gateway allowlist is not authorization to expose local files.
+  try {
+    program.remixIde = allowedRemixdOrigin(program.remixIde)
+  } catch (error) {
+    console.error('[ERR] ' + error.message + ' Supply -u <allowed IDE URL>.')
+    process.exitCode = 1
+    return
   }
+
+  // This fork's session-token protocol is not compatible with upstream npm
+  // remixd. Comparing their unrelated versions suggests a breaking "upgrade".
+  reportHelperVersion()
+
+  console.log('\x1b[33m%s\x1b[0m', '[WARN] You may now only use IDE at ' + program.remixIde + ' to connect to that instance')
 
   if (program.sharedFolder) {
     console.log('\x1b[33m%s\x1b[0m', '[WARN] Any application that runs on your computer can potentially read from and write to all files in the directory.')
@@ -109,7 +102,7 @@ function errorHandler (error: any, service: string) {
     try {
       startService('folder', (ws: WS, sharedFolderClient: servicesList.Sharedfolder, error: any) => {
         if (error) {
-          errorHandler(error, 'hardhat')
+          errorHandler(error, 'folder')
           return false
         }
         sharedFolderClient.setWebSocket(ws)
@@ -146,47 +139,30 @@ function errorHandler (error: any, service: string) {
     console.log('\x1b[31m%s\x1b[0m', '[ERR] No valid shared folder provided.')
   }
 
-  // kill
-  function kill () {
-    for (const k in killCallBack) {
-      try {
-        killCallBack[k]()
-      } catch (e) {
-        console.log(e)
-      }
+  let stopping = false
+  let closed = false
+  function closeServices () {
+    if (closed) return
+    closed = true
+    for (const callback of killCallBack) {
+      try { callback() } catch (error) { console.error(error) }
     }
+  }
+  async function kill () {
+    if (stopping) {
+      console.log('[INFO] Still draining accepted file saves. Keep the IDE open; do not close unsaved editor tabs. A forced kill may leave queued edits unsaved.')
+      return
+    }
+    stopping = true
+    console.log('[INFO] Stopping: draining accepted file saves before exit. Keep the IDE open until this completes.')
+    // Stop accepting new saves, but do not truncate an accepted queued write
+    // by exiting before it settles. Repeated signals do not force an exit.
+    await stopFileWrites()
+    closeServices()
     process.exit(0)
   }
-
-  process.on('SIGINT', kill) // catch ctrl-c
-  process.on('SIGTERM', kill) // catch kill
-  process.on('exit', kill)
-
-  async function isValidOrigin (origin: string): Promise<any> {
-    if (!origin) return false
-    const domain = getDomain(origin)
-    const gistUrl = 'https://gist.githubusercontent.com/EthereumRemix/091ccc57986452bbb33f57abfb13d173/raw/3367e019335746b73288e3710af2922d4c8ef5a3/origins.json'
-
-    try {
-      const { data } = await Axios.get(gistUrl)
-
-      try {
-        await fs.writeJSON(path.resolve(path.join(__dirname, '..', 'origins.json')), { data })
-      } catch (e) {
-        console.error(e)
-      }
-
-      return data.includes(origin) ? data.includes(origin) : data.includes(domain)
-    } catch (e) {
-      try {
-        // eslint-disable-next-line
-        const origins = require('../origins.json')
-        const { data } = origins
-
-        return data.includes(origin) ? data.includes(origin) : data.includes(domain)
-      } catch (e) {
-        return false
-      }
-    }
-  }
+  process.on('SIGINT', kill)
+  process.on('SIGTERM', kill)
+  process.on('SIGHUP', kill)
+  process.on('exit', closeServices)
 })()

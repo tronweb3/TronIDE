@@ -32,7 +32,7 @@ module.exports = {
     browser.waitForElementVisible('div[data-id="mainPanelPluginsContainer"]')
       .clickLaunchIcon('filePanel')
       .waitForElementVisible('div[data-id="filePanelFileExplorerTree"]')
-      .openFile('contracts')
+      .clickIfPresent('li[data-id="treeViewLitreeViewItemcontracts"][aria-expanded="false"]')
       .openFile('contracts/1_Storage.sol')
       .waitForElementVisible('*[data-id="editorInput"]')
       .checkElementStyle('*[data-id="editorInput"]', 'font-size', '12px')

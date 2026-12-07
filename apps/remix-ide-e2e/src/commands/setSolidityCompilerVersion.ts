@@ -23,6 +23,8 @@ import EventEmitter from 'events'
 class SetSolidityCompilerVersion extends EventEmitter {
   command (this: NightwatchBrowser, version: string): NightwatchBrowser {
     this.api
+      .clickLaunchIcon('solidity')
+      .waitForElementVisible('#compileTabView #versionSelector', 60000)
       .waitForElementPresent(`#compileTabView #versionSelector option[value="${version}"]`, 60000)
       .execute(function (targetVersion) {
         const selector = document.querySelector('#compileTabView #versionSelector') as HTMLSelectElement
@@ -33,11 +35,10 @@ class SetSolidityCompilerVersion extends EventEmitter {
 
         selector.value = targetVersion
         selector.dispatchEvent(new Event('change', { bubbles: true }))
-        return true
+        return selector.value === targetVersion
       }, [version], (result) => {
-        this.api.assert.ok(Boolean(result && result.value), `Solidity compiler version "${version}" not found in #versionSelector`)
+        this.api.assert.ok(Boolean(result && result.value), `Solidity compiler version "${version}" was not selected in #versionSelector`)
       })
-      .pause(5000)
       .perform(() => {
         this.emit('complete')
       })

@@ -20,7 +20,7 @@
 import async, { ErrorCallback } from 'async'
 
 import { compileContractSources } from './compiler'
-import { deployAll } from './deployer'
+import { contractIdentity, deployAll } from './deployer'
 import { runTest } from './testRunner'
 
 import Web3 from 'web3'
@@ -36,7 +36,13 @@ const createWeb3Provider = async function () {
   const provider: any = new Provider()
   await provider.init()
   web3.setProvider(provider)
-  return web3
+  return { web3, provider }
+}
+
+function createCancellationError (): Error {
+  const error: any = new Error('Solidity test run was cancelled.')
+  error.code = 'AI_TEST_ABORTED'
+  return error
 }
 
 /**
@@ -52,30 +58,74 @@ const createWeb3Provider = async function () {
 export async function runTestSources (contractSources: SrcIfc, compilerConfig: CompilerConfiguration, testCallback, resultCallback, finalCallback: any, importFileCb, opts: Options) {
   opts = opts || {}
   const sourceASTs: any = {}
-  const web3 = opts.web3 || await createWeb3Provider()
+  const signal = opts.signal
+  let web3: Web3
+  let ownedProvider: any = null
+  if (opts.web3) {
+    web3 = opts.web3
+  } else {
+    const created = await createWeb3Provider()
+    web3 = created.web3
+    ownedProvider = created.provider
+  }
+
+  let finished = false
+  let cancelled = Boolean(signal && signal.aborted)
+  let abortHandler: (() => void) | null = null
+  const cleanup = () => {
+    if (signal && abortHandler) signal.removeEventListener('abort', abortHandler)
+    abortHandler = null
+    if (ownedProvider && typeof ownedProvider.disconnect === 'function') ownedProvider.disconnect()
+  }
+  const finish = (error?: Error, result?: FinalResult) => {
+    if (finished) return
+    finished = true
+    cleanup()
+    if (typeof finalCallback === 'function') finalCallback(error, result)
+  }
+  const isCancelled = () => cancelled || Boolean(signal && signal.aborted)
+  const cancellationError = () => createCancellationError()
+
+  if (signal) {
+    abortHandler = () => {
+      cancelled = true
+      if (ownedProvider && typeof ownedProvider.disconnect === 'function') ownedProvider.disconnect()
+      finish(cancellationError())
+    }
+    signal.addEventListener('abort', abortHandler, { once: true })
+  }
+  if (isCancelled()) return finish(cancellationError())
+
   let accounts: string[] | null = opts.accounts || null
   async.waterfall([
     function getAccountList (next) {
+      if (isCancelled()) return next(cancellationError())
       if (accounts) return next()
-      web3.eth.getAccounts((_err, _accounts) => {
+      web3.eth.getAccounts((err, _accounts) => {
+        if (isCancelled()) return next(cancellationError())
+        if (err) return next(err)
         accounts = _accounts
         next()
       })
     },
     function compile (next) {
-      compileContractSources(contractSources, compilerConfig, importFileCb, { accounts }, next)
+      if (isCancelled()) return next(cancellationError())
+      compileContractSources(contractSources, compilerConfig, importFileCb, { accounts, signal }, next)
     },
     function deployAllContracts (compilationResult: compilationInterface, asts: ASTInterface, next) {
+      if (isCancelled()) return next(cancellationError())
       for (const filename in asts) {
         if (filename.endsWith('_test.sol')) { sourceASTs[filename] = asts[filename].ast }
       }
       deployAll(compilationResult, web3, false, (err, contracts) => {
+        if (isCancelled()) return next(cancellationError())
         if (err) {
           // If contract deployment fails because of 'Out of Gas' error, try again with double gas
           // This is temporary, should be removed when remix-tests will have a dedicated UI to
           // accept deployment params from UI
           if (err.message.includes('The contract code couldn\'t be stored, please check your gas limit')) {
             deployAll(compilationResult, web3, true, (error, contracts) => {
+              if (isCancelled()) return next(cancellationError())
               if (error) next([{ message: 'contract deployment failed after trying twice: ' + error.message, severity: 'error' }]) // IDE expects errors in array
               else next(null, compilationResult, contracts)
             })
@@ -84,7 +134,8 @@ export async function runTestSources (contractSources: SrcIfc, compilerConfig: C
       })
     },
     function determineTestContractsToRun (compilationResult: compilationInterface, contracts: any, next) {
-      const contractsToTest: string[] = []
+      if (isCancelled()) return next(cancellationError())
+      const contractsToTest: { filename: string, name: string }[] = []
       const contractsToTestDetails: any[] = []
 
       for (const filename in compilationResult) {
@@ -93,12 +144,13 @@ export async function runTestSources (contractSources: SrcIfc, compilerConfig: C
         }
         Object.keys(compilationResult[filename]).forEach(contractName => {
           contractsToTestDetails.push(compilationResult[filename][contractName])
-          contractsToTest.push(contractName)
+          contractsToTest.push({ filename, name: contractName })
         })
       }
       next(null, contractsToTest, contractsToTestDetails, contracts)
     },
-    function runTests (contractsToTest: string[], contractsToTestDetails: any[], contracts: any, next) {
+    function runTests (contractsToTest: { filename: string, name: string }[], contractsToTestDetails: any[], contracts: any, next) {
+      if (isCancelled()) return next(cancellationError())
       let totalPassing = 0
       let totalFailing = 0
       let totalTime = 0
@@ -119,9 +171,11 @@ export async function runTestSources (contractSources: SrcIfc, compilerConfig: C
         cb()
       }
 
-      async.eachOfLimit(contractsToTest, 1, (contractName: string, index: string | number, cb: ErrorCallback) => {
-        const fileAST: AstNode = sourceASTs[contracts[contractName]['filename']]
-        runTest(contractName, contracts[contractName], contractsToTestDetails[index], fileAST, { accounts }, _testCallback, (err, result) => {
+      async.eachOfLimit(contractsToTest, 1, ({ filename, name }, index: string | number, cb: ErrorCallback) => {
+        if (isCancelled()) return cb(cancellationError())
+        const fileAST: AstNode = sourceASTs[filename]
+        runTest(name, contracts[contractIdentity(filename, name)], contractsToTestDetails[index], fileAST, { accounts }, _testCallback, (err, result) => {
+          if (isCancelled()) return cb(cancellationError())
           if (err) {
             return cb(err)
           }
@@ -145,11 +199,14 @@ export async function runTestSources (contractSources: SrcIfc, compilerConfig: C
         finalResults.errors = []
 
         errors.forEach((error, _index) => {
-          finalResults.errors.push({ context: error.context, value: error.value, message: error.errMsg })
+          finalResults.errors.push({ context: error.context, filename: error.filename, value: error.value, message: error.errMsg })
         })
 
         next(null, finalResults)
       })
     }
-  ], finalCallback)
+  ], function (err, result) {
+    if (err) return finish(err)
+    finish(null, result as FinalResult)
+  })
 }

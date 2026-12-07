@@ -25,6 +25,44 @@ import { hexToIntArray } from '../src/util'
 import { compilerInput } from '../src/helpers/compilerHelper'
 
 const compiler = require('solc')
+const solcLinker = require('solc/linker')
+
+tape('Library linking preserves source identity for aliased same-name libraries', function (t) {
+  const output = JSON.parse(compiler.compile(JSON.stringify({
+    language: 'Solidity',
+    sources: {
+      'main.sol': { content: 'pragma solidity ^0.8.0; import {Value as Left} from "./left.sol"; import {Value as Right} from "./right.sol"; contract Main { function values() external view returns (uint, uint) { return (Left.value(), Right.value()); } }' },
+      'left.sol': { content: 'pragma solidity ^0.8.0; library Value { function value() external pure returns (uint) { return 1; } }' },
+      'right.sol': { content: 'pragma solidity ^0.8.0; library Value { function value() external pure returns (uint) { return 2; } }' }
+    },
+    settings: { outputSelection: { '*': { '*': ['abi', 'evm.bytecode'] } } }
+  })))
+  const contract = output.contracts['main.sol'].Main
+  const libraries = {
+    'left.sol': { Value: '0x1111111111111111111111111111111111111111' },
+    'right.sol': { Value: '0x2222222222222222222222222222222222222222' }
+  }
+  const expected = solcLinker.linkBytecode(contract.evm.bytecode.object, {
+    'left.sol:Value': libraries['left.sol'].Value,
+    'right.sol:Value': libraries['right.sol'].Value
+  })
+  t.plan(7)
+  const legacyLeft = txFormat.linkLibraryStandardFromlinkReferences('Value', libraries['left.sol'].Value.slice(2), contract.evm.bytecode.object, { 'left.sol': contract.evm.bytecode.linkReferences['left.sol'] })
+  const legacyLinked = txFormat.linkLibraryStandard('Value', libraries['right.sol'].Value.slice(2), legacyLeft, { evm: { bytecode: { linkReferences: { 'right.sol': contract.evm.bytecode.linkReferences['right.sol'] } } } })
+  t.equal(legacyLinked, expected, 'legacy short-name calls still link unambiguous source references')
+  txFormat.encodeConstructorCallAndLinkLibraries(contract, '', null, libraries, contract.evm.bytecode.linkReferences, (error, result) => {
+    t.error(error, 'manual linking succeeds')
+    t.equal(result.dataHex, expected, 'manual producer agrees with the Solidity linker')
+  })
+  txFormat.encodeConstructorCallAndDeployLibraries('Main', contract, output.contracts, '', null, (error, result) => {
+    t.error(error, 'auto linking succeeds')
+    t.equal(result.dataHex, expected, 'auto producer agrees with the Solidity linker')
+  }, () => {}, (data, callback) => {
+    const file = Object.keys(libraries).find(file => output.contracts[file].Value.evm.bytecode.object === data.data.dataHex)
+    t.ok(file, 'deployment uses the qualified library artifact')
+    callback(null, { receipt: { contractAddress: libraries[file].Value } })
+  })
+})
 /** default solc version is v0.8.6+commit.0e36fba, do not need to load from Remote, waste of time**/
 // const solidityVersion = 'v0.8.6+commit.0e36fba'
 
@@ -184,6 +222,15 @@ tape('findUnsafeIntegerLiteralParams identifies unsafe bare integer literals wit
 
 /* tape *********************************************************** */
 
+tape('parseFunctionParams preserves string payloads and escaped delimiters without rounding integers', function (t) {
+  const strings = ['', '  preserve spaces  ', 'a"b', 'line1\nline2', 'a\\b', '[x], "]"', '中文']
+  t.deepEqual(txFormat.parseFunctionParams(strings.map(value => JSON.stringify(value)).join(', ')), strings)
+  t.deepEqual(txFormat.parseFunctionParams('["[", "a\\\"b", [9007199254740993, "  x  "]], false, 0x123'), [['[', 'a"b', ['9007199254740993', '  x  ']], 'false', '0x123'])
+  t.deepEqual(txFormat.parseFunctionParams('"9007199254740993", 9007199254740993'), ['9007199254740993', '9007199254740993'])
+  for (const value of ['"a" "b"', '"a"junk', '[1] [2]', '["]"', '"a\\q"', 'hello"']) t.throws(() => txFormat.parseFunctionParams(value), 'reject malformed syntax: ' + value)
+  t.end()
+})
+
 // Regression for the P1 IDE-freeze defect: parseFunctionParams used to infinite-loop on
 // the main thread whenever the LAST character of the argument string was an unpaired
 // opening delimiter (`"` or `[`), because the loop bound `j === params.length - 1` was
@@ -227,7 +274,7 @@ tape('ContractParameters - (TxFormat.buildData) - link Libraries', function (t) 
   } // fake
 
   t.test('(TxFormat.buildData and link library (standard way))', function (st) {
-    st.plan(6)
+    st.plan(8)
     const output = JSON.parse(compileData)
     const contract = output.contracts['test.sol']['testContractLinkLibrary']
     context = { output, contract }
@@ -235,7 +282,7 @@ tape('ContractParameters - (TxFormat.buildData) - link Libraries', function (t) 
   })
 
   t.test('(TxFormat.encodeConstructorCallAndLinkLibraries and link library (standard way))', function (st) {
-    st.plan(12)
+    st.plan(14)
     const output = JSON.parse(compileData)
     const contract = output.contracts['test.sol']['testContractLinkLibrary']
     context = { output, contract }
@@ -244,8 +291,12 @@ tape('ContractParameters - (TxFormat.buildData) - link Libraries', function (t) 
 })
 
 function testLinkLibrary (st, fakeDeployedContracts, callbackDeployLibraries) {
-  const deployMsg = ['creation of library test.sol:lib1 pending...',
-    'creation of library test.sol:lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2 pending...']
+  const deployMsg = [
+    'creation of library test.sol:lib1 pending...',
+    'creation of library test.sol:lib1 succeeded.',
+    'creation of library test.sol:lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2 pending...',
+    'creation of library test.sol:lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2 succeeded.'
+  ]
   txFormat.buildData('testContractLinkLibrary', context.contract, context.output.contracts, true, context.contract.abi[0], '', (error, data) => {
     if (error) { return st.fails(error) }
     console.log(data)
@@ -274,8 +325,12 @@ function testLinkLibrary2 (st, callbackDeployLibraries) {
   // const data = '608060405234801561001057600080fd5b50d3801561001d57600080fd5b50d2801561002a57600080fd5b506101fc8061003a6000396000f3fe608060405234801561001057600080fd5b50d3801561001d57600080fd5b50d2801561002a57600080fd5b50600436106100455760003560e01c80636d4ce63c1461004a575b600080fd5b610052610054565b005b73f7a10e525d4b168f45f74db1b61f63d3e7619e116344733ae16040518163ffffffff1660e01b815260040160006040518083038186803b15801561009857600080fd5b505af41580156100ac573d6000803e3d6000fd5b5050505073f7a10e525d4b168f45f74db1b61f63d3e7619e336344733ae16040518163ffffffff1660e01b815260040160006040518083038186803b1580156100f457600080fd5b505af4158015610108573d6000803e3d6000fd5b5050505073f7a10e525d4b168f45f74db1b61f63d3e7619e336344733ae16040518163ffffffff1660e01b815260040160006040518083038186803b15801561015057600080fd5b505af4158015610164573d6000803e3d6000fd5b5050505073f7a10e525d4b168f45f74db1b61f63d3e7619e116344733ae16040518163ffffffff1660e01b815260040160006040518083038186803b1580156101ac57600080fd5b505af41580156101c0573d6000803e3d6000fd5b5050505056fea26474726f6e582212200d27ec8555812429446271153ba5458f32c378ffd9ea820a1f227a54dab1946364736f6c63430008060033'
   const data = '6080604052348015600e575f80fd5b506101cf8061001c5f395ff3fe608060405234801561000f575f80fd5b5060043610610029575f3560e01c80636d4ce63c1461002d575b5f80fd5b610035610037565b005b73f7a10e525d4b168f45f74db1b61f63d3e7619e116344733ae16040518163ffffffff1660e01b81526004015f6040518083038186803b158015610079575f80fd5b505af415801561008b573d5f803e3d5ffd5b5050505073f7a10e525d4b168f45f74db1b61f63d3e7619e336344733ae16040518163ffffffff1660e01b81526004015f6040518083038186803b1580156100d1575f80fd5b505af41580156100e3573d5f803e3d5ffd5b5050505073f7a10e525d4b168f45f74db1b61f63d3e7619e336344733ae16040518163ffffffff1660e01b81526004015f6040518083038186803b158015610129575f80fd5b505af415801561013b573d5f803e3d5ffd5b5050505073f7a10e525d4b168f45f74db1b61f63d3e7619e116344733ae16040518163ffffffff1660e01b81526004015f6040518083038186803b158015610181575f80fd5b505af4158015610193573d5f803e3d5ffd5b5050505056fea2646970667358221220a922cc5ec7256636336bc3b72111104dd61b63fc0c74509d9a572644e5514e6464736f6c63430008190033'
 
-  const deployMsg = ['creation of library test.sol:lib1 pending...',
-    'creation of library test.sol:lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2 pending...']
+  const deployMsg = [
+    'creation of library test.sol:lib1 pending...',
+    'creation of library test.sol:lib1 succeeded.',
+    'creation of library test.sol:lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2 pending...',
+    'creation of library test.sol:lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2_lib2 succeeded.'
+  ]
   txFormat.encodeConstructorCallAndLinkLibraries(context.contract, '', context.contract.abi[0], librariesReference, context.contract.evm.bytecode.linkReferences, (error, result) => {
     console.log(error, result)
     st.equal(data, result.dataHex)
@@ -534,3 +589,83 @@ contract test {
       _strucmts = _structs;
     }
 }`
+
+tape('ABI encoding rejects unknown boolean tokens, including nested inputs', function (t) {
+  const helper = require('../src/execution/txHelper')
+  const booleanAbi = { inputs: [{ name: 'flag', type: 'bool' }] }
+  for (const value of ['abc', 'falsee', '', 2, null]) t.throws(() => helper.encodeParams(booleanAbi, [value]), /Enter true or false/)
+  for (const value of [false, 'false', 'FALSE', '0', 'off']) t.ok(helper.encodeParams(booleanAbi, [value]).endsWith('0'.repeat(64)))
+  const nested = { inputs: [{ name: 'items', type: 'tuple[]', components: [{ name: 'flags', type: 'bool[]' }, { name: 'amount', type: 'uint256' }] }] }
+  t.throws(() => helper.encodeParams(nested, [[[['falsee'], '9007199254740993']]]), /items\[0\].flags\[0\]/)
+  const encoded = helper.encodeParams(nested, [[[[false, 'true'], '9007199254740993']]])
+  t.ok(encoded.endsWith('1'.padStart(64, '0')), 'nested boolean normalizes without losing the quoted integer')
+  t.throws(() => helper.encodeParams(booleanAbi, [true, false]), /Too many/)
+  t.end()
+})
+
+tape('raw constructor encoders recover only canonical arguments without changing deployment bytes', function (t) {
+  const constructorABI = { type: 'constructor', inputs: [{ type: 'uint256' }] }
+  const tail = '49'.padStart(64, '0')
+  const contract = { evm: { bytecode: { object: '6000', linkReferences: {} } } }
+  txFormat.buildData('RawBox', contract, {}, true, constructorABI, 'raw:0x' + tail, (error, result) => {
+    t.error(error)
+    t.equal(result.dataHex, '6000' + tail, 'initial deployment has exactly one copy of the constructor arguments')
+    t.equal(result.contractBytecode, '6000', 'replay may relink only creation code')
+    t.equal(result.rawConstructorArgs, undefined)
+    t.deepEqual(result.funArgs, ['73'], 'canonical arguments become lossless typed values')
+  }, undefined, undefined)
+  txFormat.encodeConstructorCallAndLinkLibraries(contract, 'raw:0x' + tail, constructorABI, {}, {}, (error, result) => {
+    t.error(error)
+    t.equal(result.dataHex, '6000' + tail)
+    t.equal(result.rawConstructorArgs, undefined)
+    t.deepEqual(result.funArgs, ['73'], 'manual library-linking entry point recovers the same typed arguments')
+  })
+  txFormat.buildData('RawBox', contract, {}, true, constructorABI, '73', (error, result) => {
+    t.error(error)
+    t.equal(result.rawConstructorArgs, undefined, 'typed arguments retain their normal replay path')
+  }, undefined, undefined)
+  txFormat.buildData('RawBox', contract, {}, false, { type: 'function', name: 'set', inputs: constructorABI.inputs, stateMutability: 'nonpayable' }, 'raw:0x' + tail, (error, result) => {
+    t.error(error)
+    t.equal(result.rawConstructorArgs, undefined, 'function calldata is not mistaken for a constructor tail')
+  }, undefined, undefined)
+  txFormat.encodeParams('raw:0x', { type: 'constructor', inputs: [] }, (error, result) => {
+    t.error(error)
+    t.equal(result.rawConstructorArgs, undefined)
+    t.deepEqual(result.funArgs, [], 'an explicit empty tail is canonical for a no-argument constructor')
+  })
+  for (const tail of ['', '49'.padStart(64, '0') + '00']) {
+    txFormat.encodeConstructorCallAndLinkLibraries(contract, 'raw:0x' + tail, constructorABI, {}, {}, (error, result) => {
+      t.error(error, 'non-canonical bytes do not block the original raw deployment')
+      t.equal(result.dataHex, '6000' + tail)
+      t.equal(result.rawConstructorArgs, '0x' + tail)
+      t.deepEqual(result.funArgs, [], 'opaque bytes are not replaced with plausible arguments')
+    })
+  }
+  txFormat.encodeParams('raw:0x' + '02'.padStart(64, '0'), { type: 'constructor', inputs: [{ type: 'bool' }] }, (error, result) => {
+    t.error(error)
+    t.equal(result.rawConstructorArgs, '0x' + '02'.padStart(64, '0'), 'decodable but non-canonical bool bytes are not normalized silently')
+  })
+  for (const params of ['raw:0x0', 'raw:0xgg', 'raw:0x0x00']) {
+    txFormat.buildData('RawBox', contract, {}, true, constructorABI, params, error => t.match(error, /invalid raw hex data/), undefined, undefined)
+    txFormat.encodeParams(params, constructorABI, error => t.match(error, /invalid raw hex data/))
+  }
+  t.end()
+})
+
+tape('decodeResponse rejects missing ABI bytes without fabricating zero or false', function (t) {
+  for (const type of ['uint256', 'bool', 'address', 'bytes']) {
+    const abi = { outputs: [{ type }] }
+    for (const response of [undefined, null, Buffer.alloc(0), new Uint8Array(0), '', '0x']) {
+      const decoded = txFormat.decodeResponse(response, abi)
+      t.match(String('error' in decoded ? decoded.error : ''), /^Failed to decode output:/, type + ' rejects missing return bytes')
+      t.equal(decoded[0], undefined, 'no plausible decoded value is invented')
+    }
+  }
+  const zero = Buffer.alloc(32)
+  t.deepEqual(txFormat.decodeResponse(zero, { outputs: [{ type: 'uint256' }] }), { 0: 'uint256: 0' })
+  t.deepEqual(txFormat.decodeResponse(zero, { outputs: [{ type: 'bool' }] }), { 0: 'bool: false' })
+  t.deepEqual(txFormat.decodeResponse(Buffer.alloc(0), { outputs: [] }), {}, 'void functions still decode successfully')
+  const partial = txFormat.decodeResponse(zero, { outputs: [{ type: 'uint256' }, { type: 'bool' }] })
+  t.match(String('error' in partial ? partial.error : ''), /^Failed to decode output:/, 'a partial result does not receive synthetic padding')
+  t.end()
+})

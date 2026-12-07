@@ -14,5 +14,11 @@ services:
     image: remixproject/remix-ide:$TAG
     container_name: remixide-${TAG}
     ports: 
-      - 8080:80
+      - 8080:8080
       - 65520:65520
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 30s
+      timeout: 5s
+      start_period: 5s
+      retries: 3

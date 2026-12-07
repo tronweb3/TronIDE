@@ -46,3 +46,26 @@ tape('walletAdapterManager connects TronLink and rejects unsupported wallets', a
     t.equal(error.message.includes('unsupported'), true)
   }
 })
+
+tape('walletAdapterManager supports the modern window.tron provider', async function (t) {
+  t.plan(4)
+  const methods: string[] = []
+  const provider: any = {
+    isTronLink: true,
+    tronWeb: false,
+    request: async ({ method }: { method: string }) => {
+      methods.push(method)
+      provider.tronWeb = {
+        defaultAddress: { base58: 'TModern' },
+        trx: { sign: async () => ({}), sendRawTransaction: async () => ({}) }
+      }
+      return ['TModern']
+    }
+  }
+  const scope = { tron: provider }
+  const before = detectWalletAdapters(scope).find((adapter) => adapter.kind === 'tronlink')
+  t.equal(before?.status, WALLET_STATUS.unauthorized)
+  t.equal(before?.capabilities.connect, true)
+  t.deepEqual(await connectWalletAdapter('tronlink', scope), ['TModern'])
+  t.deepEqual(methods, ['eth_requestAccounts'])
+})

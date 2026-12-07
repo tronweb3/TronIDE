@@ -26,6 +26,7 @@ const parseOptimizeParam = require('@remix-project/remix-solidity').parseOptimiz
 const normalizeEvmVersion = require('@remix-project/remix-solidity').normalizeEvmVersion
 const parseRemappings = require('@remix-project/remix-solidity').parseRemappings
 const EventEmitter = require('events')
+const formatCompilerImportError = require('./import-diagnostic')
 const profile = {
   name: 'solidity-logic',
   displayName: 'Solidity compiler logic',
@@ -38,13 +39,15 @@ export class CompileTab extends Plugin {
   public optimize
   public runs
   public evmVersion: string
+  public ignoredEvmVersion = ''
   public compilerImport
   public event
+  private compilationContext = 0
 
   constructor (public queryParams, public fileManager, public editor, public config, public fileProvider, public contentImport) {
     super(profile)
     this.event = new EventEmitter()
-    this.compiler = new Compiler((url, cb) => this.call('contentImport', 'resolveAndSave', url).then((result) => cb(null, result)).catch((error) => cb(error.message)))
+    this.compiler = new Compiler((url, cb) => this.call('contentImport', 'resolveAndSave', url).then((result) => cb(null, result)).catch((error) => cb(formatCompilerImportError(url, error))))
   }
 
   init () {
@@ -61,7 +64,13 @@ export class CompileTab extends Plugin {
 
     // allowlist: only 'tron' is a valid target here; any other hash value
     // (incl. 'undefined'/'null'/garbage) -> null so it can't break the compile.
-    this.evmVersion = normalizeEvmVersion(this.queryParams.get().evmVersion)
+    // QueryParams keeps raw fragment values. Decode once at this consumer,
+    // retaining unsupported input for visible feedback before rewriting it.
+    let requestedTarget = String(this.queryParams.get().evmVersion ?? '')
+    try { requestedTarget = decodeURIComponent(requestedTarget) } catch (e) { /* malformed escapes remain literal */ }
+    requestedTarget = requestedTarget.trim()
+    this.evmVersion = normalizeEvmVersion(requestedTarget)
+    this.ignoredEvmVersion = !this.evmVersion && requestedTarget && !['null', 'undefined', 'default'].includes(requestedTarget.toLowerCase()) ? requestedTarget : ''
     this.queryParams.update({ evmVersion: this.evmVersion })
     this.compiler.set('evmVersion', this.evmVersion)
   }
@@ -90,11 +99,14 @@ export class CompileTab extends Plugin {
   }
 
   async setCompilerMappings () {
-    // Clear first so a workspace switch or unreadable file cannot reuse
-    // mappings loaded from a previous workspace.
+    const context = this.compilationContext
+    // Clear first so an unreadable file or a workspace switch can never reuse
+    // remappings loaded from the previous workspace.
     this.compiler.set('remappings', [])
     if (await this.fileManager.exists('remappings.txt')) {
+      if (context !== this.compilationContext) return
       const content = await this.fileManager.readFile('remappings.txt')
+      if (context !== this.compilationContext) return
       this.compiler.set('remappings', parseRemappings(content))
     }
   }
@@ -107,15 +119,30 @@ export class CompileTab extends Plugin {
     this.compiler.set('language', lang)
   }
 
+  isCompilableSource (target) {
+    return typeof target === 'string' && /\.(sol|yul)$/i.test(target)
+  }
+
+  invalidateCompilation () {
+    this.compilationContext++
+    this.compiler.invalidateCompilation()
+  }
+
   /**
    * Compile a specific file of the file manager
    * @param {string} target the path to the file to compile
    */
   async compileFile (target) {
     if (!target) throw new Error('No target provided for compiliation')
+    // Markdown, JSON and other workspace files are editable but are not
+    // compiler inputs. Ignore them before touching the compiler so saving a
+    // README cannot surface a misleading Solidity parser error.
+    if (!this.isCompilableSource(target)) return Promise.resolve(false)
+    const context = this.compilationContext
     const provider = this.fileManager.fileProviderOf(target)
     if (!provider) throw new Error(`cannot compile ${target}. Does not belong to any explorer`)
     await this.setCompilerMappings()
+    if (context !== this.compilationContext) return false
     // Clear stale editor annotations up front. runCompiler (the toolbar path)
     // already does this, but a direct compileFile — the remix-plugin API and the
     // AI panel's compile tool — did not, so a previous compile's error markers
@@ -124,11 +151,16 @@ export class CompileTab extends Plugin {
     this.event.emit('removeAnnotations')
     return new Promise((resolve, reject) => {
       provider.get(target, (error, content) => {
+        if (context !== this.compilationContext) return resolve(false)
         if (error) return reject(error)
         const sources = { [target]: { content } }
         this.event.emit('startingCompilation')
         // setTimeout fix the animation on chrome... (animation triggered by 'staringCompilation')
-        setTimeout(() => { this.compiler.compile(sources, target); resolve(true) }, 100)
+        setTimeout(() => {
+          if (context !== this.compilationContext) return resolve(false)
+          this.compiler.compile(sources, target)
+          resolve(true)
+        }, 100)
       })
     })
   }
@@ -141,6 +173,13 @@ export class CompileTab extends Plugin {
 
   runCompiler (hhCompilation) {
     try {
+      // Ctrl/Cmd+S is also the editor's explicit save shortcut. Always persist
+      // the current buffer, but only invoke Solidity/Yul compilation for source
+      // files; non-contract files should be saved without validation noise.
+      this.fileManager.saveCurrentFile()
+      var currentFile = this.config.get('currentFile')
+      if (!this.isCompilableSource(currentFile)) return false
+
       if (this.fileManager.mode === 'localhost' && hhCompilation) {
         const { currentVersion, optimize, runs } = this.compiler.state
         if (currentVersion) {
@@ -163,9 +202,7 @@ export class CompileTab extends Plugin {
           })
         }
       }
-      this.fileManager.saveCurrentFile()
       this.event.emit('removeAnnotations')
-      var currentFile = this.config.get('currentFile')
       return this.compileFile(currentFile)
     } catch (err) {
       console.error(err)

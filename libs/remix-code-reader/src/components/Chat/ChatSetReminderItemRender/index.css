@@ -24,6 +24,11 @@
 }
 .chat-set-reminder-item .dialogue-wrapper .dialogue .re-submit {
   margin: 0 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
   text-decoration: underline;
   cursor: pointer;
 }

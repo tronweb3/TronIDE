@@ -35,7 +35,7 @@ class SelectAccount extends EventEmitter {
                 const val = opt.value ? opt.value.toLowerCase() : ''
                 if (val === lowAcc || val === acc.toLowerCase()) {
                   select.selectedIndex = i
-                  select.dispatchEvent(new Event('change'))
+                  select.dispatchEvent(new Event('change', { bubbles: true }))
                   return true
                 }
               }

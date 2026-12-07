@@ -29,6 +29,12 @@
 require('./codeManager')
 require('./disassembler')
 require('./sourceMappingDecoder')
+require('./solidityLocals')
+require('./abi-decoding-locals')
+require('./traceAnalyser-performance')
+require('./storageResolver-performance')
+require('./traceCache')
+require('./traceStorageLifecycle')
 // require('./decoder/storageLocation') // This might also fail, skip temporary
 // require('./decoder/storageDecoder')
 // require('./decoder/localDecoder')

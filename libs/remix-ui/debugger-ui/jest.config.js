@@ -30,5 +30,7 @@ module.exports = {
   moduleNameMapper: {
     '^@remix-project/remix-debug$': '<rootDir>/../../../build/libs/remix-debug/src/index.js'
   },
-  coverageDirectory: '../../coverage/libs/debugger-ui'
+  coverageDirectory: '../../coverage/libs/debugger-ui',
+  // Preserve existing snapshots when upgrading Jest.
+  snapshotFormat: { escapeString: true, printBasicPrototype: true }
 }

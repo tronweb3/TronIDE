@@ -21,12 +21,12 @@ import { BN } from 'ethereumjs-util'
 const { createBlock } = require('@tvmjs/block')
 const { runBlock } = require('@tvmjs/vm')
 
-export function generateBlock (vmContext) {
+export function generateBlock (vmContext, number = 0) {
   return new Promise((resolve, reject) => {
     const block = createBlock({
       header: {
         timestamp: (new Date().getTime() / 1000 | 0),
-        number: 0,
+        number,
         coinbase: '0x0e9281e9c6a0808672eaba6bd1220e144c9bb07a',
         gasLimit: BigInt('8000000')
       }

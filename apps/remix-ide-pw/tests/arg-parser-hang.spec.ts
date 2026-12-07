@@ -8,13 +8,14 @@
  *  cleanly ("Error encoding arguments: ...") and the tab stays responsive.
  *  Self-contained; runs against a freshly-built app. */
 import { test, expect, Page } from '@playwright/test'
+import { createFile, gotoHome, saveCurrentFile, setEditorText } from './helpers'
 
 test.setTimeout(150_000)
 
 async function boot (page: Page) {
-  await page.goto('/')
-  for (const l of ['I Understand']) { const b = page.getByRole('button', { name: l }); if (await b.first().isVisible().catch(() => false)) await b.first().click().catch(() => {}) }
-  await page.locator('#icon-panel').waitFor({ timeout: 45_000 })
+  // The AI introduction is lazy-loaded and may steal focus from an empty
+  // filename if a one-shot visibility check runs before it mounts.
+  await gotoHome(page)
 }
 async function ensurePanel (page: Page, plugin: string, probe: string) {
   if (await page.locator(probe).first().isVisible().catch(() => false)) return
@@ -22,16 +23,9 @@ async function ensurePanel (page: Page, plugin: string, probe: string) {
   await page.locator(probe).first().waitFor({ timeout: 15_000 })
 }
 async function newFile (page: Page, name: string, content: string) {
-  await ensurePanel(page, 'filePanel', 'select[data-id="workspacesSelect"]')
-  await page.locator('[data-id="fileExplorerNewFilecreateNewFile"]').evaluate((el: HTMLElement) => el.click())
-  const ed = page.locator('div.remixui_items[contenteditable="true"]')
-  await ed.waitFor({ state: 'visible', timeout: 10_000 })
-  await page.evaluate((n) => { const el = document.querySelector('div.remixui_items[contenteditable="true"]') as HTMLElement; if (el) el.innerText = n }, name)
-  await ed.press('Enter')
-  await page.locator('#input').waitFor({ timeout: 15_000 })
-  await page.evaluate((c) => { (document.getElementById('input') as any).editor.session.setValue(c) }, content)
-  await page.waitForTimeout(500)
-  await page.keyboard.press('Control+S')
+  await createFile(page, name)
+  await setEditorText(page, content)
+  await saveCurrentFile(page, name, content)
 }
 const SIMPLE = ['// SPDX-License-Identifier: MIT', 'pragma solidity >=0.8.2 <0.9.0;',
   'contract Args { uint256 public n; string public s; constructor(uint256 _n, string memory _s){ n=_n; s=_s; } }'].join('\n')

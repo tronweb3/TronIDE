@@ -50,7 +50,7 @@ module.exports = {
 
   'Test Github Import - from master branch': function (browser: NightwatchBrowser) {
     browser
-      .setSolidityCompilerVersion('soljson-v0.8.0+commit.c7dfd78e.js') // open-zeppelin moved to pragma ^0.8.0 (master branch)
+      .setSolidityCompilerVersion('soljson-v0.8.20+commit.5f1834b.js') // Live OpenZeppelin master now requires ^0.8.20; official TRON build.
       .addFile('Untitled4.sol', sources[3]['Untitled4.sol'])
       .clickLaunchIcon('filePanel')
       .verifyContracts(['test7', 'ERC20'], { wait: 10000 })
@@ -66,9 +66,8 @@ module.exports = {
 
   'Test Github Import - no branch specified': function (browser: NightwatchBrowser) {
     browser
-      .setSolidityCompilerVersion('soljson-v0.8.0+commit.c7dfd78e.js') // open-zeppelin moved to pragma ^0.8.0 (master branch)
+      .setSolidityCompilerVersion('soljson-v0.8.20+commit.5f1834b.js') // Live OpenZeppelin master now requires ^0.8.20; official TRON build.
       .clickLaunchIcon('filePanel')
-      .click('li[data-id="treeViewLitreeViewItemREADME.txt"')
       .addFile('Untitled6.sol', sources[5]['Untitled6.sol'])
       .clickLaunchIcon('filePanel')
       .verifyContracts(['test10', 'ERC20'], { wait: 10000 })
@@ -77,7 +76,6 @@ module.exports = {
   'Test Github Import - raw URL': function (browser: NightwatchBrowser) {
     browser
       .clickLaunchIcon('filePanel')
-      .click('li[data-id="treeViewLitreeViewItemREADME.txt"')
       .addFile('Untitled7.sol', sources[6]['Untitled7.sol'])
       .clickLaunchIcon('filePanel')
       .verifyContracts(['test11', 'ERC20'], { wait: 10000 })
@@ -99,9 +97,8 @@ module.exports = {
 
   'Test NPM Import (with unpkg.com)': function (browser: NightwatchBrowser) {
     browser
-      .setSolidityCompilerVersion('soljson_v0.8.6+commit.0e36fba.js')
+      .setSolidityCompilerVersion('soljson-v0.8.6+commit.0e36fba0.js')
       .clickLaunchIcon('filePanel')
-      .click('li[data-id="treeViewLitreeViewItemREADME.txt"')
       .addFile('Untitled9.sol', sources[8]['Untitled9.sol'])
       .clickLaunchIcon('filePanel')
       .verifyContracts(['test13', 'ERC20'], { wait: 30000 })

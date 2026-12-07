@@ -1,0 +1,81 @@
+{
+  "at": "2026-10-30T17:27:30.761168+08:00",
+  "sources": [
+    {
+      "url": "https://raw.githubusercontent.com/OpenZeppelin/openzeppelin-contracts-upgradeable/v4.9.6/contracts/interfaces/draft-IERC1822Upgradeable.sol",
+      "sha256": "a94576fd98585c07b2a9725f7c89c910a3a1909a03f49ec2df465327c6a0ffc3"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/OpenZeppelin/openzeppelin-contracts-upgradeable/v4.9.6/contracts/proxy/beacon/IBeaconUpgradeable.sol",
+      "sha256": "e0ac7115916f0dce0a8e80769694736f3e674bdc5b2e5853964c82004b1e1cc5"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/OpenZeppelin/openzeppelin-contracts-upgradeable/v4.9.6/contracts/interfaces/IERC1967Upgradeable.sol",
+      "sha256": "167828e6f725b1d47d82bc912fd0f1c6ed0fb67a4e5e06a4d62e72b4a53e95cf"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/OpenZeppelin/openzeppelin-contracts-upgradeable/v4.9.6/contracts/utils/AddressUpgradeable.sol",
+      "sha256": "db92fc1b515decad3a783b1422190877d2d70b907c6e36fb0998d9465aee42db"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/OpenZeppelin/openzeppelin-contracts-upgradeable/v4.9.6/contracts/utils/StorageSlotUpgradeable.sol",
+      "sha256": "5b478023a1200e1364308ca06cdefec7cb7ab990a1cb904cbbdbaa7ba85076be"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/OpenZeppelin/openzeppelin-contracts-upgradeable/v4.9.6/contracts/proxy/utils/Initializable.sol",
+      "sha256": "a2c4e5c274a586f145d278293ae33198cd8f412ab7e6d26f2394c8949b32b24b"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/OpenZeppelin/openzeppelin-contracts-upgradeable/v4.9.6/contracts/proxy/ERC1967/ERC1967UpgradeUpgradeable.sol",
+      "sha256": "8e179cb7b9755bdeed75982a1ea0124626080d11ef4bd12fb514a18128a2f8af"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/OpenZeppelin/openzeppelin-contracts-upgradeable/v4.9.6/contracts/proxy/utils/UUPSUpgradeable.sol",
+      "sha256": "4a86f9f9535a77b73779dc7f673023f3f6f20fce973fea7eff58981ea28acbbf"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/OpenZeppelin/openzeppelin-contracts-upgradeable/v4.9.6/contracts/utils/ContextUpgradeable.sol",
+      "sha256": "2d3d7dc6e116cb8ebb8517208141cb3d0950b337a285f15f8476ec3df29d824e"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/OpenZeppelin/openzeppelin-contracts-upgradeable/v4.9.6/contracts/access/OwnableUpgradeable.sol",
+      "sha256": "2d9e57d2a4b0775334be2968019c1939377d45b69e8b724fe6bb80af47e28419"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/OpenZeppelin/openzeppelin-contracts/v5.0.2/contracts/interfaces/draft-IERC1822.sol",
+      "sha256": "7bfe4dbf903e34b1dc61da3e27c33d601dcc496dcaf989dc6d2af610e24a145f"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/OpenZeppelin/openzeppelin-contracts/v5.0.2/contracts/proxy/beacon/IBeacon.sol",
+      "sha256": "422eabc0e645e24c3a52898f6255b349323b013544a3ebdc4b2d3f7fc5bb7e9e"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/OpenZeppelin/openzeppelin-contracts/v5.0.2/contracts/utils/Address.sol",
+      "sha256": "b3710b1712637eb8c0df81912da3450da6ff67b0b3ed18146b033ed15b1aa3b9"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/OpenZeppelin/openzeppelin-contracts/v5.0.2/contracts/utils/StorageSlot.sol",
+      "sha256": "b4a5fb7ab93bfeda06509eafbd5f71fde0e0de84b6d9129553bd535a42166c15"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/OpenZeppelin/openzeppelin-contracts/v5.0.2/contracts/proxy/ERC1967/ERC1967Utils.sol",
+      "sha256": "8850e97f15234cf93d7d1828b6289aeda7fa7167b3550b2f2a9713c8e2cecc80"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/OpenZeppelin/openzeppelin-contracts-upgradeable/v5.0.2/contracts/proxy/utils/Initializable.sol",
+      "sha256": "a8b7eafa0fdc7cb5a644c8c61a8e4c51e031d5e1e6f268f72dbe18b768ead56e"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/OpenZeppelin/openzeppelin-contracts-upgradeable/v5.0.2/contracts/proxy/utils/UUPSUpgradeable.sol",
+      "sha256": "da01ed1f405af955a840cdbf698547faf0d607b49e338cdcad47ad615159d82f"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/OpenZeppelin/openzeppelin-contracts-upgradeable/v5.0.2/contracts/utils/ContextUpgradeable.sol",
+      "sha256": "a08e16324da33a9d666dc07a22ae58031c242a3869f6808e55b4b82fc70cb209"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/OpenZeppelin/openzeppelin-contracts-upgradeable/v5.0.2/contracts/access/OwnableUpgradeable.sol",
+      "sha256": "9247b9ad7939d23990dbdc9274917c3762ffb37e5137ef7bbfcc2e2fba1b8dd2"
+    }
+  ]
+}

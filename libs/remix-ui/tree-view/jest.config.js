@@ -27,5 +27,7 @@ module.exports = {
     ]
   },
   moduleFileExtensions: ['ts', 'tsx', 'js', 'jsx', 'html'],
-  coverageDirectory: '../../../coverage/libs/remix-ui/tree-view'
+  coverageDirectory: '../../../coverage/libs/remix-ui/tree-view',
+  // Preserve existing snapshots when upgrading Jest.
+  snapshotFormat: { escapeString: true, printBasicPrototype: true }
 }

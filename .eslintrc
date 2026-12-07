@@ -3,10 +3,9 @@
     "parser": "@typescript-eslint/parser",
     "parserOptions": {
       "ecmaVersion": 2018,
-      "sourceType": "module",
-      "project": "./tsconfig.json"
+      "sourceType": "module"
     },
-    "plugins": ["@typescript-eslint", "@nrwl/nx"],
+    "plugins": ["@typescript-eslint", "@nx"],
     "extends": "standard",
     "rules": {
       "no-tabs": "off",

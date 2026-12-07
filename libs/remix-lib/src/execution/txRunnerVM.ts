@@ -22,6 +22,7 @@ import { BN, bufferToHex } from 'ethereumjs-util'
 import { Buffer } from 'buffer'
 import * as tvmjsUtil from '@tvmjs/util'
 import { EventManager } from '../eventManager'
+import { markVMPreExecutionFailure } from './pre-execution-failure'
 import { LogsManager } from './logsManager'
 import { extractTrc10Balance, parseBigIntValue, parseSafeInteger, TX_FIELD_LABELS, validateTrc10Inputs } from './txIntegerUtils'
 
@@ -85,7 +86,7 @@ export class TxRunnerVM {
     try {
       this.runInVm(args.from, args.to, data, args.value, args.tokenId, args.tokenValue, args.gasLimit, args.useCall, args.timestamp, callback)
     } catch (e) {
-      callback(e, null)
+      callback(markVMPreExecutionFailure(e), null)
     }
   }
 
@@ -93,7 +94,7 @@ export class TxRunnerVM {
     const self = this
     const account = self.vmaccounts[from]
     if (!account) {
-      return callback('Invalid account selected')
+      return callback(markVMPreExecutionFailure('Invalid account selected'))
     }
 
     let normalizedTokenId
@@ -108,7 +109,7 @@ export class TxRunnerVM {
 
       const trc10ValidationError = validateTrc10Inputs(normalizedTokenId, normalizedTokenValue)
       if (trc10ValidationError) {
-        return callback(trc10ValidationError)
+        return callback(markVMPreExecutionFailure(trc10ValidationError))
       }
 
       gasLimit = '0x' + normalizedGasLimit.toString(16)
@@ -116,14 +117,15 @@ export class TxRunnerVM {
       tokenId = normalizedTokenId ? '0x' + normalizedTokenId.toString(16) : '0x0'
       tokenValue = normalizedTokenValue ? '0x' + normalizedTokenValue.toString(16) : '0x0'
     } catch (e) {
-      return callback(e.message || String(e))
+      return callback(markVMPreExecutionFailure(e))
     }
 
+    let executionStarted = false
     this.getVMObject().stateManager.getAccount(createAddressFromString(from)).then((res) => {
       if (normalizedTokenValue > 0) {
         const tokenBalance = extractTrc10Balance(res, normalizedTokenId)
         if (tokenBalance.lt(new BN(normalizedTokenValue))) {
-          return callback('No asset')
+          return callback(markVMPreExecutionFailure('No asset'))
         }
       }
 
@@ -152,6 +154,11 @@ export class TxRunnerVM {
         }).sign(account.privateKey)
       }
 
+      // Use the transaction library's actual upfront cost, not a second fee
+      // formula. This rejection precedes runBlock and cannot consume VM state.
+      const upfrontCost = tx.getUpfrontCost()
+      if (res.balance < upfrontCost) return callback(markVMPreExecutionFailure(new Error(`sender doesn't have enough funds to send tx. The upfront cost is: ${upfrontCost} and the sender's account (${from}) only has: ${res.balance}`)))
+
       const coinbases = ['0x0e9281e9c6a0808672eaba6bd1220e144c9bb07a', '0x8945a1288dc78a6d8952a92c77aee6730b414778', '0x94d76e24f818426ae84aa404140e8d5f60e10e7e']
 
       var block = createBlock({
@@ -165,6 +172,7 @@ export class TxRunnerVM {
         transactions: [tx]
       }, { common: this.commonContext })
 
+      executionStarted = true
       if (!useCall) {
         ++self.blockNumber
         this.runBlockInVm(this.getVMObject().vm, tx, block, callback)
@@ -172,7 +180,7 @@ export class TxRunnerVM {
         this.runCallInIsolatedVm(tx, block, callback)
       }
     }).catch((e) => {
-      callback(e)
+      callback(executionStarted ? e : markVMPreExecutionFailure(e))
     })
   }
 

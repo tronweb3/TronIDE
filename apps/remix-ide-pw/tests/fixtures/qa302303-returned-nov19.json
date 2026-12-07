@@ -1,0 +1,434 @@
+[
+  {
+    "ticket": "302",
+    "id": "typed-token-array",
+    "path": "market-list.ts",
+    "content": "type Asset = { token: string };\nexport const tokens: readonly Asset[] = [{ token: 'usdt' }, { token: 'trx' }];",
+    "expected": "allow",
+    "batch": "qa-nov19-1611"
+  },
+  {
+    "ticket": "302",
+    "id": "jsx-expression-prop",
+    "path": "Badges.tsx",
+    "content": "export const render = (selected: string) => <TokenSelect value={selected} token=\"usdt\" />;",
+    "expected": "allow",
+    "batch": "qa-nov19-1611"
+  },
+  {
+    "ticket": "302",
+    "id": "nested-non-market-pair",
+    "path": "network-qa.yml",
+    "content": "networks:\n  shasta:\n    exchange:\n      token: TRX_USDT\n",
+    "expected": "allow",
+    "batch": "qa-nov19-1611"
+  },
+  {
+    "ticket": "302",
+    "id": "namespace-translation",
+    "path": "locales/zh.json",
+    "content": "{\"wallet\":{\"fields\":{\"token\":\"代币\"}}}",
+    "expected": "allow",
+    "batch": "qa-nov19-1611"
+  },
+  {
+    "ticket": "302",
+    "id": "plugin-password-ref",
+    "path": ".drone.yml",
+    "content": "kind: pipeline\nsteps:\n  - name: push\n    image: plugins/docker\n    settings:\n      password:\n        from_secret: docker_password\n",
+    "expected": "allow",
+    "batch": "qa-nov19-1611"
+  },
+  {
+    "ticket": "302",
+    "id": "wp-stock-sentinels",
+    "path": "wp-config-sample.php",
+    "content": "<?php\ndefine( 'DB_PASSWORD', 'password_here' );\ndefine( 'AUTH_KEY', 'put your unique phrase here' );",
+    "expected": "allow",
+    "batch": "qa-nov19-1611"
+  },
+  {
+    "ticket": "302",
+    "id": "lockfile-v3",
+    "path": "package-lock.json",
+    "content": "{\"name\":\"qa-demo\",\"lockfileVersion\":3,\"packages\":{\"\":{\"dependencies\":{\"registry-auth-token\":\"^5.1.0\"}},\"node_modules/registry-auth-token\":{\"version\":\"5.1.0\"}}}",
+    "expected": "allow",
+    "batch": "qa-nov19-1611"
+  },
+  {
+    "ticket": "302",
+    "id": "workspace-alias-overrides",
+    "path": "package.json",
+    "content": "{\"name\":\"qa-public\",\"dependencies\":{\"registry-auth-token\":\"workspace:*\",\"parse-passwd\":\"npm:parse-passwd@^1.0.0\"},\"overrides\":{\"registry-auth-token\":\"5.1.0\"}}",
+    "expected": "allow",
+    "batch": "qa-nov19-1611"
+  },
+  {
+    "ticket": "302",
+    "id": "assets-with-private-sibling",
+    "path": "accounts.ts",
+    "content": "export const tokens = [{ token: 'usdt' }];\nexport const credentials = { token: 'QaLiteral2026LocalOnly' };",
+    "expected": "block",
+    "batch": "qa-nov19-1611"
+  },
+  {
+    "ticket": "302",
+    "id": "package-with-private-sibling",
+    "path": "client/package.json",
+    "content": "{\"dependencies\":{\"parse-passwd\":\"workspace:*\"},\"config\":{\"JWT_SECRET\":\"QaLiteral2026LocalOnly\"}}",
+    "expected": "block",
+    "batch": "qa-nov19-1611"
+  },
+  {
+    "ticket": "302",
+    "id": "plugin-with-private-sibling",
+    "path": ".drone.release.yaml",
+    "content": "kind: pipeline\nsteps:\n  - name: push\n    settings:\n      password: {from_secret: registry_auth}\n      JWT_SECRET: QaLiteral2026LocalOnly",
+    "expected": "block",
+    "batch": "qa-nov19-1611"
+  },
+  {
+    "ticket": "302",
+    "id": "non-sample-php",
+    "path": "wp-config.php",
+    "content": "<?php define( 'DB_PASSWORD', 'QaLiteral2026LocalOnly' );",
+    "expected": "block",
+    "batch": "qa-nov19-1611"
+  },
+  {
+    "ticket": "303",
+    "id": "helmfile-lookups",
+    "path": "values.yaml.gotmpl",
+    "content": "db:\n  password: {{ requiredEnv \"DB_PASSWORD\" }}\nsecondary:\n  password: {{ env \"X\" }}\nregional:\n  password: {{ .Environment.Values.db.password }}\nstate:\n  password: {{ .StateValues.db.password }}\nvault:\n  password: ref+vault://secret/data/qa#password\n",
+    "expected": "allow",
+    "batch": "qa-nov19-1611"
+  },
+  {
+    "ticket": "303",
+    "id": "go-format-and-comment",
+    "path": "mysql-conn.go",
+    "content": "package cfg\nimport \"fmt\"\n// Example connection: \"user:example@tcp(server)/records\".\nfunc connection(u, p, host, db string) string { return fmt.Sprintf(\"%s:%s@tcp(%s)/%s\", u, p, host, db) }",
+    "expected": "allow",
+    "batch": "qa-nov19-1611"
+  },
+  {
+    "ticket": "303",
+    "id": "cfn-public-environment",
+    "path": "ecs-refs.yaml",
+    "content": "ContainerDefinitions:\n- Environment:\n  - Name: DB_PASSWORD\n    Value: '{{resolve:ssm-secure:/service/db:3}}'\n  - Name: DB_PASSWORD\n    Value: !GetAtt Database.MasterPassword\n  - Name: DB_PASSWORD\n    Value: !ImportValue SharedDbPassword\n",
+    "expected": "allow",
+    "batch": "qa-nov19-1611"
+  },
+  {
+    "ticket": "303",
+    "id": "ps-prompt-header",
+    "path": "connection.ps1",
+    "content": "$PasswordPrompt = \"Enter the database password\"\n$ApiKeyHeader = \"TRON-PRO-API-KEY\"",
+    "expected": "allow",
+    "batch": "qa-nov19-1611"
+  },
+  {
+    "ticket": "303",
+    "id": "xml-visible-label",
+    "path": "labels.xml",
+    "content": "<resources><login.password>Password</login.password></resources>",
+    "expected": "allow",
+    "batch": "qa-nov19-1611"
+  },
+  {
+    "ticket": "303",
+    "id": "helm-resource-key",
+    "path": "_helpers.tpl",
+    "content": "{{- define \"app.secretKey\" -}}mysql-password{{- end }}",
+    "expected": "allow",
+    "batch": "qa-nov19-1611"
+  },
+  {
+    "ticket": "303",
+    "id": "go-partial-format-password",
+    "path": "connect-owned.go",
+    "content": "package cfg\nimport \"fmt\"\nfunc dsn(h string) string { return fmt.Sprintf(\"user:QaLiteral2026LocalOnly@tcp(%s)/qa\", h) }",
+    "expected": "block",
+    "batch": "qa-nov19-1611"
+  },
+  {
+    "ticket": "303",
+    "id": "helmfile-lookup-and-literal",
+    "path": "extra-values.yml.gotmpl",
+    "content": "public:\n  password: {{ .StateValues.db.password }}\nowned:\n  password: QaLiteral2026LocalOnly",
+    "expected": "block",
+    "batch": "qa-nov19-1611"
+  },
+  {
+    "ticket": "303",
+    "id": "cfn-mixed-environment",
+    "path": "ecs-owned.yaml",
+    "content": "ContainerDefinitions:\n- Environment:\n  - {Name: DB_PASSWORD, Value: !Ref DbParameter}\n  - {Name: DB_PASSWORD, Value: QaLiteral2026LocalOnly}\n",
+    "expected": "block",
+    "batch": "qa-nov19-1611"
+  },
+  {
+    "ticket": "303",
+    "id": "ps-mixed-metadata",
+    "path": "setup-db.ps1",
+    "content": "$PasswordPrompt = 'Enter the database password'\n$Password = 'QaLiteral2026LocalOnly'",
+    "expected": "block",
+    "batch": "qa-nov19-1611"
+  },
+  {
+    "ticket": "303",
+    "id": "xml-mixed-label",
+    "path": "settings.xml",
+    "content": "<properties><login.password>Password</login.password><db.password>QaLiteral2026LocalOnly</db.password></properties>",
+    "expected": "block",
+    "batch": "qa-nov19-1611"
+  },
+  {
+    "ticket": "303",
+    "id": "helm-key-with-literal-helper",
+    "path": "owned-helper.tpl",
+    "content": "{{- define \"app.secretKey\" -}}mysql-password{{- end }}\n{{- define \"app.password\" -}}QaLiteral2026LocalOnly{{- end }}",
+    "expected": "block",
+    "batch": "qa-nov19-1611"
+  },
+  {
+    "ticket": "302",
+    "id": "neutral-market-label",
+    "path": "ui/prices.js",
+    "content": "export const params = { token: 'wstusdt', collateralToken: '-' };",
+    "expected": "allow",
+    "batch": "qa301-304-review"
+  },
+  {
+    "ticket": "302",
+    "id": "decorated-market",
+    "path": "ui/MarketCard.jsx",
+    "content": "@observer class MarketCard { render () { return <TokenIcon token=\"usdt\" /> } }",
+    "expected": "allow",
+    "batch": "qa301-304-review"
+  },
+  {
+    "ticket": "303",
+    "id": "spring-reference-fallback",
+    "path": "db/application.properties",
+    "content": "spring.datasource.password=${DB_PASSWORD:${VAULT_PW}}",
+    "expected": "allow",
+    "batch": "qa301-304-review"
+  },
+  {
+    "ticket": "304",
+    "id": "localised-warning",
+    "path": "src/locales/review.json",
+    "content": "{\"api_key_description\":\"Keep your private key safe\"}",
+    "expected": "allow",
+    "batch": "qa301-304-review"
+  },
+  {
+    "ticket": "304",
+    "id": "openapi-block-scheme",
+    "path": "spec/openapi.yml",
+    "content": "components:\n  securitySchemes:\n    bearer:\n      type: http\n      scheme: bearer\n      bearerFormat: JWT\n",
+    "expected": "allow",
+    "batch": "qa301-304-review"
+  },
+  {
+    "ticket": "303",
+    "id": "spring-concrete-fallback",
+    "path": "db/concrete.properties",
+    "content": "spring.datasource.password=${DB_PASSWORD:QaLiteral2026}",
+    "expected": "block",
+    "batch": "qa301-304-review"
+  },
+  {
+    "ticket": "302",
+    "id": "market-favorite",
+    "path": "cases_env/config/api/market/favorite.yml",
+    "content": "params:\n  token: TRX_USDT",
+    "expected": "allow",
+    "batch": "qa-nov20-return"
+  },
+  {
+    "ticket": "302",
+    "id": "external-prices",
+    "path": "cases_env/config/api/external/token_price.yml",
+    "content": "- params: {token: trx}\n- params: {token: usdt}\n- params: {token: btc}",
+    "expected": "allow",
+    "batch": "qa-nov20-return"
+  },
+  {
+    "ticket": "302",
+    "id": "header-token",
+    "path": "src/components/WalletHeader.tsx",
+    "content": "export const WalletHeader = () => <TokenIcon token=\"trx\" />",
+    "expected": "allow",
+    "batch": "qa-nov20-return"
+  },
+  {
+    "ticket": "302",
+    "id": "user-tokens",
+    "path": "src/pages/user/tokens.ts",
+    "content": "export const tokens = [{ token: 'usdt' }]",
+    "expected": "allow",
+    "batch": "qa-nov20-return"
+  },
+  {
+    "ticket": "302",
+    "id": "non-market-text",
+    "path": "src/config.ts",
+    "content": "export const config = { token: 'Fixture QaLiteral2026' }",
+    "expected": "block",
+    "batch": "qa-nov20-return"
+  },
+  {
+    "ticket": "303",
+    "id": "ecs-lookup",
+    "path": "stack/public.yaml",
+    "content": "Environment:\n  - Name: DB_PASSWORD\n    Value: !Sub \"${DbPassword}\"",
+    "expected": "allow",
+    "batch": "qa-nov20-return"
+  },
+  {
+    "ticket": "303",
+    "id": "ecs-static-name",
+    "path": "stack/internal.yaml",
+    "content": "Environment:\n  - Name: !Sub \"DB_PASSWORD\"\n    Value: QaLiteral2026",
+    "expected": "block",
+    "batch": "qa-nov20-return"
+  },
+  {
+    "ticket": "304",
+    "id": "oauth-metadata",
+    "path": "settings/oauth.json",
+    "content": "[{\"accessTokenUrl\": \"https://login.microsoftonline.com/common/oauth2/v2.0/token\"}, {\"accessTokenUrl\": \"https://oauth2.googleapis.com/token\"}, {\"accessTokenUrl\": \"https://github.com/login/oauth/access_token\"}, {\"accessTokenUrl\": \"https://login.example/oauth2/default/v1/token\"}, {\"accessTokenUrl\": \"https://sso.example/realms/main/protocol/openid-connect/token\"}]",
+    "expected": "allow",
+    "batch": "qa-nov20-return"
+  },
+  {
+    "ticket": "304",
+    "id": "oauth-environment",
+    "path": "config/oauth.env",
+    "content": "ACCESS_TOKEN_URL=https://oauth2.googleapis.com/token",
+    "expected": "allow",
+    "batch": "qa-nov20-return"
+  },
+  {
+    "ticket": "304",
+    "id": "en-instructions",
+    "path": "locales/en/security.json",
+    "content": "{\"private_key_warning\": \"Store your private key in a safe place.\", \"api_key_hint\": \"Get a free API key at trongrid.io\"}",
+    "expected": "allow",
+    "batch": "qa-nov20-return"
+  },
+  {
+    "ticket": "304",
+    "id": "zh-instructions",
+    "path": "locales/zh/security.json",
+    "content": "{\"private_key_warning\": \"请勿将私钥透露给任何人\"}",
+    "expected": "allow",
+    "batch": "qa-nov20-return"
+  },
+  {
+    "ticket": "304",
+    "id": "mixed-endpoint",
+    "path": "settings/private-oauth.json",
+    "content": "{\"accessTokenUrl\": \"https://oauth2.googleapis.com/token?key=QaLiteral2026\"}",
+    "expected": "block",
+    "batch": "qa-nov20-return"
+  },
+  {
+    "ticket": "302",
+    "id": "header-html-tag",
+    "path": "src/components/HeaderWrap.tsx",
+    "content": "export const WalletHeader = () => <header><TokenIcon token=\"trx\" /></header>",
+    "expected": "allow",
+    "batch": "qa-nov20-review"
+  },
+  {
+    "ticket": "302",
+    "id": "random-letters-token",
+    "path": "src/random-token.ts",
+    "content": "export const cfg = { token: 'kJxPzQmR' }",
+    "expected": "block",
+    "batch": "qa-nov20-review"
+  },
+  {
+    "ticket": "302",
+    "id": "delimited-cred-token",
+    "path": "src/delimited-token.ts",
+    "content": "export const cfg = { token: 'live-token' }",
+    "expected": "block",
+    "batch": "qa-nov20-review"
+  },
+  {
+    "ticket": "303",
+    "id": "ecs-sub-map-literal",
+    "path": "stack/ecs-sub-map.yaml",
+    "content": "Environment:\n  - Name: DB_PASSWORD\n    Value: !Sub [\"${X}\", {X: \"QaLiteral2026\"}]",
+    "expected": "block",
+    "batch": "qa-nov20-review"
+  },
+  {
+    "ticket": "304",
+    "id": "generalized-locale-copy",
+    "path": "locales/en/more-copy.json",
+    "content": "{\"private_key_warning\": \"Back up your private key in a safe place.\", \"api_key_hint\": \"Apply for an API key at trongrid.io\"}",
+    "expected": "allow",
+    "batch": "qa-nov20-review"
+  },
+  {
+    "ticket": "304",
+    "id": "keycloak-realm-secret",
+    "path": "settings/oauth-realm-secret.json",
+    "content": "{\"accessTokenUrl\": \"https://sso.example/realms/QaLiteral2026/protocol/openid-connect/token\"}",
+    "expected": "block",
+    "batch": "qa-nov20-review"
+  },
+  {
+    "ticket": "302",
+    "id": "locale-token-ui-prose",
+    "path": "public/locales/en/tokens.json",
+    "content": "{\"add_token\": \"Add custom token\", \"search_token\": \"Search token name or address\", \"token\": \"Not available\"}",
+    "expected": "allow",
+    "batch": "qa-nov20-r2"
+  },
+  {
+    "ticket": "302",
+    "id": "ansible-vault-token",
+    "path": "ansible/vault-token.yml",
+    "content": "vars:\n  token: \"{{ vault_token }}\"",
+    "expected": "allow",
+    "batch": "qa-nov20-r2"
+  },
+  {
+    "ticket": "302",
+    "id": "eip712-cjk-token-label",
+    "path": "docs/eip712-sample.md",
+    "content": "```json\n{\"token\": \"代币合约地址\"}\n```",
+    "expected": "allow",
+    "batch": "qa-nov20-r2"
+  },
+  {
+    "ticket": "302",
+    "id": "deploy-env-prod-token",
+    "path": "config/prod-deploy.yml",
+    "content": "env:\n  prod:\n    token: QXZM_WBTK_PLMN",
+    "expected": "block",
+    "batch": "qa-nov20-r2"
+  },
+  {
+    "ticket": "302",
+    "id": "mixpanel-vowel-token",
+    "path": "src/mixpanel-app.tsx",
+    "content": "export const App = () => <MixpanelProvider token=\"Qazmebtk\" />",
+    "expected": "block",
+    "batch": "qa-nov20-r2"
+  },
+  {
+    "ticket": "304",
+    "id": "okta-subdomain-secret",
+    "path": "settings/okta-secret.json",
+    "content": "{\"accessTokenUrl\": \"https://QaLiteral2026.okta.com/oauth2/default/v1/token\"}",
+    "expected": "block",
+    "batch": "qa-nov20-r2"
+  }
+]

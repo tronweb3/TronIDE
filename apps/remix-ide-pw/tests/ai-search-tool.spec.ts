@@ -1,8 +1,8 @@
 import { test, expect, Page } from '@playwright/test'
-import { dismissWelcomeModal } from './helpers'
+import { dismissWelcomeModal, toolResultSummary } from './helpers'
 
 // search_workspace: content search across the current workspace through the
-// Search panel's pure engine (filePanel.aiSearchWorkspace) — read-only, no
+// Search panel's engine/Worker (filePanel.aiSearchWorkspace) — read-only, no
 // confirm modal. The Anthropic gateway is mocked with a fixed tool_use
 // sequence, so the whole pipeline is deterministic: no compile, no network
 // beyond the dev server, and the default workspace's template contracts are
@@ -17,11 +17,13 @@ async function openHome (page: Page) {
   await page.locator('[data-id="landingWorkspaceStatus"]').waitFor({ timeout: 30_000 })
 }
 async function setKeyAndGateway (page: Page) {
-  await page.locator('[data-id="aiApiKeyInput"]').fill('sk-gw-shortkey-123')
   await page.locator('[data-id="aiBaseUrlInput"]').fill(GW)
+  await page.locator('[data-id="aiApiKeyInput"]').fill('sk-gw-shortkey-123')
 }
 async function ask (page: Page, q: string) {
   await page.locator('.textarea-wrapper textarea').fill(q)
+  // History restoration can still block submission after the input is visible.
+  await expect(page.locator('[data-id="aiSendButton"]')).toBeEnabled()
   await page.locator('.textarea-wrapper textarea').press('Enter')
 }
 
@@ -38,7 +40,7 @@ function mockToolSequence (page: Page, tools: Array<{ name: string, input: any }
       if (Array.isArray(sent.tools)) cap.toolNames = sent.tools.map((t: any) => t.name)
       const msg = [...(sent.messages || [])].reverse().find((m: any) => Array.isArray(m.content) && m.content.some((c: any) => c.type === 'tool_result'))
       const block = msg && msg.content.find((c: any) => c.type === 'tool_result')
-      if (block) cap.results.push(String(block.content))
+      if (block) cap.results.push(toolResultSummary(block.content))
     } catch (e) { /* first turn */ }
     const common = { id: 'm' + calls, type: 'message', role: 'assistant', model: 'claude-opus-4-8', stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } }
     const tool = tools[calls]
@@ -54,7 +56,7 @@ function mockToolSequence (page: Page, tools: Array<{ name: string, input: any }
 }
 
 test.describe('AI search_workspace tool', () => {
-  // TC-AI-TOOL-029: one conversation, three searches against the default
+  // TC-AI-TOOL-029: one conversation, four searches against the default
   // workspace templates — a hit (grouped path + line + preview), a clean
   // no-match, and a case-flipped query that MUST miss when match_case is set
   // (pins that the flag actually reaches the engine).
@@ -65,7 +67,8 @@ test.describe('AI search_workspace tool', () => {
     const cap = await mockToolSequence(page, [
       { name: 'search_workspace', input: { query: 'function retrieve', include: '**/*.sol' } },
       { name: 'search_workspace', input: { query: 'zzz_no_such_string_31415' } },
-      { name: 'search_workspace', input: { query: 'FUNCTION RETRIEVE', match_case: true } }
+      { name: 'search_workspace', input: { query: 'FUNCTION RETRIEVE', match_case: true } },
+      { name: 'search_workspace', input: { query: '^\\s+function retrieve', is_regex: true, include: '**/*.sol' } }
     ], 'SEARCH-DONE')
 
     await openHome(page)
@@ -87,6 +90,11 @@ test.describe('AI search_workspace tool', () => {
     // 3: match_case reached the engine — the case-flipped query misses, while
     // the same query without the flag would have matched case-insensitively
     expect(cap.results[2]).toMatch(/^No matches/)
+
+    // Regex searches use the shared isolated Worker and retain the tool result
+    // shape instead of accidentally running on the AI/UI thread.
+    expect(cap.results[3]).toMatch(/contracts\/1_Storage\.sol/)
+    expect(cap.results[3]).toMatch(/\n {2}\d+: .*function retrieve/)
 
     expect(pageErrors).toEqual([])
   })

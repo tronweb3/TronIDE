@@ -20,7 +20,7 @@
 import { EventEmitter } from 'events'
 import { HostPlugin } from '@remixproject/engine-web'
 const csjs = require('csjs-inject')
-const yo = require('yo-yo')
+const { html: yo, i18nText } = require('../../../../../libs/remix-ui/i18n/dom')
 
 const css = csjs`
   .plugins        {
@@ -54,7 +54,7 @@ export class AbstractPanel extends HostPlugin {
     this.active = undefined
 
     // View where the plugin HTMLElement leaves
-    this.view = yo`<div id="plugins" class="${css.plugins}"></div>`
+    this.view = yo`<div id="${profile.name}-plugins" class="${css.plugins}" data-id="${profile.name}Plugins"></div>`
   }
 
   /**
@@ -73,7 +73,7 @@ export class AbstractPanel extends HostPlugin {
     const loading = isIframe ? yo`
       <div class="d-flex justify-content-center align-items-center">
         <div class="spinner-border" role="status">
-          <span class="sr-only">Loading...</span>
+          <span class="sr-only">${i18nText('Loading...')}</span>
         </div>
       </div>  
     ` : ''

@@ -1,0 +1,6 @@
+node_modules/
+.cache/
+output/
+local-data/
+zk/artifacts/compiled.json
+!**/package-lock.json

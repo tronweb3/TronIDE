@@ -17,6 +17,7 @@
  * limitations under the License.
  */
 
+import { I18nText, I18nElement } from '../../../../i18n/react'
 import React, { useState, useEffect, useRef } from 'react'  //eslint-disable-line
 import './tx-browser.css'
 
@@ -70,7 +71,7 @@ export const TxBrowser = ({ requestDebug, updateTxNumberFlag, unloadRequested, t
     <div className='container px-0'>
       <div className='txContainer'>
         <div className='py-1 d-flex justify-content-center w-100 input-group'>
-          <input
+          <I18nElement as="input" i18nAttrs={['aria-label', 'placeholder']} aria-label="Transaction hash"
             ref={inputValue}
             value={state.txNumber}
             className='form-control m-0 txinput'
@@ -78,13 +79,14 @@ export const TxBrowser = ({ requestDebug, updateTxNumberFlag, unloadRequested, t
             type='text'
             onChange={({ target: { value } }) => txInputChanged(value)}
             onInput={txInputOnInput}
-            placeholder={'Transaction hash, should start with 0x'}
+            placeholder={'Transaction hash (0x prefix optional)'}
             data-id='debuggerTransactionInput'
             disabled={debugging}
           />
         </div>
         <div className='d-flex justify-content-center w-100 btn-group py-1'>
-          <button
+          <I18nElement as="button" i18nAttrs={['title']}
+            type="button"
             className='btn btn-primary btn-sm txbutton'
             id='load'
             title={debugging ? 'Stop debugging' : 'Start debugging'}
@@ -92,8 +94,7 @@ export const TxBrowser = ({ requestDebug, updateTxNumberFlag, unloadRequested, t
             data-id='debuggerTransactionStartButton'
             disabled={!state.txNumber }
           >
-            { debugging ? 'Stop' : 'Start' } debugging
-          </button>
+            <I18nText message={debugging ? 'Stop debugging' : 'Start debugging'} /></I18nElement>
         </div>
       </div>
       <span id='error' />

@@ -1,0 +1,160 @@
+{
+  "kind": "tronide-groth16-teaching-package",
+  "schemaVersion": 1,
+  "version": "research-v2.4.0",
+  "educationalOnly": true,
+  "onChainWorkflow": "not-enabled",
+  "provingSystem": "Groth16",
+  "curve": "bn128/alt-bn128",
+  "compiler": "Circom 2.2.3 (rebuild prerequisite)",
+  "solidityCompiler": "0.8.37",
+  "optimizerRuns": 200,
+  "evmVersion": "istanbul",
+  "localVm": "@tvmjs/vm 1.0.0, hardfork=tron",
+  "verifiedChecks": 13,
+  "notVerified": [
+    "Nile / Mainnet / real FullNode deployment and billing",
+    "Production trusted setup or security audit",
+    "Identity binding, replay prevention or authorization"
+  ],
+  "files": [
+    {
+      "path": "LICENSE",
+      "bytes": 35130,
+      "sha256": "d95c74a62d14f13ebfbc8c1783c315e2ed2389e80048b264bdeddb8114dee945",
+      "encoding": "utf8"
+    },
+    {
+      "path": "README.md",
+      "bytes": 4006,
+      "sha256": "c8cae37b83832695350323c5f5319ee2388147ceed627f81837a3e2de93e0cb2",
+      "encoding": "utf8"
+    },
+    {
+      "path": "THIRD_PARTY_NOTICES.md",
+      "bytes": 1348,
+      "sha256": "377c660c4b0f182a4fadf0f314dd021dae277974f9d5919e0143db22ebbb550d",
+      "encoding": "utf8"
+    },
+    {
+      "path": "package-lock.json",
+      "bytes": 67860,
+      "sha256": "efd75792ce18896991219856d00689f2284d1fad0e36d241cc5273d7260a63c8",
+      "encoding": "utf8"
+    },
+    {
+      "path": "package.json",
+      "bytes": 766,
+      "sha256": "335806913b6cd1b1af380a0b8888ef3e45676c192f4f1799adce3ed8ff970581",
+      "encoding": "utf8"
+    },
+    {
+      "path": "artifacts/test-results.json",
+      "bytes": 1648,
+      "sha256": "6e445406eeb32367c51442aeb5c1d0c150961437bf5fb2abb0a81c1ba595e1c0",
+      "encoding": "utf8"
+    },
+    {
+      "path": "circuits/secret.circom",
+      "bytes": 602,
+      "sha256": "193518c580e4c27443a8440428926da676094de57efe0ea0102128dbbc2a5ada",
+      "encoding": "utf8"
+    },
+    {
+      "path": "contracts/Groth16Verifier.sol",
+      "bytes": 6985,
+      "sha256": "3be8f8fbc44dfe1e46e672af5c6f8a2ff8f1faf76d030a3a17fb45eee5d9c7d5",
+      "encoding": "utf8"
+    },
+    {
+      "path": "contracts/SecretProofDemo.sol",
+      "bytes": 868,
+      "sha256": "8c60e8ccd77bc03fa7aeba88b895ee76f441719abbb8d0f25534e3cd3a9943e7",
+      "encoding": "utf8"
+    },
+    {
+      "path": "fixtures/DEMO_ONLY_private_input.json",
+      "bytes": 123,
+      "sha256": "b566d74afee74cd92dfa44f8e18242bae36633a7d5adf8f6f04ed8e7af1f7314",
+      "encoding": "utf8"
+    },
+    {
+      "path": "fixtures/TRONIDE-invalid-call.txt",
+      "bytes": 432,
+      "sha256": "c3dacaf7380ee13531c5d7bc56f48b8fea925a02cc4c9ea8dd8acb5b81aec30c",
+      "encoding": "utf8"
+    },
+    {
+      "path": "fixtures/TRONIDE-valid-call.txt",
+      "bytes": 562,
+      "sha256": "59392042666459a96851de0814c1c8d017edb999f1115e3656813e39dcff7b9b",
+      "encoding": "utf8"
+    },
+    {
+      "path": "fixtures/invalid-solidity-args.json",
+      "bytes": 603,
+      "sha256": "7d3513ea719497ae4c52f07e1dee0e05421f5dca3dc03d53d9e7dbc884e2f34b",
+      "encoding": "utf8"
+    },
+    {
+      "path": "fixtures/valid-solidity-args.json",
+      "bytes": 733,
+      "sha256": "c02e1c298bf7a9046c3299c24865850d31a555a969db937c7e4db12873e9f010",
+      "encoding": "utf8"
+    },
+    {
+      "path": "public/circuit.wasm",
+      "bytes": 1636271,
+      "sha256": "1f2f87821de616028797b54d3aba5ad7787230eb8ed97ae3263e418013f533dc",
+      "encoding": "binary"
+    },
+    {
+      "path": "public/circuit.zkey",
+      "bytes": 331445,
+      "sha256": "4a46eff61e263305e08e3d6f5293fda65ff1c98f9ba7c2384d07c79dee7627b9",
+      "encoding": "binary"
+    },
+    {
+      "path": "public/demo-config.json",
+      "bytes": 259,
+      "sha256": "ef0e937f5a50842530c97fc7cc907503f2a4f15e4fbe60ee02391c8025bef413",
+      "encoding": "utf8"
+    },
+    {
+      "path": "public/invalid-proof.json",
+      "bytes": 1031,
+      "sha256": "be13c9dbf1fc3bbc21cbff7b4ad3dafdd74af2357ccf9183bff8da25bd050386",
+      "encoding": "utf8"
+    },
+    {
+      "path": "public/valid-proof.json",
+      "bytes": 1031,
+      "sha256": "19e2152b20e09a24029e2de2ab8ec575ca96ea037c25ed48863b10ee3f8c7629",
+      "encoding": "utf8"
+    },
+    {
+      "path": "public/verification_key.json",
+      "bytes": 2929,
+      "sha256": "4dba293ac5987b7b3e33d591fd53e8e4d5522c83181f2c22afd714489ebebf30",
+      "encoding": "utf8"
+    },
+    {
+      "path": "scripts/compile.mjs",
+      "bytes": 1034,
+      "sha256": "ea26cd3a68b0ba6880dc1934b23bbc8c80eaebba2c3b69498eeb616b8f1ce719",
+      "encoding": "utf8"
+    },
+    {
+      "path": "scripts/setup.mjs",
+      "bytes": 4937,
+      "sha256": "7afaea0869a231f64568ab0f6f6ac5f94a15dbb005f914bd639c05463c2c21be",
+      "encoding": "utf8"
+    },
+    {
+      "path": "tests/verify.mjs",
+      "bytes": 5882,
+      "sha256": "62ff9651618d5af7cbe2dff1721ae5797b81553025a88a3b6707ac8bd6a4af75",
+      "encoding": "utf8"
+    }
+  ]
+}

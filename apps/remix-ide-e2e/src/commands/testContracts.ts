@@ -21,9 +21,9 @@ import { NightwatchBrowser, NightwatchContractContent } from 'nightwatch'
 import EventEmitter from 'events'
 
 class TestContracts extends EventEmitter {
-  command (this: NightwatchBrowser, fileName: string, contractCode: NightwatchContractContent, compiledContractNames: string[]): NightwatchBrowser {
+  command (this: NightwatchBrowser, fileName: string, contractCode: NightwatchContractContent, compiledContractNames: string[], compilerVersion?: string): NightwatchBrowser {
     this.api.perform((done) => {
-      testContracts(this.api, fileName, contractCode, compiledContractNames, () => {
+      testContracts(this.api, fileName, contractCode, compiledContractNames, compilerVersion, () => {
         done()
         this.emit('complete')
       })
@@ -32,15 +32,20 @@ class TestContracts extends EventEmitter {
   }
 }
 
-function testContracts (browser: NightwatchBrowser, fileName: string, contractCode: NightwatchContractContent, compiledContractNames: string[], callback: VoidFunction) {
+function testContracts (browser: NightwatchBrowser, fileName: string, contractCode: NightwatchContractContent, compiledContractNames: string[], compilerVersion: string | undefined, callback: VoidFunction) {
   browser
     .clickLaunchIcon('solidity')
     .addFile(fileName, contractCode)
     .pause(1000)
-    .verifyContracts(compiledContractNames)
-    .perform(() => {
-      callback()
-    })
+
+  if (compilerVersion) {
+    browser.setSolidityCompilerVersion(compilerVersion)
+      .assert.valueEquals('#compileTabView #versionSelector', compilerVersion)
+      .waitForElementPresent(`remix-tabs remix-tab.active[id$="/${fileName}"]`, 60000)
+  }
+
+  browser.verifyContracts(compiledContractNames)
+    .perform(() => callback())
 }
 
 module.exports = TestContracts

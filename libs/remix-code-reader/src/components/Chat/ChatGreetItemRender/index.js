@@ -14,53 +14,55 @@
  * limitations under the License.
  */
 
-import React, { Component } from "react";
-import "./index.css";
-import IconComponent from "../../common/IconComponent";
+import { I18nText, I18nElement } from '../../../../../remix-ui/i18n/react'
+import React, { Component } from 'react'
+import './index.css'
+import IconComponent from '../../common/IconComponent'
 
 class ChatGreetItemRender extends Component {
-  constructor(props){
+  constructor (props) {
     super(props)
-    this.state={
-      carouselKey:'carouselKey',
+    this.state = {
+      carouselKey: 'carouselKey'
     }
-    this.t=null;
-  }
-  componentDidMount(){
-    window.addEventListener('resize',this.windowResize) 
+    this.t = null
   }
 
-  componentWillUnmount(){
-    window.removeEventListener('resize',this.windowResize) 
+  componentDidMount () {
+    window.addEventListener('resize', this.windowResize)
   }
 
-  windowResize=()=>{
-    if(this.t) clearTimeout(this.t);
-    this.t=setTimeout(()=>{
+  componentWillUnmount () {
+    window.removeEventListener('resize', this.windowResize)
+  }
+
+  windowResize = () => {
+    if (this.t) clearTimeout(this.t)
+    this.t = setTimeout(() => {
       this.setState({
-        carouselKey:'carouselKey'+Date.now()
+        carouselKey: 'carouselKey' + Date.now()
       })
-    },100)
+    }, 100)
   }
 
-  render() {
+  render () {
     return (
       <div className="other-dialogue-item chat-greet-item">
-        <div className={`avatar flex-center`}>
+        <div className={'avatar flex-center'}>
           {/* <IconComponent className="tron-icon" icon="#icon-AI" /> */}
-          <img src="assets/img/aiAssistant.png"/>
+          <img src="assets/img/aiAssistant.png" alt="" aria-hidden="true"/>
         </div>
         <div className="dialogue-wrapper">
           <div className="dialogue">
             <div>
-              <span className="hi-there">Hi, there.</span>
-              <span className="greet" role="img" aria-label="Greet">👋</span>
+              <span className="hi-there"><I18nText message={'Hi, there.'} /></span>
+              <I18nElement as={'span'} i18nAttrs={['aria-label']} className="greet" role="img" aria-label="Greet">👋</I18nElement>
             </div>
-            <div className="view"> I can help you solve contract issues.</div>
+            <div className="view"> <I18nText message={'I can help you solve contract issues.'} /></div>
           </div>
         </div>
       </div>
-    );
+    )
   }
 }
 

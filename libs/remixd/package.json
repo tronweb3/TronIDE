@@ -1,22 +1,20 @@
 {
-  "name": "@remix-project/remixd",
-  "version": "0.5.0",
-  "description": "remix server: allow accessing file system from remix.ethereum.org and start a dev environment (see help section)",
+  "name": "@tronide/remixd",
+  "version": "2.4.0",
+  "description": "TronIDE authenticated localhost workspace helper",
   "main": "src/index.js",
   "types": "./src/index.d.ts",
   "bin": {
-    "remixd": "./bin/remixd.js"
+    "tronide-remixd": "./src/bin/remixd.js",
+    "remixd": "./src/bin/remixd.js"
   },
   "scripts": {
     "test": "echo \"Error: no test specified\"",
     "start": "./bin/remixd.js",
     "npip": "npip",
-    "lint": "eslint ./src ./bin --ext .ts",
+    "lint": "eslint ./src --ext .ts",
     "build": "tsc -p ./ && chmod +x ./bin/remixd.js",
     "dev": "nodemon"
-  },
-  "publishConfig": {
-    "access": "public"
   },
   "repository": {
     "type": "git",
@@ -44,9 +42,10 @@
     "commander": "^2.20.3",
     "fs-extra": "^3.0.1",
     "isbinaryfile": "^3.0.2",
-    "ws": "^7.3.0",
+    "ws": "^8.23.0",
     "latest-version": "^9.0.0",
-    "semver": "^6.3.0"
+    "semver": "^6.3.0",
+    "tslib": "2.8.1"
   },
   "python": {
     "execPath": "python3",
@@ -59,11 +58,11 @@
     "@types/fs-extra": "^9.0.1",
     "@types/node": "^14.0.5",
     "@types/ws": "^7.2.4",
-    "@typescript-eslint/eslint-plugin": "^3.2.0",
-    "@typescript-eslint/parser": "^3.2.0",
-    "eslint": "6.8.0",
+    "@typescript-eslint/eslint-plugin": "5.62.0",
+    "@typescript-eslint/parser": "5.62.0",
+    "eslint": "8.57.1",
     "eslint-config-standard": "14.1.1",
-    "eslint-plugin-import": "2.20.2",
+    "eslint-plugin-import": "2.26.0",
     "eslint-plugin-node": "11.1.0",
     "eslint-plugin-promise": "4.2.1",
     "eslint-plugin-standard": "4.0.1",
@@ -72,5 +71,6 @@
     "typescript": "^3.9.10"
   },
   "typings": "index.d.ts",
-  "gitHead": "ba6b2b226349d035146bd6deb120fef3d499ed16"
+  "gitHead": "ba6b2b226349d035146bd6deb120fef3d499ed16",
+  "private": true
 }

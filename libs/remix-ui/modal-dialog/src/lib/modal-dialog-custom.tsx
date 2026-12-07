@@ -17,6 +17,7 @@
  * limitations under the License.
  */
 
+import { I18nText } from '../../../i18n/react'
 import React from 'react' // eslint-disable-line
 
 import './modal-dialog-custom.css'
@@ -27,7 +28,7 @@ export interface ModalDialogCustomProps {}
 export const ModalDialogCustom = (props: ModalDialogCustomProps) => {
   return (
     <div>
-      <h1>Welcome to modal-dialog-custom!</h1>
+      <h1><I18nText message={'Welcome to modal-dialog-custom!'} /></h1>
     </div>
   )
 }

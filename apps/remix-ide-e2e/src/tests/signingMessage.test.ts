@@ -19,6 +19,7 @@
 
 'use strict'
 import { NightwatchBrowser } from 'nightwatch'
+import { TronWeb } from 'tronweb'
 import init from '../helpers/init'
 
 module.exports = {
@@ -34,6 +35,7 @@ module.exports = {
     let hash, signature
     browser
       .clickLaunchIcon('udapp')
+      .assert.valueEquals('#selectExEnvOptions', 'vm-tron')
       .selectAccount('0xCA35b7d915458EF540aDe6068dFe2F44E8fa733c') // this account will be used for this test suite
       .signMessage('test message', (h, s) => {
         hash = h
@@ -51,7 +53,7 @@ module.exports = {
       .pause(5000)
       .selectContract('ECVerify')
       .createContract('')
-      .clickInstance(0)
+      .clickInstance(1)
       .perform((done) => {
         browser.getAddressAtPosition(0, (address) => {
           // skip 'instance' part of e.g. 'instance0x692a70d2e424a56d2c6c27aa97d1a86395877b3a'
@@ -62,7 +64,7 @@ module.exports = {
             .pause(5000)
             .verifyCallReturnValue(
               address,
-              ['0:address: 0xCA35b7d915458EF540aDe6068dFe2F44E8fa733c'])
+              [`0:address: ${TronWeb.address.fromHex('0xCA35b7d915458EF540aDe6068dFe2F44E8fa733c')}`])
             .perform(() => {
               done()
             })

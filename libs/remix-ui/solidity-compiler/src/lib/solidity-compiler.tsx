@@ -17,8 +17,9 @@
  * limitations under the License.
  */
 
+import { I18nText } from '../../../i18n/react'
 import React, { useEffect, useState } from 'react' // eslint-disable-line
-import { SolidityCompilerProps } from './types'
+import { SolidityCompilerProps, CompilerContainerProps } from './types'
 import { CompilerContainer } from './compiler-container' // eslint-disable-line
 import { ContractSelection } from './contract-selection' // eslint-disable-line
 import { Toaster } from '@remix-ui/toaster' // eslint-disable-line
@@ -35,7 +36,7 @@ export const SolidityCompiler = (props: SolidityCompilerProps) => {
     loading: false,
     compileTabLogic: null,
     compiler: null,
-    toasterMsg: '',
+    toasterMsg: '' as Parameters<CompilerContainerProps['tooltip']>[0],
     modal: {
       hide: true,
       title: '',
@@ -49,7 +50,7 @@ export const SolidityCompiler = (props: SolidityCompilerProps) => {
   })
   const [currentVersion, setCurrentVersion] = useState('')
 
-  const toast = (message: string) => {
+  const toast = (message: Parameters<CompilerContainerProps['tooltip']>[0]) => {
     setState(prevState => {
       return { ...prevState, toasterMsg: message }
     })
@@ -86,10 +87,7 @@ export const SolidityCompiler = (props: SolidityCompilerProps) => {
 
   const panicMessage = (message: string) => (
     <div>
-      <i className="fas fa-exclamation-circle remixui_panicError" aria-hidden="true"></i>
-      The compiler returned with the following internal error: <br /> <b>{message}.<br />
-      The compiler might be in a non-sane state, please be careful and do not use further compilation data to deploy to mainnet.
-      It is heavily recommended to use another browser not affected by this issue (Firefox is known to not be affected).</b><br />
+      <i className="fas fa-exclamation-circle remixui_panicError" aria-hidden="true"></i><I18nText message={'The compiler returned with the following internal error:'} /> <br /> <b>{message}.<br /><I18nText message={'The compiler might be in a non-sane state, please be careful and do not use further compilation data to deploy to mainnet. It is heavily recommended to use another browser not affected by this issue (Firefox is known to not be affected).'} /></b><br />
     </div>
   )
 
@@ -102,7 +100,7 @@ export const SolidityCompiler = (props: SolidityCompilerProps) => {
   return (
     <>
       <div className="compileTabContent">
-        <CompilerContainer editor={editor} config={config} queryParams={queryParams} compileTabLogic={compileTabLogic} tooltip={toast} modal={modal} compiledFileName={currentFile} setHardHatCompilation={setHardHatCompilation.bind(plugin)} updateCurrentVersion={updateCurrentVersion} isHardHatProject={isHardHatProject} configurationSettings={configurationSettings} />
+        <CompilerContainer editor={editor} config={config} queryParams={queryParams} compileTabLogic={compileTabLogic} tooltip={toast} modal={modal} compiledFileName={currentFile} setHardHatCompilation={setHardHatCompilation.bind(plugin)} updateCurrentVersion={updateCurrentVersion} isHardHatProject={isHardHatProject} configurationSettings={configurationSettings} onHideWarningsChange={() => setState(previous => ({ ...previous }))} />
         <ContractSelection contractMap={contractMap} fileProvider={fileProvider} fileManager={fileManager} contractsDetails={contractsDetails} modal={modal} />
         <div className="remixui_errorBlobs p-4" data-id="compiledErrors">
           <span data-id={`compilationFinishedWith_${currentVersion}`}></span>
@@ -118,9 +116,9 @@ export const SolidityCompiler = (props: SolidityCompilerProps) => {
           }) }
         </div>
       </div>
-      <Toaster message={state.toasterMsg} />
+      <Toaster message={state.toasterMsg} onClose={() => toast('')} />
       <ModalDialog
-        id='workspacesModalDialog'
+        id='solidityCompilerModalDialog'
         title={ state.modal.title }
         message={ state.modal.message }
         hide={ state.modal.hide }

@@ -17,6 +17,7 @@
  * limitations under the License.
  */
 
+import { I18nElement, I18nText } from '../../../../i18n/react'
 import React, { useState, useEffect, useReducer } from 'react' // eslint-disable-line
 import { TreeView, TreeViewItem } from '@remix-ui/tree-view' // eslint-disable-line
 import { DropdownPanelProps, ExtractData, ExtractFunc } from '../../types' // eslint-disable-line
@@ -66,7 +67,7 @@ export const DropdownPanel = (props: DropdownPanelProps) => {
     } else value = <span className="m-0 label_value">{data.self}</span>
     return (
       <div className="d-flex mr-1 flex-row label_item">
-        <label className="small font-weight-bold mb-0 pr-1 label_key">{key}:</label>
+        <label className="small font-weight-bold mb-0 pr-1 label_key">{dropdownName === 'Step details' ? <I18nText message={String(key)} /> : key}:</label>
         <label className="m-0 label_value">{value}</label>
       </div>
     )
@@ -104,11 +105,7 @@ export const DropdownPanel = (props: DropdownPanelProps) => {
 
   useEffect(() => {
     update(calldata)
-  }, [calldataObj.calldata])
-
-  useEffect(() => {
-    message(dropdownMessage)
-  }, [dropdownMessage])
+  }, [calldataObj.calldata, dropdownMessage])
 
   useEffect(() => {
     if (loading && !state.updating) setLoading()
@@ -129,20 +126,6 @@ export const DropdownPanel = (props: DropdownPanelProps) => {
     } else {
       state.expandPath = state.expandPath.filter(path => !path.startsWith(keyPath))
     }
-  }
-
-  const message = (message) => {
-    if (message === state.message.innerText) return
-    setState(prevState => {
-      return {
-        ...prevState,
-        message: {
-          innerText: message,
-          display: message ? 'block' : ''
-        },
-        updating: false
-      }
-    })
   }
 
   const setLoading = () => {
@@ -178,11 +161,11 @@ export const DropdownPanel = (props: DropdownPanelProps) => {
         },
         copiableContent: JSON.stringify(calldata, null, '\t'),
         message: {
-          innerText: isEmpty ? 'No data available' : '',
-          display: isEmpty ? 'block' : 'none'
+          innerText: dropdownMessage || (isEmpty ? 'No data available' : ''),
+          display: dropdownMessage || isEmpty ? 'block' : 'none'
         },
         updating: false,
-        toggleDropdown: !isEmpty,
+        toggleDropdown: prevState.data === calldata ? prevState.toggleDropdown : !isEmpty,
         data: calldata
       }
     })
@@ -201,7 +184,7 @@ export const DropdownPanel = (props: DropdownPanelProps) => {
         <TreeViewItem id={`treeViewItem${key}`} key={keyPath} label={formatSelfFunc ? formatSelfFunc(key, data) : formatSelfDefault(key, data)} onClick={() => handleExpand(keyPath)} expand={state.expandPath.includes(keyPath)}>
           <TreeView id={`treeView${key}`} key={keyPath}>
             {children}
-            {data.hasNext && <TreeViewItem id={'treeViewLoadMore'} data-id={'treeViewLoadMore'} className="cursor_pointer" label="Load more" onClick={() => { triggerEvent(loadMoreEvent, [data.cursor]) }} />}
+            {data.hasNext && <I18nElement as={TreeViewItem} i18nAttrs={['label']} id={'treeViewLoadMore'} data-id={'treeViewLoadMore'} className="cursor_pointer" label="Load more" onClick={() => { triggerEvent(loadMoreEvent, [data.cursor]) }} />}
           </TreeView>
         </TreeViewItem>
       )
@@ -215,11 +198,13 @@ export const DropdownPanel = (props: DropdownPanelProps) => {
   return (
     <div className="border rounded px-1 mt-1 bg-light">
       <div className="py-0 px-1 title" style={headStyle}>
-        <div className={state.toggleDropdown ? 'icon fas fa-caret-down' : 'icon fas fa-caret-right'} onClick={handleToggle}></div>
-        <div className="name" data-id={`dropdownPanel${uniquePanelName}`} onClick={handleToggle}>{dropdownName}</div><span className="nameDetail" onClick={handleToggle}>{header}</span>
-        <CopyToClipboard content={state.copiableContent} data-id={`dropdownPanelCopyToClipboard${uniquePanelName}`} />
+        <button type="button" className="debugger-panel-toggle" data-id={`dropdownPanel${uniquePanelName}`} onClick={handleToggle} aria-expanded={state.toggleDropdown} aria-controls={`debugger-panel-${uniquePanelName}`}>
+          <span aria-hidden="true" className={state.toggleDropdown ? 'icon fas fa-caret-down' : 'icon fas fa-caret-right'}></span>
+          <span className="name"><I18nText message={dropdownName} /></span><span className="nameDetail">{header && <I18nText message={header} />}</span>
+        </button>
+        <CopyToClipboard tip={`Copy ${dropdownName}`} content={state.copiableContent} data-id={`dropdownPanelCopyToClipboard${uniquePanelName}`} />
       </div>
-      <div className='dropdownpanel' style={{ display: state.toggleDropdown ? 'block' : 'none' }}>
+      <div id={`debugger-panel-${uniquePanelName}`} className='dropdownpanel' style={{ display: state.toggleDropdown ? 'block' : 'none' }}>
         <i className="refresh fas fa-sync" style={{ display: state.updating ? 'inline-block' : 'none' }} aria-hidden="true"></i>
         <div className='dropdowncontent' style={{ display: state.dropdownContent.display, ...bodyStyle }}>
           {
@@ -232,7 +217,7 @@ export const DropdownPanel = (props: DropdownPanelProps) => {
           }
         </div>
         <div className='dropdownrawcontent' hidden={true}>{state.copiableContent}</div>
-        <div className='message' style={{ display: state.message.display }}>{state.message.innerText}</div>
+        <div className='message' style={{ display: state.message.display }}><I18nText message={state.message.innerText} /></div>
       </div>
     </div>
   )

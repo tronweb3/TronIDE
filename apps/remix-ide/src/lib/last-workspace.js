@@ -39,11 +39,18 @@ function set (workspace) {
   try { window.localStorage.setItem(KEY, workspace) } catch (e) { /* storage may be unavailable */ }
 }
 
-function get () {
+function get (targetWindow = window) {
   let session = null
-  try { session = window.sessionStorage.getItem(KEY) } catch (e) { /* storage may be unavailable */ }
+  try { session = targetWindow.sessionStorage.getItem(KEY) } catch (e) { /* storage may be unavailable */ }
   if (session) return session
-  try { return window.localStorage.getItem(KEY) } catch (e) { return null }
+  try { return targetWindow.localStorage.getItem(KEY) } catch (e) { return null }
+}
+
+// A completed link import should survive reload in THIS tab without changing
+// the cross-session workspace preference. Never stamp an incomplete import.
+function setForTab (workspace) {
+  if (suspended || !workspace) return
+  try { window.sessionStorage.setItem(KEY, workspace) } catch (e) {}
 }
 
 async function suspendWhile (fn) {
@@ -51,4 +58,4 @@ async function suspendWhile (fn) {
   try { return await fn() } finally { suspended = false }
 }
 
-module.exports = { set, get, suspendWhile, KEY, TRANSIENT }
+module.exports = { set, setForTab, get, suspendWhile, KEY, TRANSIENT }

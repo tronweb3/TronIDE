@@ -21,14 +21,11 @@
 module.exports = {
   name: 'remixd',
   preset: '../../jest.config.js',
-  globals: {
-    'ts-jest': {
-      tsConfig: '<rootDir>/tsconfig.spec.json'
-    }
-  },
   transform: {
-    '^.+\\.[tj]sx?$': 'ts-jest'
+    '^.+\\.[tj]sx?$': ['ts-jest', { tsconfig: '<rootDir>/tsconfig.spec.json' }]
   },
   moduleFileExtensions: ['ts', 'tsx', 'js', 'jsx', 'html'],
-  coverageDirectory: '../../coverage/libs/remixd'
+  coverageDirectory: '../../coverage/libs/remixd',
+  // Preserve existing snapshots when upgrading Jest.
+  snapshotFormat: { escapeString: true, printBasicPrototype: true }
 };

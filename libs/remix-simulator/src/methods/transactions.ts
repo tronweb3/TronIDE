@@ -114,11 +114,17 @@ export class Transactions {
     // from might be lowercased address (web3)
     if (payload.params && payload.params.length > 0 && payload.params[0].from) {
       payload.params[0].from = toChecksumAddress(payload.params[0].from)
+      this.vmContext.trackAddress(payload.params[0].from)
+    }
+    if (payload.params && payload.params.length > 0 && payload.params[0].to) {
+      this.vmContext.trackAddress(payload.params[0].to)
     }
     processTx(this.txRunnerInstance, payload, false, (error, result) => {
       if (!error && result) {
         this.vmContext.addBlock(result.block)
         const hash = toHex(result.tx.hash())
+        const contractAddress = result.result?.receipt?.contractAddress || result.result?.receipt?.contract_address || result.result?.createdAddress || result.result?.tx?.createdAddress
+        if (contractAddress) this.vmContext.trackAddress(contractAddress)
         this.vmContext.trackTx(hash, result.block)
         this.vmContext.trackExecResult(hash, result.result.execResult)
         return cb(null, result.transactionHash)
@@ -146,18 +152,24 @@ export class Transactions {
         return cb(new Error('transaction block not found: ' + (receipt.transactionHash || receipt.hash || payload.params[0])))
       }
 
-      const safeGas = receipt.gas || receipt.gasLimit || '0x2dc6c0'
+      // The VM provider records actual consumption after execution. `gas` and
+      // `gasLimit` are budgets, not consumption (including on reverted calls).
+      const gasUsed = receipt.gasUsed
       const r: Record <string, unknown> = {
         transactionHash: receipt.transactionHash || receipt.hash,
         transactionIndex: '0x00',
         blockHash: toHex(txBlock.hash()),
         blockNumber: toHex(txBlock.header.number),
-        gasUsed: Web3.utils.toHex(safeGas),
-        cumulativeGasUsed: Web3.utils.toHex(safeGas),
+        ...(gasUsed != null ? {
+          gasUsed: Web3.utils.toHex(gasUsed),
+          // This simulator creates one transaction per block.
+          cumulativeGasUsed: Web3.utils.toHex(gasUsed)
+        } : {}),
         contractAddress: receipt.contractAddress,
         logs: receipt.logs,
         status: receipt.status,
-        to: receipt.to
+        to: receipt.to,
+        from: receipt.from
       }
 
       if (r.blockNumber === '0x') {
@@ -184,9 +196,11 @@ export class Transactions {
     // from might be lowercased address (web3)
     if (payload.params && payload.params.length > 0 && payload.params[0].from) {
       payload.params[0].from = toChecksumAddress(payload.params[0].from)
+      this.vmContext.trackAddress(payload.params[0].from)
     }
     if (payload.params && payload.params.length > 0 && payload.params[0].to) {
       payload.params[0].to = toChecksumAddress(payload.params[0].to)
+      this.vmContext.trackAddress(payload.params[0].to)
     }
 
     payload.params[0].value = undefined

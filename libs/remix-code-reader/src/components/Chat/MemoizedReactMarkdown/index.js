@@ -24,4 +24,4 @@ const MemoizedReactMarkdown = memo(
     prevProps.className === nextProps.className
 )
 
-export default MemoizedReactMarkdown;
+export default MemoizedReactMarkdown

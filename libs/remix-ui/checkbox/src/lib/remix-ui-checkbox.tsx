@@ -44,22 +44,22 @@ export const RemixUiCheckbox = ({
   checked,
   onChange,
   itemName,
-  categoryId,
   visibility,
   display = 'flex'
 }: RemixUiCheckboxProps) => {
   return (
-    <div className="listenOnNetwork_2A0YE0 custom-control custom-checkbox" style={{ display: display, alignItems: 'center', visibility: visibility } as CSSProperties } onClick={onClick}>
+    <div className="listenOnNetwork_2A0YE0 custom-control custom-checkbox" style={{ display: display, alignItems: 'center', visibility: visibility } as CSSProperties }>
       <input
         id={id}
         type={inputType}
         onChange={onChange}
+        onClick={onClick}
         style={{ verticalAlign: 'bottom' }}
         name={name}
         className="custom-control-input"
         checked={checked}
       />
-      <label className="form-check-label custom-control-label" id={`heading${categoryId}`} style={{ paddingTop: '0.15rem' }}>
+      <label htmlFor={id} className="form-check-label custom-control-label" style={{ paddingTop: '0.15rem' }}>
         {name ? <div className="font-weight-bold">{itemName}</div> : ''}
         {label}
       </label>

@@ -17,7 +17,7 @@ Useful links:
 
 - `Solidity documentation <https://solidity.readthedocs.io>`__
 
-- `Remix alpha <http://remix-alpha.ethereum.org>`__ - The version where we test new Remix release (not stable!).
+- The former Remix alpha site is no longer maintained; use the stable online version above.
 
 - `Remix on Medium <https://medium.com/remix-ide>`__
 

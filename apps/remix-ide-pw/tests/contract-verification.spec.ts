@@ -2,7 +2,7 @@ import { test, expect, Page } from '@playwright/test'
 import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
-import { dismissWelcomeModal } from './helpers'
+import { dismissWelcomeModal, useBuiltinCompiler } from './helpers'
 
 const flatTmp = path.join(os.tmpdir(), 'tronide-pw-flat')
 
@@ -14,9 +14,43 @@ async function activateAndOpen (page: Page, plugin: string, activateId: string) 
     await page.waitForTimeout(800)
   }
   await icon.click()
+  // Verification/flatten coverage must not depend on the legacy TVM CDN.
+  // Compiler download/fallback behavior has its own dedicated specs.
+  if (plugin === 'solidity') await useBuiltinCompiler(page)
 }
 
 test.describe('Contract Verification MVP plugin tests', () => {
+  test('CV-LAYOUT-1 @gate: history stays readable in the side panel and reopening starts at the top', async ({ page }) => {
+    await page.addInitScript(() => {
+      window.localStorage.setItem('tronide.contractVerification.history', JSON.stringify([
+        {
+          network: 'Nile',
+          contractAddress: 'TJX4fiwXdm5q8cryFYm4njVoCXaTLQFT18',
+          contractName: 'VeryLongContractNameThatMustNotPushTheTimestampOutsideThePanel',
+          compilerVersion: '0.8.20',
+          generatedAt: '2026-09-02T04:05:06.000Z'
+        }
+      ]))
+    })
+    await page.goto('/')
+    await dismissWelcomeModal(page)
+    await page.locator('[data-id="landingWorkspaceStatus"]').waitFor({ timeout: 30_000 })
+    await activateAndOpen(page, 'contractVerification', 'contractVerification')
+
+    const plugin = page.locator('[data-id="contractVerificationPlugin"]')
+    const history = page.locator('[data-id="contractVerificationPackageHistory"]')
+    await expect(history).toContainText('VeryLongContractNameThatMustNotPushTheTimestampOutsideThePanel')
+    await history.locator('summary').click()
+    await expect(history.locator('time')).toHaveText('2026-09-02 04:05:06 UTC')
+    expect(await history.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
+
+    await plugin.evaluate((element) => { element.scrollTop = element.scrollHeight })
+    expect(await plugin.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
+    await page.locator('#icon-panel div[plugin="filePanel"]').click()
+    await page.locator('#icon-panel div[plugin="contractVerification"]').click()
+    await expect.poll(() => plugin.evaluate((element) => element.scrollTop)).toBe(0)
+  })
+
   test('CV-COMPILE-1 compiles the current Solidity file and enables the contract picker', async ({ page }) => {
     await page.goto('/')
     await dismissWelcomeModal(page)
@@ -39,20 +73,33 @@ test.describe('Contract Verification MVP plugin tests', () => {
     await expect(page.locator('button[data-id="contractVerificationCompileCurrent"]')).toBeEnabled()
 
     const compileButton = page.locator('button[data-id="contractVerificationCompileCurrent"]')
+    const watchBusyState = async () => page.evaluate(() => {
+      const w = window as any
+      w.qaVerificationObserver?.disconnect()
+      w.qaVerificationBusyObserved = false
+      const record = () => {
+        const ids = ['contractVerificationCompileCurrent', 'contractVerificationContractSelect', 'contractVerificationFlatten']
+        if (ids.every(id => (document.querySelector(`[data-id="${id}"]`) as HTMLButtonElement | HTMLSelectElement)?.disabled)) w.qaVerificationBusyObserved = true
+      }
+      w.qaVerificationObserver = new MutationObserver(record)
+      w.qaVerificationObserver.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['disabled'] })
+    })
+    // A cached Storage compile may finish between separate browser assertions.
+    // Observe the real disabled transition instead of requiring it to stay busy.
+    await watchBusyState()
     await compileButton.click()
-    await expect(compileButton).toBeDisabled()
-    await expect(page.locator('button[data-id="contractVerificationFlatten"]')).toBeDisabled()
+    await expect.poll(() => page.evaluate(() => (window as any).qaVerificationBusyObserved)).toBe(true)
     await expect(contractSelect).toBeEnabled({ timeout: 30_000 })
     await expect(contractSelect.locator('option:checked')).toContainText('Storage')
     await expect(page.locator('[data-id="contractVerificationStatusResult"]')).toContainText('ready to flatten')
 
     // A recompile must invalidate the old artifact at the start of compiler
     // preparation, not only after the Solidity plugin eventually responds.
+    await watchBusyState()
     await compileButton.click()
-    await expect(compileButton).toBeDisabled()
-    await expect(contractSelect).toBeDisabled()
-    await expect(page.locator('button[data-id="contractVerificationFlatten"]')).toBeDisabled()
+    await expect.poll(() => page.evaluate(() => (window as any).qaVerificationBusyObserved)).toBe(true)
     await expect(contractSelect).toBeEnabled({ timeout: 30_000 })
+    await page.evaluate(() => (window as any).qaVerificationObserver.disconnect())
 
     // A failed recompile must not resurrect the previous successful __last
     // artifact and let users export source/settings for the wrong build.
@@ -98,35 +145,22 @@ test.describe('Contract Verification MVP plugin tests', () => {
     await expect(page.locator('[data-id="contractVerificationStatusResult"]')).toContainText('only interfaces or abstract contracts', { timeout: 30_000 })
     await expect(contractSelect).toBeDisabled()
     await expect(contractSelect).toContainText('No deployable contract found')
-    await expect(page.locator('[data-id="contractVerificationCompileHint"]')).toContainText('only interfaces or abstract contracts')
+    await expect(page.locator('[data-id="contractVerificationCompileHint"]')).toContainText(/only interfaces or abstract contracts/i)
     await expect(page.locator('button[data-id="contractVerificationDownloadFlatten"]')).toBeDisabled()
     await expect(page.locator('button[data-id="contractVerificationGeneratePackage"]')).toBeDisabled()
   })
 
-  test('compile contract, check Nile status, show settings reference and save history', async ({ page }) => {
+  test('compile contract, compare Nile runtime bytecode, show evidence package and save history', async ({ page }) => {
     await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
-    // Mock Nile API to make the test fully independent of network and rate-limiting.
-    // Return a genuine (unverified) contract record: it carries contract-identifying
-    // fields (verify_status / date_created), unlike the bare account skeleton that
-    // TronScan echoes for a non-contract address.
-    await page.route('**/nileapi.tronscan.org/api/contract*', async (route) => {
+    // Mock the official FullNode JSON-RPC endpoint to make the test independent
+    // of network and rate limits. An empty runtime exercises the not-deployed
+    // branch while package generation remains fully local.
+    await page.route('**/nile.trongrid.io/jsonrpc', async (route) => {
+      const request = JSON.parse(route.request().postData() || '{}')
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify({
-          status: 'SUCCESS',
-          data: [
-            {
-              address: 'TJX4fiwXdm5q8cryFYm4njVoCXaTLQFT18',
-              balance: '0',
-              balanceInUsd: '0',
-              trxCount: '1',
-              verify_status: 0,
-              date_created: 1700000000000,
-              creator: 'TCrDi83pUoK17GbwxN1SckM3YNXzahWvoN'
-            }
-          ]
-        })
+        body: JSON.stringify({ jsonrpc: '2.0', id: request.id, result: '0x' })
       })
     })
 
@@ -175,25 +209,27 @@ test.describe('Contract Verification MVP plugin tests', () => {
 
     // Step 5: Select network nile
     const networkSelect = page.locator('select[data-id="contractVerificationNetworkSelect"]')
+    await expect(networkSelect).toHaveValue('')
+    await expect(page.locator('button[data-id="contractVerificationCheckStatus"]')).toBeDisabled()
     await networkSelect.selectOption({ value: 'nile' })
-    await expect(page.locator('[data-id="contractVerificationOpenTronScan"]')).toHaveAttribute('href', 'https://nile.tronscan.org/#/contracts/verify')
+    await expect(page.locator('[data-id="contractVerificationNodeEndpoint"]')).toContainText('https://nile.trongrid.io/jsonrpc')
 
     // Step 6: Input contract address
     const addressInput = page.locator('input[data-id="contractVerificationAddressInput"]')
     await addressInput.fill('TJX4fiwXdm5q8cryFYm4njVoCXaTLQFT18')
 
-    // Step 7: Click check status button and verify response status message
+    // Step 7: Click the local bytecode check and verify the not-deployed result
     const checkStatusBtn = page.locator('button[data-id="contractVerificationCheckStatus"]')
     await checkStatusBtn.click()
 
     const statusResult = page.locator('*[data-id="contractVerificationStatusResult"]')
-    await expect(statusResult).toContainText('TronScan found the contract, but source verification is not detected yet.', { timeout: 10_000 })
+    await expect(statusResult).toContainText('No contract runtime bytecode was found', { timeout: 10_000 })
 
     // Step 8: Click generate package button and verify package generated successfully
     const generatePackageBtn = page.locator('button[data-id="contractVerificationGeneratePackage"]')
     await generatePackageBtn.click()
 
-    await expect(statusResult).toContainText('Verification settings reference shown below.', { timeout: 10_000 })
+    await expect(statusResult).toContainText('Verification package shown below', { timeout: 10_000 })
 
     // Generation is visible immediately and stays in memory until the browser
     // tab is refreshed; it is not silently written to the workspace.
@@ -201,7 +237,7 @@ test.describe('Contract Verification MVP plugin tests', () => {
     await expect(metadataPreview).toBeVisible()
     const metadataText = page.locator('textarea[data-id="contractVerificationMetadataText"]')
     expect(await metadataText.inputValue()).toContain('"contractName": "Trc10"')
-    expect(await metadataText.inputValue()).toContain('Reference metadata only')
+    expect(await metadataText.inputValue()).toContain('local-runtime-bytecode-match')
     await expect(metadataPreview).toContainText('Nile')
     await expect(metadataPreview).toContainText('Trc10')
 
@@ -209,14 +245,14 @@ test.describe('Contract Verification MVP plugin tests', () => {
     const copiedSettings = JSON.parse(await page.evaluate(() => navigator.clipboard.readText()))
     expect(copiedSettings.network).toBe('Nile')
     expect(copiedSettings.contractAddress).toBe('TJX4fiwXdm5q8cryFYm4njVoCXaTLQFT18')
-    await expect(statusResult).toContainText('settings JSON copied')
+    await expect(statusResult).toContainText('Verification package JSON copied')
 
     // Download must create a real browser file—not just a detached in-memory
     // anchor—and the exported values must match the visible inputs.
     const settingsDownloadPromise = page.waitForEvent('download')
     await page.locator('button[data-id="contractVerificationDownloadPackage"]').click()
     const settingsDownload = await settingsDownloadPromise
-    expect(settingsDownload.suggestedFilename()).toBe('tronide-verification-settings-reference.json')
+    expect(settingsDownload.suggestedFilename()).toBe('tronide-verification-package.json')
     const settingsPath = await settingsDownload.path()
     expect(settingsPath).not.toBeNull()
     const exportedSettings = JSON.parse(fs.readFileSync(settingsPath!, 'utf8'))
@@ -240,6 +276,10 @@ test.describe('Contract Verification MVP plugin tests', () => {
     await expect(historyView).toBeVisible()
     await expect(historyView).toContainText('Trc10')
     await expect(historyView).toContainText('Nile')
+    await historyView.locator('summary').click()
+    const historyTime = historyView.locator('time').first()
+    await expect(historyTime).toContainText(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC/)
+    expect(await historyView.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
 
     // Cached JSON and status must never survive an address/network change.
     await addressInput.fill('TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t')
@@ -250,7 +290,7 @@ test.describe('Contract Verification MVP plugin tests', () => {
     await networkSelect.selectOption({ value: 'mainnet' })
     await expect(metadataPreview).toHaveCount(0)
     await expect(statusResult).toContainText('Network changed')
-    await expect(page.locator('[data-id="contractVerificationOpenTronScan"]')).toHaveAttribute('href', 'https://tronscan.org/#/contracts/verify')
+    await expect(page.locator('[data-id="contractVerificationNodeEndpoint"]')).toContainText('https://api.trongrid.io/jsonrpc')
   })
 
   test('TC-FLAT-001: flatten a single-file contract — one SPDX/pragma, no imports, saved to flattened/', async ({ page }) => {
@@ -282,8 +322,8 @@ test.describe('Contract Verification MVP plugin tests', () => {
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(text)
     await expect(page.locator('[data-id="contractVerificationStatusResult"]')).toContainText('copied to clipboard')
 
-    // TronScan accepts a Solidity file, not the metadata JSON. The primary
-    // download therefore emits the exact flattened source as a .sol file.
+    // The download emits the exact flattened source as a .sol file so the
+    // source can be reviewed or compiled independently of the evidence JSON.
     const downloadPromise = page.waitForEvent('download')
     await page.locator('button[data-id="contractVerificationDownloadFlatten"]').click()
     const download = await downloadPromise
@@ -291,7 +331,7 @@ test.describe('Contract Verification MVP plugin tests', () => {
     const downloadedPath = await download.path()
     expect(downloadedPath).not.toBeNull()
     expect(fs.readFileSync(downloadedPath!, 'utf8')).toBe(text)
-    await expect(page.locator('*[data-id="contractVerificationStatusResult"]')).toContainText('Upload this .sol', { timeout: 10_000 })
+    await expect(page.locator('*[data-id="contractVerificationStatusResult"]')).toContainText('Flattened Solidity file downloaded', { timeout: 10_000 })
 
     // Save writes flattened/Storage_flat.sol and opens it.
     await page.locator('button[data-id="contractVerificationSaveFlatten"]').click()
@@ -342,6 +382,7 @@ test.describe('Contract Verification MVP plugin tests', () => {
     expect(await flat.inputValue()).toContain('contract ZMain')
     await expect(page.locator('[data-id="contractVerificationFlattenPreview"]')).toContainText('ZSecond_flat.sol')
 
+    await page.locator('select[data-id="contractVerificationNetworkSelect"]').selectOption('nile')
     await page.locator('input[data-id="contractVerificationAddressInput"]').fill('TJX4fiwXdm5q8cryFYm4njVoCXaTLQFT18')
     await page.locator('button[data-id="contractVerificationGeneratePackage"]').click()
     const historyData = await page.evaluate(() => window.localStorage.getItem('tronide.contractVerification.history'))
@@ -426,181 +467,106 @@ test.describe('Contract Verification MVP plugin tests', () => {
     await expect(page.locator('#compileTabView')).not.toContainText(/not found|ParserError/i)
   })
 
-  // CV-VERIFY-1 (P3): "Check status" must validate the address and must not
-  // report a contract as "found" when TronScan has no contract record for it.
-  // Regression: any non-empty TronScan response (incl. the bare account skeleton
-  // returned for a non-contract address) was wrongly shown as "found", and
-  // garbage like "abc" was queried at all.
-  test('CV-VERIFY-1 rejects invalid addresses and reports not-found instead of found', async ({ page }) => {
-    let contractApiCalls = 0
-    let malformedResponse = false
-    // For a valid-format address that is not a deployed contract, TronScan still
-    // echoes a one-element data array with only the bare account skeleton.
-    await page.route('**/nileapi.tronscan.org/api/contract*', async (route) => {
-      contractApiCalls++
-      if (malformedResponse) {
-        await route.fulfill({ status: 200, contentType: 'text/html', body: '<html>proxy error</html>' })
-        return
-      }
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          status: 'SUCCESS',
-          data: [
-            {
-              address: 'TJX4fiwXdm5q8cryFYm4njVoCXaTLQFT18',
-              balance: '',
-              balanceInUsd: '0',
-              trxCount: '0',
-              creator: ''
-            }
-          ]
-        })
-      })
+  // CV-VERIFY-1 (P3): "Verify locally" validates the address, requires a
+  // compiled deployable artifact, and treats an empty eth_getCode result as
+  // not deployed rather than as a successful match.
+  test('CV-VERIFY-1 rejects invalid addresses and reports not-deployed cleanly', async ({ page }) => {
+    let fullNodeCalls = 0
+    await page.route('**/nile.trongrid.io/jsonrpc', async (route) => {
+      fullNodeCalls++
+      const request = JSON.parse(route.request().postData() || '{}')
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ jsonrpc: '2.0', id: request.id, result: '0x' }) })
     })
 
     await page.goto('/')
     await dismissWelcomeModal(page)
     await page.locator('[data-id="landingWorkspaceStatus"]').waitFor({ timeout: 30_000 })
-
-    // Activate + open the Contract Verification plugin
-    const cvIcon = page.locator('#icon-panel div[plugin="contractVerification"]')
-    if (await cvIcon.count() === 0) {
-      await page.locator('#icon-panel div[plugin="pluginManager"]').click()
-      await page.locator('[data-id="pluginManagerComponentActivateButtoncontractVerification"]').click()
-      await page.waitForTimeout(1000)
-    }
-    await cvIcon.click()
-
-    const networkSelect = page.locator('select[data-id="contractVerificationNetworkSelect"]')
-    await networkSelect.selectOption({ value: 'nile' })
+    const storage = page.locator('[data-id="treeViewLitreeViewItemcontracts/1_Storage.sol"]')
+    if (!await storage.isVisible()) await page.locator('[data-id="treeViewLitreeViewItemcontracts"]').click()
+    await storage.click()
+    await activateAndOpen(page, 'solidity', 'solidity')
+    await activateAndOpen(page, 'contractVerification', 'contractVerification')
+    await page.locator('button[data-id="contractVerificationCompileCurrent"]').click()
+    await expect(page.locator('select[data-id="contractVerificationContractSelect"]')).toBeEnabled({ timeout: 30_000 })
+    await page.locator('select[data-id="contractVerificationNetworkSelect"]').selectOption({ value: 'nile' })
 
     const addressInput = page.locator('input[data-id="contractVerificationAddressInput"]')
     const checkStatusBtn = page.locator('button[data-id="contractVerificationCheckStatus"]')
     const statusResult = page.locator('*[data-id="contractVerificationStatusResult"]')
-
-    // Case 1: garbage address -> rejected on format, no network call, not "found".
     await addressInput.fill('abc')
-    await checkStatusBtn.click()
-    await expect(statusResult).toContainText('Invalid TRON address', { timeout: 10_000 })
-    await expect(statusResult).not.toContainText('TronScan found the contract')
-    expect(contractApiCalls).toBe(0)
+    await expect(addressInput).toHaveAttribute('aria-invalid', 'true')
+    await expect(checkStatusBtn).toBeDisabled()
+    expect(fullNodeCalls).toBe(0)
 
-    // Case 2: valid-format address but TronScan has no contract there -> not found.
     await addressInput.fill('TJX4fiwXdm5q8cryFYm4njVoCXaTLQFT18')
+    await expect(checkStatusBtn).toBeEnabled()
     await checkStatusBtn.click()
-    await expect(statusResult).toContainText('no contract at this address', { timeout: 10_000 })
-    await expect(statusResult).not.toContainText('TronScan found the contract')
-    expect(contractApiCalls).toBeGreaterThan(0)
-
-    // A reachable HTTP endpoint with an unreadable body is not evidence that
-    // the contract is absent; report an API/readability failure instead.
-    malformedResponse = true
-    await checkStatusBtn.click()
-    await expect(statusResult).toContainText('Unable to query TronScan', { timeout: 10_000 })
-    await expect(statusResult).not.toContainText('no contract at this address')
+    await expect(statusResult).toContainText('No contract runtime bytecode was found', { timeout: 10_000 })
+    expect(fullNodeCalls).toBeGreaterThan(0)
   })
 
-  // CV-VERIFY-2: a 41... hex address must be normalized to base58 before querying
-  // TronScan. TronScan's /api/contract only matches the base58 form, so a real
-  // contract entered as hex was reported "not found". The mock returns the
-  // verified contract ONLY when queried with the base58 address, proving the hex
-  // was converted.
-  test('CV-VERIFY-2 normalizes a 41... hex address to base58 before querying', async ({ page }) => {
-    const BASE58 = 'TJX4fiwXdm5q8cryFYm4njVoCXaTLQFT18'
+  // CV-VERIFY-2: a 41... hex address is converted to the EVM-compatible
+  // JSON-RPC form while the user may keep the canonical TRON input.
+  test('CV-VERIFY-2 encodes a 41... hex address for eth_getCode', async ({ page }) => {
     const HEX41 = '415dc75c573b0fdb0a3074bb466cc660d16c728cdd'
-    await page.route('**/nileapi.tronscan.org/api/contract*', async (route) => {
-      const matchedBase58 = route.request().url().includes(BASE58)
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          status: 'SUCCESS',
-          data: [matchedBase58
-            ? { address: BASE58, name: 'HexNormalized', verify_status: 2, date_created: 1 }
-            : { address: BASE58, balance: '', balanceInUsd: '0', trxCount: '0', creator: '' }]
-        })
-      })
+    let encodedAddress = ''
+    await page.route('**/nile.trongrid.io/jsonrpc', async (route) => {
+      const request = JSON.parse(route.request().postData() || '{}')
+      encodedAddress = request.params?.[0] || ''
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ jsonrpc: '2.0', id: request.id, result: '0x6000' }) })
     })
 
     await page.goto('/')
     await dismissWelcomeModal(page)
     await page.locator('[data-id="landingWorkspaceStatus"]').waitFor({ timeout: 30_000 })
-
-    const cvIcon = page.locator('#icon-panel div[plugin="contractVerification"]')
-    if (await cvIcon.count() === 0) {
-      await page.locator('#icon-panel div[plugin="pluginManager"]').click()
-      await page.locator('[data-id="pluginManagerComponentActivateButtoncontractVerification"]').click()
-      await page.waitForTimeout(1000)
-    }
-    await cvIcon.click()
+    const storage = page.locator('[data-id="treeViewLitreeViewItemcontracts/1_Storage.sol"]')
+    if (!await storage.isVisible()) await page.locator('[data-id="treeViewLitreeViewItemcontracts"]').click()
+    await storage.click()
+    await activateAndOpen(page, 'solidity', 'solidity')
+    await activateAndOpen(page, 'contractVerification', 'contractVerification')
+    await page.locator('button[data-id="contractVerificationCompileCurrent"]').click()
+    await expect(page.locator('select[data-id="contractVerificationContractSelect"]')).toBeEnabled({ timeout: 30_000 })
     await page.locator('select[data-id="contractVerificationNetworkSelect"]').selectOption({ value: 'nile' })
-
-    // Enter the HEX form; the contract is only matched when the query uses base58.
     await page.locator('input[data-id="contractVerificationAddressInput"]').fill(HEX41)
     await page.locator('button[data-id="contractVerificationCheckStatus"]').click()
-    const statusResult = page.locator('*[data-id="contractVerificationStatusResult"]')
-    await expect(statusResult).toContainText('verified', { timeout: 10_000 })
-    await expect(statusResult).not.toContainText('no contract at this address')
+    await expect(page.locator('*[data-id="contractVerificationStatusResult"]')).toContainText('Source mismatch', { timeout: 10_000 })
+    expect(encodedAddress).toBe('0x5dc75c573b0fdb0a3074bb466cc660d16c728cdd')
   })
 
-  test('CV-VERIFY-3 ignores a late status response after the address changes', async ({ page }) => {
+  test('CV-VERIFY-3 ignores a late FullNode response after the address changes', async ({ page }) => {
     const ADDRESS_A = 'TJX4fiwXdm5q8cryFYm4njVoCXaTLQFT18'
     const ADDRESS_B = 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t'
-    // Delay JSON parsing after fetch() has already resolved. This specifically
-    // covers the headers/body gap where the old request used to escape both the
-    // timeout and the stale-request guard.
-    await page.addInitScript((slowAddress) => {
-      const originalFetch = window.fetch.bind(window)
-      window.fetch = (async (...args: Parameters<typeof fetch>) => {
-        const response = await originalFetch(...args)
-        if (!String(args[0]).includes(slowAddress)) return response
-        return {
-          ok: response.ok,
-          status: response.status,
-          json: async () => {
-            await new Promise((resolve) => setTimeout(resolve, 600))
-            return response.json()
-          }
-        } as Response
-      }) as typeof window.fetch
-    }, ADDRESS_A)
-    await page.route('**/nileapi.tronscan.org/api/contract*', async (route) => {
-      const firstAddress = route.request().url().includes(ADDRESS_A)
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          status: 'SUCCESS',
-          data: [firstAddress
-            ? { address: ADDRESS_A, name: 'LateOldResult', verify_status: 2, date_created: 1 }
-            : { address: ADDRESS_B, balance: '', balanceInUsd: '0', trxCount: '0', creator: '' }]
-        })
-      })
+    const HEX_A = '0x5dc75c573b0fdb0a3074bb466cc660d16c728cdd'
+    await page.route('**/nile.trongrid.io/jsonrpc', async (route) => {
+      const request = JSON.parse(route.request().postData() || '{}')
+      if (request.params?.[0] === HEX_A) await new Promise((resolve) => setTimeout(resolve, 600))
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ jsonrpc: '2.0', id: request.id, result: '0x' }) })
     })
 
     await page.goto('/')
     await dismissWelcomeModal(page)
     await page.locator('[data-id="landingWorkspaceStatus"]').waitFor({ timeout: 30_000 })
+    const storage = page.locator('[data-id="treeViewLitreeViewItemcontracts/1_Storage.sol"]')
+    if (!await storage.isVisible()) await page.locator('[data-id="treeViewLitreeViewItemcontracts"]').click()
+    await storage.click()
+    await activateAndOpen(page, 'solidity', 'solidity')
     await activateAndOpen(page, 'contractVerification', 'contractVerification')
+    await page.locator('button[data-id="contractVerificationCompileCurrent"]').click()
+    await expect(page.locator('select[data-id="contractVerificationContractSelect"]')).toBeEnabled({ timeout: 30_000 })
     await page.locator('select[data-id="contractVerificationNetworkSelect"]').selectOption({ value: 'nile' })
-
     const addressInput = page.locator('input[data-id="contractVerificationAddressInput"]')
     const checkButton = page.locator('button[data-id="contractVerificationCheckStatus"]')
     const statusResult = page.locator('[data-id="contractVerificationStatusResult"]')
     await addressInput.fill(ADDRESS_A)
     await checkButton.click()
     await expect(checkButton).toBeDisabled()
-    await expect(checkButton).toHaveText('Checking...')
-
+    await expect(checkButton).toHaveText('Comparing...')
     await addressInput.fill(ADDRESS_B)
     await expect(checkButton).toBeEnabled()
     await checkButton.click()
-    await expect(statusResult).toContainText('no contract at this address', { timeout: 10_000 })
+    await expect(statusResult).toContainText('No contract runtime bytecode was found', { timeout: 10_000 })
     await page.waitForTimeout(800)
-    await expect(statusResult).toContainText('no contract at this address')
-    await expect(statusResult).not.toContainText('LateOldResult')
+    await expect(statusResult).toContainText('No contract runtime bytecode was found')
   })
 
   // TC-FLAT-003 (v2.3.2 hardening, problem 2): an `import` written inside a
@@ -670,8 +636,8 @@ test.describe('Contract Verification MVP plugin tests', () => {
 
   // TC-FLAT-004 (v2.3.2 hardening, problem 3): a block-comment SPDX
   // (`/* SPDX-License-Identifier: ... */`) and `pragma abicoder v2;` must be
-  // deduped/hoisted, not copied per-file. The pre-fix output duplicated them and
-  // TronScan rejected it as non-compiling. The flattened file must compile.
+  // deduped/hoisted, not copied per-file. The flattened file must compile
+  // independently so the local verifier can reproduce the runtime artifact.
   test('TC-FLAT-004: block-comment SPDX and abicoder pragma are deduped, output compiles', async ({ page }) => {
     fs.mkdirSync(flatTmp, { recursive: true })
     const mk = (name: string, body: string) => {
@@ -693,7 +659,7 @@ test.describe('Contract Verification MVP plugin tests', () => {
       'contract AbiMain { using AbiLib for uint256; function v() public pure returns (uint256) { return AbiLib.one(); } }'
     ].join('\n'))
 
-    await page.goto('/')
+    await page.goto('/', { waitUntil: 'domcontentloaded' })
     await dismissWelcomeModal(page)
     await page.locator('[data-id="landingWorkspaceStatus"]').waitFor({ timeout: 30_000 })
     await page.locator('[data-id="workspaceCreate"]').click()
@@ -898,6 +864,7 @@ test.describe('Contract Verification MVP plugin tests', () => {
     const storage = page.locator('[data-id="treeViewLitreeViewItemcontracts/1_Storage.sol"]')
     if (!await storage.isVisible()) await page.locator('[data-id="treeViewLitreeViewItemcontracts"]').click()
     await storage.click()
+    await activateAndOpen(page, 'solidity', 'solidity')
     await cvVerticalIcon.click()
     await page.locator('button[data-id="contractVerificationCompileCurrent"]').click()
     await expect(page.locator('[data-id="contractVerificationStatusResult"]')).toContainText('ready to flatten', { timeout: 30_000 })
@@ -945,4 +912,157 @@ test.describe('Contract Verification MVP plugin tests', () => {
     expect(afterScroll).not.toBeNull()
     expect(afterScroll).toEqual({ overlap: false, networkReceivesPointer: true })
   })
+
+  test('TRONIDE-141 groups verification into three readable steps without side-panel overflow', async ({ page }) => {
+    await page.goto('/')
+    await dismissWelcomeModal(page)
+    await page.locator('[data-id="landingWorkspaceStatus"]').waitFor({ timeout: 30_000 })
+    await activateAndOpen(page, 'contractVerification', 'contractVerification')
+
+    const stepIds = [
+      'contractVerificationStepCompile',
+      'contractVerificationStepStatus',
+      'contractVerificationStepFiles'
+    ]
+    for (const id of stepIds) await expect(page.locator(`[data-id="${id}"]`)).toBeVisible()
+
+    const layout = await page.evaluate((ids) => {
+      const root = document.querySelector('[data-id="contractVerificationPlugin"]') as HTMLElement | null
+      const steps = ids.map((id) => document.querySelector(`[data-id="${id}"]`) as HTMLElement | null)
+      if (!root || steps.some((step) => !step)) return null
+      const rects = steps.map((step) => step!.getBoundingClientRect())
+      const buttons = Array.from(root.querySelectorAll('button')) as HTMLElement[]
+      return {
+        noHorizontalOverflow: root.scrollWidth <= root.clientWidth + 1,
+        ordered: rects.every((rect, index) => index === 0 || rect.top > rects[index - 1].bottom),
+        controlsStayInside: buttons.every((button) => {
+          const rect = button.getBoundingClientRect()
+          const rootRect = root.getBoundingClientRect()
+          return rect.left >= rootRect.left && rect.right <= rootRect.right + 1
+        })
+      }
+    }, stepIds)
+    expect(layout).toEqual({ noHorizontalOverflow: true, ordered: true, controlsStayInside: true })
+
+    const checklist = page.locator('details').filter({ hasText: 'Verification checklist' })
+    await expect(checklist).not.toHaveAttribute('open', '')
+    await checklist.locator('summary').click()
+    await expect(page.locator('[data-id="contractVerificationPackageChecklist"]')).toBeVisible()
+  })
+})
+
+
+test('CV-0930 @gate: source freshness, evidence, history and address guards stay in one simple workflow', async ({ page }) => {
+  let chainRuntime = '0x'
+  await page.route('**/nile.trongrid.io/jsonrpc', async route => {
+    const request = route.request().postDataJSON()
+    await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ jsonrpc: '2.0', id: request.id, result: chainRuntime }) })
+  })
+  await page.goto('/')
+  await dismissWelcomeModal(page)
+  await page.locator('[data-id="landingWorkspaceStatus"]').waitFor({ timeout: 30_000 })
+  const storage = page.locator('[data-id="treeViewLitreeViewItemcontracts/1_Storage.sol"]')
+  if (!await storage.isVisible()) await page.locator('[data-id="treeViewLitreeViewItemcontracts"]').click()
+  await storage.click()
+  await activateAndOpen(page, 'solidity', 'solidity')
+  await page.locator('[data-id="compilerContainerCompileBtn"]').click()
+  await expect(page.locator('[data-id="compiledContracts"]')).toContainText('Storage', { timeout: 30_000 })
+  await activateAndOpen(page, 'contractVerification', 'contractVerification')
+  await page.locator('[data-id="contractVerificationNetworkSelect"]').selectOption('nile')
+  const address = page.locator('[data-id="contractVerificationAddressInput"]')
+  const actions = ['contractVerificationCheckStatus', 'contractVerificationGeneratePackage', 'contractVerificationCopyPackage', 'contractVerificationDownloadPackage']
+  for (const value of ['', 'not-an-address']) {
+    await address.fill(value)
+    for (const id of actions) await expect(page.locator(`[data-id="${id}"]`)).toBeDisabled()
+  }
+  await address.fill('TEwY6oE1BFCg3JsdTVoRrxx4gVLQgZxUHG')
+  const preview = page.locator('[data-id="contractVerificationGeneratePackage"]')
+  const verify = page.locator('[data-id="contractVerificationCheckStatus"]')
+  const status = page.locator('[data-id="contractVerificationStatusResult"]')
+  const readPackage = async () => JSON.parse(await page.locator('[data-id="contractVerificationMetadataText"]').inputValue())
+  await preview.click()
+  const initial = await readPackage()
+  expect(initial.verificationEvidence.status).toBe('not-checked')
+  expect(initial.standardJsonInput.settings.compilationTarget).toBeUndefined()
+  expect(initial.standardJsonInput.settings.outputSelection['*']['*']).toContain('evm.deployedBytecode')
+  chainRuntime = '0x' + initial.runtimeBytecode
+  await verify.click()
+  await expect(status).toContainText('Verified locally')
+  const before = await page.evaluate(() => localStorage.getItem('tronide.contractVerification.tasks.v1'))
+  await preview.click()
+  const verified = await readPackage()
+  expect(verified.verificationEvidence.status).toBe('verified')
+  expect(verified.verificationEvidence.onChainRuntimeBytecode).toBe(initial.runtimeBytecode)
+  expect(verified.verificationEvidence.onChainRuntimeSha256).toMatch(/^[0-9a-f]{64}$/)
+  expect(await page.evaluate(() => localStorage.getItem('tronide.contractVerification.tasks.v1'))).toBe(before)
+  const row = page.locator('[data-id="contractVerificationTaskHistoryEntry"]').first()
+  await expect(row.locator('summary')).toContainText('TEwY6o…gZxUHG')
+  await row.locator('summary').click()
+  await expect(row).toContainText('contracts/1_Storage.sol')
+  await expect(row).toContainText('TEwY6oE1BFCg3JsdTVoRrxx4gVLQgZxUHG')
+
+  // Edit without save or recompile. Old "Verified" and exported previews must
+  // disappear immediately, including during the autosave debounce window.
+  await page.evaluate(() => {
+    const editor = (document.getElementById('input') as any).editor
+    editor.session.setValue(editor.session.getValue() + '\n// source changed after verification')
+  })
+  await expect(status).toContainText('Source changed')
+  for (const id of [...actions, 'contractVerificationFlatten', 'contractVerificationDownloadFlatten']) await expect(page.locator(`[data-id="${id}"]`)).toBeDisabled()
+  await expect(page.locator('[data-id="contractVerificationMetadataPreview"]')).toHaveCount(0)
+  await page.locator('[data-id="contractVerificationCompileCurrent"]').click()
+  await expect(verify).toBeEnabled({ timeout: 30_000 })
+  await verify.click()
+  await expect(status).toContainText('Executable code matches')
+  await expect(status).toContainText('metadata differs')
+  await preview.click()
+  expect((await readPackage()).verificationEvidence.status).toBe('metadata-only')
+  await expect(page.locator('[data-id="contractVerificationEvidenceStatus"]')).toContainText('Metadata differs')
+  // A real executable edit is still a mismatch, never a metadata-only match.
+  await page.evaluate(() => {
+    const editor = (document.getElementById('input') as any).editor
+    editor.session.setValue(editor.session.getValue().replace('number = num;', 'number = num + 1;'))
+  })
+  await page.locator('[data-id="contractVerificationCompileCurrent"]').click()
+  await expect(verify).toBeEnabled({ timeout: 30_000 })
+  await verify.click()
+  await expect(status).toContainText('Source mismatch')
+  await preview.click()
+  expect((await readPackage()).verificationEvidence.status).toBe('mismatch')
+})
+
+test('CV-0930-FLAT @gate: real export preserves inline code, aliases, string data and per-file licenses', async ({ page }) => {
+  fs.mkdirSync(flatTmp, { recursive: true })
+  const libPath = path.join(flatTmp, 'QA0930Lib.sol')
+  const mainPath = path.join(flatTmp, 'QA0930.sol')
+  fs.writeFileSync(libPath, '// SPDX-License-Identifier: Apache-2.0\npragma solidity ^0.8.6; library MathLib { function increment(uint n) internal pure returns(uint){return n+1;} }')
+  fs.writeFileSync(mainPath, '// SPDX-License-Identifier: MIT\npragma solidity ^0.8.6; import {MathLib as AliasLib} from "./QA0930Lib.sol"; contract QA0930 { function value(uint n) external pure returns(uint){return AliasLib.increment(n);} function text() external pure returns(string memory){return "// SPDX-License-Identifier: EXAMPLE";} }')
+  await page.goto('/')
+  await dismissWelcomeModal(page)
+  await page.locator('[data-id="landingWorkspaceStatus"]').waitFor({ timeout: 30_000 })
+  await page.locator('[data-id="fileExplorerFileUpload"]').setInputFiles([libPath, mainPath])
+  const ok = page.locator('#modal-footer-ok')
+  if (await ok.isVisible().catch(() => false)) await ok.click()
+  await page.locator('[data-id="treeViewLitreeViewItemQA0930.sol"]').click()
+  await activateAndOpen(page, 'solidity', 'solidity')
+  await page.locator('[data-id="compilerContainerCompileBtn"]').click()
+  await expect(page.locator('[data-id="compiledContracts"]')).toContainText('QA0930', { timeout: 30_000 })
+  await activateAndOpen(page, 'contractVerification', 'contractVerification')
+  await page.locator('[data-id="contractVerificationFlatten"]').click()
+  const text = await page.locator('[data-id="contractVerificationFlattenText"]').inputValue()
+  expect(text).toContain('contract QA0930')
+  expect(text).toContain('return MathLib.increment(n);')
+  expect(text).toContain('return "// SPDX-License-Identifier: EXAMPLE";')
+  expect(text).toContain('Original license: Apache-2.0')
+  expect(text).toContain('Original license: MIT')
+  await expect(page.locator('[data-id="contractVerificationStatusResult"]')).toContainText('Source licenses differ')
+  const downloadPromise = page.waitForEvent('download')
+  await page.locator('[data-id="contractVerificationDownloadFlatten"]').click()
+  const download = await downloadPromise
+  expect(fs.readFileSync((await download.path())!, 'utf8')).toBe(text)
+  await page.locator('[data-id="contractVerificationSaveFlatten"]').click()
+  await expect(page.locator('remix-tab[id$="QA0930_flat.sol"]')).toBeVisible({ timeout: 15_000 })
+  await page.locator('[data-id="contractVerificationCompileCurrent"]').click()
+  await expect(page.locator('[data-id="contractVerificationStatusResult"]')).toContainText('ready to flatten', { timeout: 30_000 })
+  await expect(page.locator('[data-id="contractVerificationContractSelect"]')).toBeEnabled()
 })

@@ -60,11 +60,17 @@ export function installExtensionErrorSuppressor (scope) {
   if (!target || target.__tronideExtensionErrorSuppressor) return
   target.__tronideExtensionErrorSuppressor = true
   const doc = target.document
+  const reportedWarnings = new Set()
 
   const suppress = (event, what, value) => {
     event.preventDefault()
     if (event.stopImmediatePropagation) event.stopImmediatePropagation()
-    console.warn(`[TronIDE] Suppressed a wallet-extension ${what} (not an IDE error):`, value)
+    const fingerprint = `${what}:${value && value.message ? value.message : describe(value)}`
+    if (!reportedWarnings.has(fingerprint)) {
+      if (reportedWarnings.size >= 50) reportedWarnings.clear()
+      reportedWarnings.add(fingerprint)
+      console.warn(`[TronIDE] Suppressed a wallet-extension ${what} (not an IDE error; repeated copies are hidden):`, value)
+    }
     // the overlay may already have been raised by a listener that ran before
     // us; hide it on this and the next frame to cover both orderings
     hideDevOverlay(doc)

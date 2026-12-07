@@ -19,8 +19,11 @@
 
 'use strict'
 import { NightwatchBrowser } from 'nightwatch'
+import { TronWeb } from 'tronweb'
 import init from '../helpers/init'
 import examples from '../examples/example-contracts'
+
+const decodedDelegateAddress = TronWeb.address.fromHex('0x4B0897b0513fdC7C541B6d9D7E929C4e5364D2dB')
 
 const sources = [
   { 'Untitled.sol': { content: examples.ballot.content } },
@@ -36,6 +39,7 @@ module.exports = {
   },
   'The sequence: Compiling / Deploying / Compiling another contract / calling the first contract - should display in the log the transaction with all the decoded information': function (browser: NightwatchBrowser) {
     // https://github.com/ethereum/remix-ide/issues/2864
+    let firstTransactionHash = ''
     browser
       .waitForElementVisible('*[data-id="remixIdeIconPanel"]', 10000)
       .clickLaunchIcon('solidity')
@@ -49,19 +53,36 @@ module.exports = {
       .clickFunction('delegate - transact (not payable)', { types: 'address to', values: '"0x4b0897b0513fdc7c541b6d9d7e929c4e5364d2db"' })
       .testFunction('last',
         {
-          status: 'true Transaction mined and execution succeed',
-          'decoded input': { 'address to': '0x4B0897b0513fdC7C541B6d9D7E929C4e5364D2dB' }
+          status: 'true Transaction mined and execution succeeded',
+          'decoded input': { 'address to': decodedDelegateAddress }
         })
+      .getLastTransactionHash(hash => { firstTransactionHash = hash })
       .clickLaunchIcon('solidity')
       .testContracts('Untitled1.sol', sources[1]['Untitled1.sol'], ['test'])
       .clickLaunchIcon('udapp')
-      .clickFunction('delegate - transact (not payable)', { types: 'address to', values: '' })
-      .pause(5000)
-      .testFunction('last',
-        {
-          status: 'false Transaction mined but execution failed',
-          'decoded input': { 'address to': '0x4B0897b0513fdC7C541B6d9D7E929C4e5364D2dB' }
+      // Nightwatch setValue clears the previous value; explicitly repeat the
+      // address so this sends a second transaction rather than an empty input.
+      .clickFunction('delegate - transact (not payable)', { types: 'address to', values: '"0x4b0897b0513fdc7c541b6d9d7e929c4e5364d2db"' })
+      .perform((done) => {
+        browser.waitUntil(function () {
+          return new Promise(resolve => {
+            browser.execute(function (previousHash) {
+              const rows = Array.from(document.querySelectorAll('[data-id="terminalJournal"] > div[data-id^="block_tx0x"]'))
+              const last = rows[rows.length - 1]?.getAttribute('data-id')?.slice('block_tx'.length)
+              return Boolean(last && last !== previousHash)
+            }, [firstTransactionHash], result => resolve(Boolean(result.value)))
+          })
+        }, 60000, 250, 'a new second transaction receipt is rendered').perform(() => done())
+      })
+      .perform((done) => {
+        browser.getLastTransactionHash(hash => {
+          browser.assert.ok(Boolean(firstTransactionHash) && hash !== firstTransactionHash, 'the reverted second call has its own transaction hash')
+          browser.testFunction(hash, {
+            status: 'false Transaction mined but execution failed',
+            'decoded input': { 'address to': decodedDelegateAddress }
+          }).perform(() => done())
         })
+      })
       .end()
   }
 }

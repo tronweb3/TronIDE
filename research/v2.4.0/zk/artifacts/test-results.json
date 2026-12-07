@@ -1,0 +1,66 @@
+{
+  "checkedAt": "2026-09-16T04:27:17.900Z",
+  "node": "v20.19.2",
+  "localVm": "@tvmjs/vm 1.0.0, hardfork=tron",
+  "checks": [
+    {
+      "name": "real saved proof verifies",
+      "status": "pass"
+    },
+    {
+      "name": "altered public commitment rejected",
+      "status": "pass"
+    },
+    {
+      "name": "tampered proof rejected",
+      "status": "pass"
+    },
+    {
+      "name": "wrong secret cannot satisfy the circuit",
+      "status": "pass"
+    },
+    {
+      "name": "248-bit secret range is enforced by circuit",
+      "status": "pass"
+    },
+    {
+      "name": "fresh proof genuinely regenerates and verifies",
+      "status": "pass"
+    },
+    {
+      "name": "public proof payload has no secret input",
+      "status": "pass"
+    },
+    {
+      "name": "Solidity creation bytecode deploys in local TVM (tron profile)",
+      "status": "pass",
+      "localVmExecutionUnits": "374411"
+    },
+    {
+      "name": "TRON wrapper uses the expected fixed commitment",
+      "status": "pass"
+    },
+    {
+      "name": "valid proof passes deployed TVM contract",
+      "status": "pass",
+      "localVmExecutionUnits": "197932"
+    },
+    {
+      "name": "tampered proof fails deployed TVM contract",
+      "status": "pass"
+    },
+    {
+      "name": "different public commitment fails raw TVM verifier",
+      "status": "pass"
+    },
+    {
+      "name": "newly generated proof also passes TVM contract",
+      "status": "pass"
+    }
+  ],
+  "notVerified": [
+    "Nile / Mainnet / real FullNode deployment and billing",
+    "Production trusted setup or security audit",
+    "Identity binding, replay prevention or authorization"
+  ]
+}

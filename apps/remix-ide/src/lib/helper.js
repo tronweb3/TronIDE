@@ -151,7 +151,9 @@ module.exports = {
     return keyPath[keyPath.length - 1]
   },
   hashPersonalMessage (message) {
-    const TRX_MESSAGE_HEADER = '\x19TRON Signed Message:\n32'
+    // signMessageV2 prefixes the UTF-8 byte length, not a fixed 32-byte hash.
+    message = Buffer.from(message)
+    const TRX_MESSAGE_HEADER = '\x19TRON Signed Message:\n' + message.length
     const prefix = Buffer.from(TRX_MESSAGE_HEADER, 'utf-8')
     // @tvmjs/util dropped the keccak() helper (only KECCAK256_* constants
     // remain), which broke Sign message with "ethJSUtil.keccak is not a
@@ -182,13 +184,21 @@ function findDeep (object, fn, found = { break: false, value: undefined }, seen 
 }
 
 function find (args, query) {
-  query = query.trim()
+  query = String(query || '').trim()
+  const variants = [query]
+  if (/^(?:T[1-9A-HJ-NP-Za-km-z]{33}|(?:0x|41)[\da-fA-F]{40})$/.test(query)) {
+    try {
+      const hex = remixLib.util.addressToHex(query)
+      variants.push(hex, hex.replace(/^0x/, '41'), remixLib.util.addressToBase58(hex))
+    } catch (_) { /* Invalid Base58 checksums remain literal searches. */ }
+  }
   var isMatch = !!findDeep(args, function check (value, key) {
     if (value === undefined || value === null) return false
     if (typeof value === 'function') return false
     if (typeof value === 'object') return false
-    var contains = String(value).indexOf(query.trim()) !== -1
-    return contains
+    return variants.some(variant => /^(?:0x|41)[\da-fA-F]+$/.test(variant)
+      ? String(value).toLowerCase().includes(variant.toLowerCase())
+      : String(value).includes(variant))
   })
   return isMatch
 }

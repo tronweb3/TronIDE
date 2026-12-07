@@ -19,99 +19,78 @@
 
 /*
  * remixBleach
- * a minimal html sanitizer
- * credits to cam@onswipe.com
+ * A small HTML sanitizer for debugger messages.
  */
+import DOMPurify from 'dompurify'
 import * as he from 'he'
 
+const DEFAULT_WHITELIST = ['a', 'b', 'p', 'em', 'strong']
+
+// These elements are never safe to opt back into through a custom allowlist.
+const ALWAYS_FORBID_TAGS = [
+  'script',
+  'style',
+  'iframe',
+  'object',
+  'embed',
+  'template',
+  'svg',
+  'math'
+]
+const TAG_NAME_PATTERN = /^[a-z][a-z0-9-]*$/
+
+function normalizeTags (list) {
+  if (!Array.isArray(list)) throw new TypeError('Sanitizer tag list must be an array')
+
+  return list
+    .filter(tag => typeof tag === 'string')
+    .map(tag => tag.toLowerCase())
+    .filter(tag => TAG_NAME_PATTERN.test(tag) && !ALWAYS_FORBID_TAGS.includes(tag))
+}
+
 const remixBleach = {
-
-  matcher: /<\/?([a-zA-Z0-9]+)*(.*?)\/?>/igm,
-
-  whitelist: [
-    'a',
-    'b',
-    'p',
-    'em',
-    'strong'
-  ],
+  whitelist: DEFAULT_WHITELIST.slice(),
 
   analyze: function (html) {
-    html = String(html) || ''
+    const source = html == null ? '' : String(html)
+    const parsed = new DOMParser().parseFromString(source, 'text/html')
 
-    const matches = []
-    let match
-
-    // extract all tags
-    while ((match = remixBleach.matcher.exec(html)) != null) {
-      const attrr = match[2].split(' ')
-      const attrs = []
-
-      // extract attributes from the tag
-      attrr.shift()
-      attrr.forEach((attr) => {
-        attr = attr.split('=')
-        const attrName = attr[0]
-        let attrValue = attr.length > 1 ? attr.slice(1).join('=') : null
-        // remove quotes from attributes
-        if (attrValue && attrValue.charAt(0).match(/'|"/)) attrValue = attrValue.slice(1)
-        if (attrValue && attrValue.charAt(attrValue.length - 1).match(/'|"/)) attrValue = attrValue.slice(0, -1)
-        attr = {
-          name: attrName,
-          value: attrValue
-        }
-        if (!attr.value) delete attr.value
-        if (attr.name) attrs.push(attr)
-      })
-
-      var tag = {
-        full: match[0],
-        name: match[1],
-        attr: attrs
-      }
-
-      matches.push(tag)
-    }
-
-    return matches
+    return Array.from(parsed.body.querySelectorAll('*')).map(element => ({
+      full: element.outerHTML,
+      name: element.tagName.toLowerCase(),
+      attr: Array.from(element.attributes).map(attribute => ({
+        name: attribute.name,
+        value: attribute.value
+      }))
+    }))
   },
 
   sanitize: function (html, options) {
-    html = String(html) || ''
-    options = options || {}
+    const source = html == null ? '' : String(html)
+    const settings = options || {}
+    const mode = settings.mode || 'white'
 
-    const mode = options.mode || 'white'
-    const list = options.list || remixBleach.whitelist
-
-    var matches = remixBleach.analyze(html)
-
-    if ((mode === 'white' && list.indexOf('script') === -1) ||
-       (mode === 'black' && list.indexOf('script') !== -1)) {
-      html = html.replace(/<script(.*?)>(.*?[\r\n])*?(.*?)(.*?[\r\n])*?<\/script>/gim, '')
+    if (mode !== 'white' && mode !== 'black') {
+      throw new Error('Unknown sanitization mode "' + mode + '"')
     }
 
-    if ((mode === 'white' && list.indexOf('style') === -1) ||
-       (mode === 'black' && list.indexOf('style') !== -1)) {
-      html = html.replace(/<style(.*?)>(.*?[\r\n])*?(.*?)(.*?[\r\n])*?<\/style>/gim, '')
+    const list = normalizeTags(settings.list || remixBleach.whitelist)
+    const config = {
+      // Debugger messages need only basic links and emphasis. In particular,
+      // never preserve event handlers, style, data, or arbitrary URL attributes.
+      ALLOWED_ATTR: ['href'],
+      ALLOW_DATA_ATTR: false,
+      FORBID_TAGS: ALWAYS_FORBID_TAGS
     }
 
-    matches.forEach(function (tag) {
-      if (mode === 'white') {
-        if (list.indexOf(tag.name) === -1) {
-          html = html.replace(tag.full, '')
-        }
-      } else if (mode === 'black') {
-        if (list.indexOf(tag.name) !== -1) {
-          html = html.replace(tag.full, '')
-        }
-      } else {
-        throw new Error('Unknown sanitization mode "' + mode + '"')
-      }
-    })
+    if (mode === 'white') {
+      config.ALLOWED_TAGS = list
+    } else {
+      config.FORBID_TAGS = ALWAYS_FORBID_TAGS.concat(list)
+    }
 
-    if (options.encode_entities) html = he.encode(html)
-
-    return html
+    const sanitized = DOMPurify.sanitize(source, config)
+    return settings.encode_entities ? he.encode(sanitized) : sanitized
   }
 }
 

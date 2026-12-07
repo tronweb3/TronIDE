@@ -22,16 +22,20 @@ import { Plugin } from '@remixproject/engine'
 import * as packageJson from '../../../../../package.json'
 import DOMPurify from 'dompurify'
 
-var yo = require('yo-yo')
+const { html: yo, i18nText, bindAttribute } = require('../../../../../libs/remix-ui/i18n/dom')
+const { uiMessage, t } = require('../../../../../libs/remix-ui/i18n')
 var javascriptserialize = require('javascript-serialize')
 var jsbeautify = require('js-beautify')
 var type = require('component-type')
 var vm = require('vm')
 var EventManager = require('../../lib/events')
+const { prepareTerminalScript } = require('../../lib/terminal-script')
+const { captureWorkspaceOutputId, renameWorkspaceOutputScope, resolveWorkspaceOutput } = require('../lib/workspace-output-scopes')
 
 var CommandInterpreterAPI = require('../../lib/cmdInterpreterAPI')
 var AutoCompletePopup = require('../ui/auto-complete-popup')
 var TxLogger = require('../../app/ui/txLogger')
+const { find: matchesSearch } = require('../../lib/helper')
 
 var csjs = require('csjs-inject')
 
@@ -51,6 +55,19 @@ function createPreWrappedTextNode (text) {
 var ghostbar = yo`<div class=${css.ghostbar} bg-secondary></div>`
 
 const TERMINAL_ALLOWED_LINK_PROTOCOLS = ['http:', 'https:', 'mailto:']
+const PLUGIN_TERMINAL_LOG_TYPES = new Set(['html', 'log', 'info', 'warn', 'error'])
+const TERMINAL_GLOBAL_WORKSPACE = '__global__'
+// File Panel's transient sentinel is normalized through trim() before use.
+const NO_WORKSPACE = '- none -'
+const WORKSPACE_SYNC_DELAYS_MS = [0, 100, 500, 1500, 4000]
+
+function assertSafePluginTerminalMessage (message) {
+  if (!message || typeof message !== 'object' || Array.isArray(message) ||
+    !PLUGIN_TERMINAL_LOG_TYPES.has(message.type)) {
+    throw new Error('Plugins may write only display messages to the terminal.')
+  }
+  return message
+}
 
 function sanitizeTerminalLinks (el) {
   el.querySelectorAll('a[href]').forEach((anchor) => {
@@ -105,6 +122,21 @@ class Terminal extends Plugin {
     self.commands = {}
     self._JOURNAL = []
     self._jobs = []
+    self._activeWorkspace = TERMINAL_GLOBAL_WORKSPACE
+    self._workspaceSyncTimers = []
+    self._workspaceSyncGeneration = 0
+    self._onWorkspaceChanged = (workspace) => {
+      if (self._isResolvedWorkspace(workspace)) {
+        self._stopWorkspaceSync()
+        self._setWorkspaceScope(workspace)
+      } else {
+        // The React workspace view can briefly emit its sentinel while it
+        // restores the persisted selection. Re-query for a bounded period so
+        // Terminal cannot remain permanently labelled "loading…" when that
+        // early event was the only one observed.
+        self._startWorkspaceSync()
+      }
+    }
     self._pendingTxCountInterval = null
     self._INDEX = {}
     self._INDEX.all = []
@@ -116,12 +148,12 @@ class Terminal extends Plugin {
     self.registerCommand('info', self._blocksRenderer('info'), { activate: true })
     self.registerCommand('warn', self._blocksRenderer('warn'), { activate: true })
     self.registerCommand('error', self._blocksRenderer('error'), { activate: true })
-    self.registerCommand('script', function execute (args, scopedCommands, append) {
+    self.registerCommand('script', function execute (args, scopedCommands, append, workspace) {
       var script = String(args[0])
       self._shell(script, scopedCommands, function (error, output) {
         if (error) scopedCommands.error(error)
         else if (output) scopedCommands.log(output)
-      })
+      }, workspace)
     }, { activate: true })
     // `value` is the logged args array; match `query` as a substring against any
     // element. (Array.indexOf only matches a whole element exactly, so substring
@@ -138,6 +170,10 @@ class Terminal extends Plugin {
     self.registerFilter('warn', basicFilter)
     self.registerFilter('error', basicFilter)
     self.registerFilter('script', basicFilter)
+    self.registerFilter('html', (args, query) => args.some(node => matchesSearch([
+      node && node.textContent,
+      node && node.getAttribute && node.getAttribute('data-transaction-search')
+    ], query)))
 
     if (opts.shell) self._shell = opts.shell // ???
     register(self)
@@ -145,26 +181,109 @@ class Terminal extends Plugin {
 
   onActivation () {
     this.startPendingTxCountPolling()
+    this.on('filePanel', 'setWorkspace', this._onWorkspaceChanged)
+    this.on('filePanel', 'renameWorkspace', workspace => this._renameWorkspaceOutput(workspace))
+    this._startWorkspaceSync()
     this.on('scriptRunner', 'log', (msg) => {
-      this.commands.log.apply(this.commands, msg.data)
+      this._scriptRunnerMessage('log', msg)
     })
     this.on('scriptRunner', 'info', (msg) => {
-      this.commands.info.apply(this.commands, msg.data)
+      this._scriptRunnerMessage('info', msg)
     })
     this.on('scriptRunner', 'warn', (msg) => {
-      this.commands.warn.apply(this.commands, msg.data)
+      this._scriptRunnerMessage('warn', msg)
     })
     this.on('scriptRunner', 'error', (msg) => {
-      this.commands.error.apply(this.commands, msg.data)
+      this._scriptRunnerMessage('error', msg)
     })
+  }
+
+  _scriptRunnerMessage (level, msg) {
+    const command = this.commands[level]
+    const workspace = resolveWorkspaceOutput(msg.workspace)
+    if (typeof workspace === 'string') command.forWorkspace(workspace, ...msg.data)
+    else command(...msg.data)
   }
 
   onDeactivation () {
     this.stopPendingTxCountPolling()
+    this._stopWorkspaceSync()
     this.off('scriptRunner', 'log')
     this.off('scriptRunner', 'info')
     this.off('scriptRunner', 'warn')
     this.off('scriptRunner', 'error')
+    this.off('filePanel', 'setWorkspace')
+    this.off('filePanel', 'renameWorkspace')
+  }
+
+  _renameWorkspaceOutput ({ previousName, name } = {}) {
+    if (!previousName || !name || previousName === name) return
+    renameWorkspaceOutputScope(previousName, name)
+    this._JOURNAL.forEach(item => {
+      if (item?.workspace === previousName) item.workspace = name
+      if (item?.root?.workspace === previousName) item.root.workspace = name
+    })
+    this._renderActiveWorkspaceJournal()
+  }
+
+  _workspaceName (workspace) {
+    if (workspace && typeof workspace === 'object') return String(workspace.name || '').trim()
+    return String(workspace || '').trim()
+  }
+
+  _isResolvedWorkspace (workspace) {
+    const name = this._workspaceName(workspace)
+    return Boolean(name && name !== NO_WORKSPACE && name !== TERMINAL_GLOBAL_WORKSPACE)
+  }
+
+  _stopWorkspaceSync () {
+    this._workspaceSyncGeneration++
+    this._workspaceSyncTimers.forEach((timer) => clearTimeout(timer))
+    this._workspaceSyncTimers = []
+  }
+
+  _startWorkspaceSync () {
+    this._stopWorkspaceSync()
+    const generation = this._workspaceSyncGeneration
+    this._workspaceSyncTimers = WORKSPACE_SYNC_DELAYS_MS.map((delay) => setTimeout(async () => {
+      if (generation !== this._workspaceSyncGeneration) return
+      try {
+        const workspace = await this.call('filePanel', 'getCurrentWorkspace')
+        if (generation !== this._workspaceSyncGeneration || !this._isResolvedWorkspace(workspace)) return
+        this._setWorkspaceScope(workspace)
+        this._stopWorkspaceSync()
+      } catch (error) {
+        // A later bounded attempt can still succeed while File Panel mounts.
+      }
+    }, delay))
+  }
+
+  _setWorkspaceScope (workspace) {
+    const name = this._workspaceName(workspace)
+    if (!this._isResolvedWorkspace(name) || name === this._activeWorkspace) return
+    this._resetUnread?.()
+    this._activeWorkspace = name
+    if (this._view.workspaceScope) {
+      this._view.workspaceScope.replaceChildren(i18nText('Workspace: {name}', { name }))
+      this._view.workspaceScope.removeAttribute('data-i18n-title')
+      bindAttribute(this._view.workspaceScope, 'title', uiMessage('Terminal output for {name}. Output from other workspaces is hidden.', { name }))
+    }
+    this._renderActiveWorkspaceJournal()
+  }
+
+  _itemInActiveWorkspace (item) {
+    return !!item && (item.workspace === TERMINAL_GLOBAL_WORKSPACE || item.workspace === this._activeWorkspace)
+  }
+
+  _renderActiveWorkspaceJournal () {
+    if (!this._view.journal) return
+    const fragment = document.createDocumentFragment()
+    this._JOURNAL.forEach((item) => {
+      if (item && item.el && !item.hide && !item.cleared && this._itemInActiveWorkspace(item)) fragment.appendChild(item.el)
+    })
+    this._view.journal.innerHTML = ''
+    this._view.journal.appendChild(fragment)
+    this.scroll2bottom()
   }
 
   startPendingTxCountPolling () {
@@ -185,18 +304,24 @@ class Terminal extends Plugin {
   }
 
   log (message) {
+    // `script` is a real terminal command which delegates to scriptRunner and
+    // executes code. Engine-dispatched log calls must never reach command-like
+    // handlers: otherwise Terminal becomes a trusted hop around scriptRunner's
+    // own external-call permission gate. Direct host UI use has no
+    // currentRequest and retains the complete command set.
+    if (this.currentRequest) assertSafePluginTerminalMessage(message)
     var command = this.commands[message.type]
     if (typeof command === 'function') {
       if (typeof message.value === 'string' && message.type === 'html') {
         var el = document.createElement('div')
         el.innerHTML = DOMPurify.sanitize(message.value, {
           ALLOWED_TAGS: ['a', 'b', 'p', 'em', 'strong', 'div', 'span', 'ul', 'li', 'ol', 'hr'],
-          ALLOWED_ATTR: ['href', 'target', 'rel']
+          ALLOWED_ATTR: ['href', 'rel']
         })
         sanitizeTerminalLinks(el)
         el.querySelectorAll('a[href]').forEach((anchor) => {
           anchor.setAttribute('rel', 'noopener noreferrer nofollow')
-          if (!anchor.getAttribute('target')) anchor.setAttribute('target', '_blank')
+          anchor.setAttribute('target', '_blank')
         })
         message.value = el
       }
@@ -209,6 +334,30 @@ class Terminal extends Plugin {
     if (typeof command === 'function') command(html)
   }
 
+  async debugTransaction (hash) {
+    try {
+      if (!await this._opts.appManager.isActive('debugger')) await this._opts.appManager.activatePlugin('debugger')
+      await this.call('menuicons', 'select', 'debugger')
+      return await this.call('debugger', 'debug', hash)
+    } catch (error) {
+      const message = t('Could not open the debugger. Check the connection and click Debug again. Details: {reason}', { reason: error.message || String(error) })
+      this.log({ type: 'error', value: message })
+      return { ok: false, message }
+    }
+  }
+
+  setExpanded (expanded) {
+    const button = this._view.icon
+    if (!button) return
+    button.classList.toggle('fa-angle-double-down', expanded)
+    button.classList.toggle('fa-angle-double-up', !expanded)
+    button.setAttribute('aria-expanded', String(expanded))
+    // The toolbar remains visible when collapsed. Hide its log/input rather
+    // than leaving an overflowing focus target that can scroll editor tabs
+    // behind the application header.
+    if (this._view.term) this._view.term.style.display = expanded ? '' : 'none'
+  }
+
   focus () {
     if (this._view.input) this._view.input.focus()
   }
@@ -218,7 +367,7 @@ class Terminal extends Plugin {
     if (self._view.el) return self._view.el
     self._view.journal = yo`<div id="journal" class=${css.journal} data-id="terminalJournal"></div>`
     self._view.input = yo`
-      <span class=${css.input} onload=${() => { this.focus() }} onpaste=${paste} onkeydown=${change}></span>
+      <span class=${css.input} role="textbox" aria-multiline="true" data-i18n-aria-label="JavaScript console" aria-label="JavaScript console" data-i18n-title="Enter to run; Ctrl+Enter for a new line" title="Enter to run; Ctrl+Enter for a new line" onload=${() => { this.focus() }} onpaste=${paste} onkeydown=${change}></span>
     `
     self._view.input.setAttribute('spellcheck', 'false')
     self._view.input.setAttribute('contenteditable', 'true')
@@ -234,19 +383,22 @@ class Terminal extends Plugin {
     `
 
     self._view.icon = yo`
-      <i onmouseenter=${hover} onmouseleave=${hover} onmousedown=${minimize}
-      class="mx-2 ${css.toggleTerminal} fas fa-angle-double-down" data-id="terminalToggleIcon"></i>`
+      <button type="button" onmouseenter=${hover} onmouseleave=${hover} onclick=${minimize}
+      data-i18n-aria-label="Toggle terminal" aria-label="Toggle terminal" aria-expanded="true"
+      class="mx-2 ${css.toggleTerminal} fas fa-angle-double-down" data-id="terminalToggleIcon"></button>`
     self._view.dragbar = yo`
       <div onmousedown=${mousedown} class=${css.dragbarHorizontal}></div>`
 
-    self._view.pendingTxCount = yo`<div class="mx-2" title='Pending Transactions'>0</div>`
+    self._view.pendingTxCount = yo`<div class="mx-2" data-i18n-title='Pending Transactions' title='Pending Transactions'>0</div>`
+    self._view.workspaceScope = yo`<div class="mx-2 ${css.workspaceScope}" data-id="terminalWorkspaceScope" data-i18n-title="Terminal output is scoped to the active workspace" title="Terminal output is scoped to the active workspace">${i18nText('Workspace: {name}', { name: self._activeWorkspace === TERMINAL_GLOBAL_WORKSPACE ? uiMessage('loading…') : self._activeWorkspace })}</div>`
     self._view.inputSearch = yo`<input
       spellcheck="false"
       type="text"
       class="border ${css.filter} form-control"
       id="searchInput"
-      onkeydown=${filter}
-      placeholder="Search with transaction hash or address"
+      oninput=${filter}
+      data-i18n-placeholder="Search with transaction hash or address" placeholder="Search with transaction hash or address"
+      data-i18n-aria-label="Search with transaction hash or address" aria-label="Search with transaction hash or address"
       data-id="terminalInputSearch">
     </input>`
     self._view.bar = yo`
@@ -254,10 +406,11 @@ class Terminal extends Plugin {
         ${self._view.dragbar}
         <div class="${css.menu} border-top border-dark bg-light" data-id="terminalToggleMenu">
           ${self._view.icon}
-          <div class="mx-2" id="clearConsole" data-id="terminalClearConsole" onclick=${clear}>
-            <i class="fas fa-ban" aria-hidden="true" title="Clear console"
+          <button type="button" class="mx-2 btn btn-link p-0" id="clearConsole" data-id="terminalClearConsole" data-i18n-aria-label="Clear console" aria-label="Clear console" onclick=${clear}>
+            <i class="fas fa-ban" aria-hidden="true" data-i18n-title="Clear console" title="Clear console"
             onmouseenter=${hover} onmouseleave=${hover}></i>
-          </div>
+          </button>
+          ${self._view.workspaceScope}
           ${self._view.pendingTxCount}
           <div class=${css.verticalLine}></div>
           <!---
@@ -267,7 +420,7 @@ class Terminal extends Plugin {
               id="listenNetworkCheck"
               onchange=${listenOnNetwork}
               type="checkbox"
-              title="If checked Remix will listen on all transactions mined in the current environment and not only transactions created by you"
+              data-i18n-title="If checked Remix will listen on all transactions mined in the current environment and not only transactions created by you" title="If checked Remix will listen on all transactions mined in the current environment and not only transactions created by you"
             >
             <label
               class="pt-1 form-check-label custom-control-label text-nowrap""
@@ -286,7 +439,7 @@ class Terminal extends Plugin {
       </div>
     `
     self._view.term = yo`
-      <div class="${css.terminal_container}" tabindex="-1" data-id="terminalContainer" onscroll=${throttle(reattach, 10)} onkeydown=${focusinput}>
+      <div class="${css.terminal_container}" tabindex="0" role="log" aria-label="Terminal output" data-id="terminalContainer" data-i18n-aria-label="Terminal output" onscroll=${throttle(reattach, 10)} onkeydown=${focusinput}>
         ${self._components.autoCompletePopup.render()}
         <div data-id="terminalContainerDisplay" style="
           position: absolute;
@@ -319,25 +472,19 @@ class Terminal extends Plugin {
       event.stopPropagation()
       var clipboard = (event.clipboardData || window.clipboardData)
       var text = clipboard.getData('text/plain')
-      text = text.replace(/[^\x20-\xFF]/gi, '') // remove non-UTF-8 characters
-      // Insert the (already filtered) clipboard text as a pure text node. Going
+      // Preserve Unicode and newlines, but insert only a text node. Going
       // through `div.innerHTML = text` first would parse the string as HTML —
       // e.g. an `<img src=x onerror=...>` fires its handler even on a detached
       // node — so build the text node directly instead.
       var textnode = document.createTextNode(text)
-      selection.getRangeAt(0).insertNode(textnode)
-      selection.empty()
+      const range = selection.getRangeAt(0)
+      range.deleteContents()
+      range.insertNode(textnode)
+      range.setStartAfter(textnode)
+      range.collapse(true)
+      selection.removeAllRanges()
+      selection.addRange(range)
       self.scroll2bottom()
-      placeCaretAtEnd(event.currentTarget)
-    }
-    function placeCaretAtEnd (el) {
-      el.focus()
-      var range = document.createRange()
-      range.selectNodeContents(el)
-      range.collapse(false)
-      var sel = window.getSelection()
-      sel.removeAllRanges()
-      sel.addRange(range)
     }
     function throttle (fn, wait) {
       var time = Date.now()
@@ -385,9 +532,15 @@ class Terminal extends Plugin {
     var background = yo`<div class="${css2.overlay} ${css2.background}"></div>`
     var placeholder = yo`<div class=${css2.anchor}>${background}${text}</div>`
     var inserted = false
+    self._unreadPlaceholder = placeholder
+    self._resetUnread = () => {
+      placeholder.remove()
+      inserted = false
+      self._unreadStartIndex = undefined
+      delete self.scroll2bottom
+    }
 
     window.addEventListener('resize', function (event) {
-      self.event.trigger('resize', [])
       self.event.trigger('resize', [])
     })
 
@@ -428,9 +581,13 @@ class Terminal extends Plugin {
           if (placeholder.parentElement) self._view.journal.removeChild(placeholder)
         }
         inserted = false
+        self._unreadStartIndex = undefined
         delete self.scroll2bottom
       } else {
-        if (!inserted) self._view.journal.appendChild(placeholder)
+        if (!inserted) {
+          self._view.journal.appendChild(placeholder)
+          self._unreadStartIndex = self._INDEX.all.length
+        }
         inserted = true
         check()
         if (!placeholder.nextElementSibling) {
@@ -445,7 +602,7 @@ class Terminal extends Plugin {
             check()
             var messages = 1
             while ((next = next.nextElementSibling)) messages += 1
-            text.innerText = `${messages} new unread log entries`
+            text.replaceChildren(i18nText('{count} new unread log entries', { count: messages }))
           } else {
             placeholder.style.display = 'none'
           }
@@ -480,9 +637,6 @@ class Terminal extends Plugin {
       event.preventDefault()
       event.stopPropagation()
       if (event.button === 0) {
-        var classList = self._view.icon.classList
-        classList.toggle('fa-angle-double-down')
-        classList.toggle('fa-angle-double-up')
         self.event.trigger('resize', [])
       }
     }
@@ -498,6 +652,10 @@ class Terminal extends Plugin {
     }
     function clear (event) {
       refocus()
+      self._JOURNAL.forEach((item) => {
+        if (self._itemInActiveWorkspace(item)) item.cleared = true
+      })
+      self._jobs = self._jobs.filter((item) => !self._itemInActiveWorkspace(item))
       self._view.journal.innerHTML = ''
     }
     // ----------------- resizeable ui ---------------
@@ -523,10 +681,6 @@ class Terminal extends Plugin {
       ghostbar.style.top = self._api.getPosition(event) + 'px'
     }
     function removeGhostbar (event) {
-      if (self._view.icon.classList.contains('fa-angle-double-up')) {
-        self._view.icon.classList.toggle('fa-angle-double-down')
-        self._view.icon.classList.toggle('fa-angle-double-up')
-      }
       document.body.removeChild(ghostbar)
       document.removeEventListener('mousemove', moveGhostbar)
       document.removeEventListener('mouseup', removeGhostbar)
@@ -539,7 +693,7 @@ class Terminal extends Plugin {
     self._cmdTemp = ''
 
     var intro = yo`
-      <div><div> - Welcome to Tron IDE ${packageJson.version} - </div><br>
+      <div><div> - ${i18nText('Welcome to Tron IDE {version}', { version: packageJson.version })} - </div><br>
       <!--
       <div>You can use this terminal to: </div>
       <ul class=${css2.ul}>
@@ -567,29 +721,13 @@ class Terminal extends Plugin {
 
     self._components.txLogger = new TxLogger(this, self.blockchain)
     self._components.txLogger.event.register('debuggingRequested', async (hash) => {
-      // TODO should probably be in the run module
-      if (!await self._opts.appManager.isActive('debugger')) await self._opts.appManager.activatePlugin('debugger')
-      this.call('menuicons', 'select', 'debugger')
-      this.call('debugger', 'debug', hash)
+      await this.debugTransaction(hash)
     })
 
     return self._view.el
 
     function wrapScript (script) {
-      const isKnownScript = ['remix.', 'git'].some(prefix => script.trim().startsWith(prefix))
-      if (isKnownScript) return script
-      return `
-        try {
-          const ret = ${script};
-          if (ret instanceof Promise) {
-            ret.then((result) => { console.log(result) }).catch((error) => { console.log(error) })
-          } else {
-            console.log(ret)
-          }
-        } catch (e) {
-          console.log(e.message)
-        }
-        `
+      return prepareTerminalScript(script)
     }
     function change (event) {
       if (self._components.autoCompletePopup.handleAutoComplete(
@@ -606,6 +744,11 @@ class Terminal extends Plugin {
           self._cmdIndex = -1
           self._cmdTemp = ''
           event.preventDefault()
+          // A command can synchronously open a modal (for example
+          // remix.loadgist('')). Do not let the same Enter continue bubbling
+          // to the modal's document-level key handler and immediately accept
+          // and close a prompt the user has not seen yet.
+          event.stopPropagation()
           var script = self._view.input.innerText.trim()
           self._view.input.innerText = '\n'
           if (script.length) {
@@ -615,8 +758,12 @@ class Terminal extends Plugin {
           self._components.autoCompletePopup.removeAutoComplete()
         }
       } else if (event.which === 38) { // <arrowUp>
+        event.preventDefault()
         var len = self._cmdHistory.length
-        if (len === 0) return event.preventDefault()
+        if (len === 0) return
+        // Capture the complete draft on navigation, not before each character
+        // has been inserted by the contenteditable keydown default action.
+        if (self._cmdIndex === -1) self._cmdTemp = self._view.input.innerText === '\n' ? '' : self._view.input.innerText
         if (self._cmdHistory.length - 1 > self._cmdIndex) {
           self._cmdIndex++
         }
@@ -624,14 +771,12 @@ class Terminal extends Plugin {
         self.putCursor2End(self._view.input)
         self.scroll2bottom()
       } else if (event.which === 40) { // <arrowDown>
-        if (self._cmdIndex > -1) {
-          self._cmdIndex--
-        }
+        event.preventDefault()
+        if (self._cmdIndex < 0) return
+        self._cmdIndex--
         self._view.input.innerText = self._cmdIndex >= 0 ? self._cmdHistory[self._cmdIndex] : self._cmdTemp
         self.putCursor2End(self._view.input)
         self.scroll2bottom()
-      } else {
-        self._cmdTemp = self._view.input.innerText
       }
     }
   }
@@ -682,41 +827,45 @@ class Terminal extends Plugin {
         item.root.steps.forEach(item => { self._JOURNAL[item.gidx].hide = true })
         self._JOURNAL[item.gidx].hide = true
       })
-    } else if (filterEvent.type === 'search') {
-      if (value !== self.data.activeFilters.input) {
-        var query = self.data.activeFilters.input = value
-        var items = self._JOURNAL
-        for (var gidx = 0, len = items.length; gidx < len; gidx++) {
-          var item = items[gidx]
-          if (item && self.data.filterFns[item.cmd]) {
-            var show = query.length ? self.data.filterFns[item.cmd](item.args, query) : true
-            item.hide = !show
-          }
-        }
-      }
-    }
+    } else if (filterEvent.type === 'search') self.data.activeFilters.input = String(value || '').trim()
+    // Re-evaluate on new logs and attempt updates as well as query changes.
+    // Otherwise a late receipt or a pending -> failed card bypasses the filter.
+    const query = self.data.activeFilters.input || ''
     var df = document.createDocumentFragment()
+    const paused = self._unreadStartIndex !== undefined && self._unreadPlaceholder
+    const scrollTop = self._view.term?.scrollTop
+    let unreadInserted = false
     self._JOURNAL.forEach(item => {
-      if (item && item.el && !item.hide) df.appendChild(item.el)
+      if (!item) return
+      const filter = self.data.filterFns[item.cmd]
+      item.hide = !commands[item.cmd] || (item.root?.cmd && !commands[item.root.cmd]) || !!(query && !((filter && filter(item.args, query)) || matchesSearch([item.el?.textContent], query)))
+      if (item && item.el && !item.hide && !item.cleared && self._itemInActiveWorkspace(item)) {
+        if (paused && !unreadInserted && item.gidx >= self._unreadStartIndex) {
+          df.appendChild(self._unreadPlaceholder)
+          unreadInserted = true
+        }
+        df.appendChild(item.el)
+      }
     })
+    if (query && !df.childNodes.length) df.appendChild(yo`<div role="status" class="p-2 text-muted" data-id="terminalNoMatches">${i18nText('No matching transactions or logs.')}</div>`)
+    if (paused && !unreadInserted) df.appendChild(self._unreadPlaceholder)
     self._view.journal.innerHTML = ''
-    requestAnimationFrame(function updateDOM () {
-      self._view.journal.appendChild(df)
-    })
+    self._view.journal.appendChild(df)
+    if (paused && self._view.term) self._view.term.scrollTop = scrollTop
   }
 
   _appendItem (item) {
     var self = this
-    var { el, gidx } = item
+    var { gidx } = item
     self._JOURNAL[gidx] = item
     if (!self._jobs.length) {
       requestAnimationFrame(function updateTerminal () {
-        self._jobs.forEach(el => self._view.journal.appendChild(el))
-        self.scroll2bottom()
         self._jobs = []
+        self.updateJournal({ type: 'refresh' })
+        self.scroll2bottom()
       })
     }
-    if (self.data.activeFilters.commands[item.cmd]) self._jobs.push(el)
+    if (self.data.activeFilters.commands[item.cmd]) self._jobs.push(item)
   }
 
   scroll2bottom () {
@@ -733,19 +882,20 @@ class Terminal extends Plugin {
       }
     }
     mode = {
-      log: 'text-info',
-      info: 'text-info',
+      log: 'text-body',
+      info: 'text-body',
       warn: 'text-warning',
       error: 'text-danger'
     }[mode] // defaults
 
     if (mode) {
-      const filterUndefined = (el) => el !== undefined && el !== null
+      const filterUndefined = (el) => el !== undefined
       return function logger (args, scopedCommands, append) {
-        var types = args.filter(filterUndefined).map(type)
-        var values = javascriptserialize.apply(null, args.filter(filterUndefined)).map(function (val, idx) {
-          if (typeof args[idx] === 'string') {
-            val = createPreWrappedTextNode(args[idx])
+        const visibleArgs = args.filter(filterUndefined)
+        var types = visibleArgs.map(type)
+        var values = javascriptserialize.apply(null, visibleArgs).map(function (val, idx) {
+          if (typeof visibleArgs[idx] === 'string') {
+            val = createPreWrappedTextNode(visibleArgs[idx])
           }
           if (types[idx] === 'element') val = jsbeautify.html(val)
           return val
@@ -759,14 +909,14 @@ class Terminal extends Plugin {
     }
   }
 
-  _scopeCommands (append) {
+  _scopeCommands (append, workspace = this._activeWorkspace) {
     var self = this
     var scopedCommands = {}
     Object.keys(self.commands).forEach(function makeScopedCommand (cmd) {
       var command = self._commands[cmd]
       scopedCommands[cmd] = function _command () {
         var args = [...arguments]
-        command(args, scopedCommands, el => append(cmd, args, blockify(el)))
+        command(args, scopedCommands, el => append(cmd, args, blockify(el)), workspace)
       }
     })
     return scopedCommands
@@ -784,11 +934,10 @@ class Terminal extends Plugin {
     self._commands[name] = command
     self._INDEX.commands[name] = []
     self._INDEX.commandsMain[name] = []
-    self.commands[name] = function _command () {
-      var args = [...arguments]
+    const invoke = function (workspace, args) {
       var steps = []
-      var root = { steps, cmd: name }
-      var ITEM = { root, cmd: name }
+      var root = { steps, cmd: name, workspace }
+      var ITEM = { root, cmd: name, workspace: root.workspace }
       root.gidx = self._INDEX.allMain.push(ITEM) - 1
       root.idx = self._INDEX.commandsMain[name].push(ITEM) - 1
       function append (cmd, params, el) {
@@ -804,11 +953,14 @@ class Terminal extends Plugin {
         item.idx = self._INDEX.commands[cmd].push(item) - 1
         item.step = steps.push(item) - 1
         item.args = params
+        item.workspace = root.workspace
         self._appendItem(item)
       }
-      var scopedCommands = self._scopeCommands(append)
-      command(args, scopedCommands, el => append(null, args, blockify(el)))
+      var scopedCommands = self._scopeCommands(append, workspace)
+      command(args, scopedCommands, el => append(null, args, blockify(el)), workspace)
     }
+    self.commands[name] = (...args) => invoke(self._activeWorkspace, args)
+    self.commands[name].forWorkspace = (workspace, ...args) => invoke(workspace, args)
     var help = typeof command.help === 'string' ? command.help : [
       '// no help available for:',
       `terminal.commands.${name}(...)`
@@ -822,7 +974,10 @@ class Terminal extends Plugin {
     return self.commands[name]
   }
 
-  async _shell (script, scopedCommands, done) { // default shell
+  async _shell (script, scopedCommands, done, workspace = this._activeWorkspace) { // default shell
+    // Capture before cold activation can yield to a rename. The serialized
+    // identity remains stable across the ScriptRunner iframe boundary.
+    const outputScope = { name: workspace, outputId: captureWorkspaceOutputId(workspace) }
     if (script.indexOf('remix:') === 0) {
       return done(null, 'This type of command has been deprecated and is not functionning anymore. Please run remix.help() to list available commands.')
     }
@@ -840,18 +995,29 @@ class Terminal extends Plugin {
       }
     }
     try {
-      let result
-      if (script.trim().startsWith('git')) {
-        // result = await this.call('git', 'execute', script)
-      } else {
-        result = await this.call('scriptRunner', 'execute', script)
+      if (isTerminalGitCommand(script)) {
+        throw new Error('Terminal Git commands are unavailable. Use the Git panel for workspace version control.')
       }
-      if (result) self.commands.html(yo`<pre>${result}</pre>`)
+      // Concurrent cold commands must share activation, not the executions:
+      // each script still keeps its own result, permission check and workspace.
+      // Like debugTransaction, await the host lifecycle rather than the shorter
+      // RPC queue timeout, which can finish before iframe cleanup is complete.
+      if (!this._scriptRunnerActivation) {
+        this._scriptRunnerActivation = this._opts.appManager.activatePlugin('scriptRunner')
+          .finally(() => { this._scriptRunnerActivation = null })
+      }
+      await this._scriptRunnerActivation
+      const result = await this.call('scriptRunner', 'execute', script, undefined, outputScope)
+      if (result) scopedCommands.html(yo`<pre>${result}</pre>`)
       done()
     } catch (error) {
       done(error.message || error)
     }
   }
+}
+
+function isTerminalGitCommand (script) {
+  return /^git(?:\s|$)/.test(String(script).trim())
 }
 
 function domTerminalFeatures (self, scopedCommands, blockchain) {
@@ -863,3 +1029,5 @@ function domTerminalFeatures (self, scopedCommands, blockchain) {
 function blockify (el) { return yo`<div class="px-4 ${css.block}" data-id="block_${el.getAttribute ? el.getAttribute('id') : ''}">${el}</div>` }
 
 module.exports = Terminal
+module.exports.assertSafePluginTerminalMessage = assertSafePluginTerminalMessage
+module.exports.isTerminalGitCommand = isTerminalGitCommand

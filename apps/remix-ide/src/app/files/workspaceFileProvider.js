@@ -33,6 +33,25 @@ class WorkspaceFileProvider extends FileProvider {
     this._gitRewriteToken = null
     this._gitRewriteAuthorization = null
     this._writeGeneration = 0
+    this._reviewedWorkspaces = new Set()
+  }
+
+  isReviewModeEnabled () {
+    return this._reviewedWorkspaces.has(this.workspace)
+  }
+
+  setReviewMode (enabled) {
+    if (!this.workspace) throw new Error('Select a browser workspace before changing Review mode.')
+    if (this._gitRewriteToken !== null) throw new Error('Wait for the Git workspace update before changing Review mode.')
+    if (this.isReviewModeEnabled() !== (enabled === true)) {
+      if (enabled === true) this._reviewedWorkspaces.add(this.workspace)
+      else this._reviewedWorkspaces.delete(this.workspace)
+      // An approval captured before entering Review must stay expired even
+      // after the user turns Review off again.
+      this._writeGeneration++
+      this.event.emit('reviewModeChanged')
+    }
+    return this.isReviewModeEnabled()
   }
 
   captureMutationContext () {
@@ -40,6 +59,7 @@ class WorkspaceFileProvider extends FileProvider {
   }
 
   beginGitWorkspaceRewrite (token) {
+    if (this.isReviewModeEnabled()) throw new Error('Cannot update Git files while Review mode is enabled.')
     if (this._gitRewriteToken !== null) throw new Error('Another Git workspace rewrite is already in progress.')
     // Invalidate async writes that started before the rewrite. They must stay
     // stale even if they resume only after the temporary lock is released.
@@ -58,7 +78,12 @@ class WorkspaceFileProvider extends FileProvider {
     return true
   }
 
-  _assertGitWriteAllowed (action, context) {
+  _assertGitWriteAllowed (action, context, navigationOnly = false) {
+    if (!navigationOnly && this.isReviewModeEnabled()) {
+      const error = new Error(`Cannot ${action} while Review mode is enabled. Copy the workspace or disable Review mode first.`)
+      error.code = 'REVIEW_MODE'
+      throw error
+    }
     const token = typeof context === 'number' ? context : context && context.rewriteToken
     if (context && typeof context === 'object' && !Object.prototype.hasOwnProperty.call(context, 'rewriteToken')) {
       if (context.workspace !== this.workspace || context.generation !== this._writeGeneration) {
@@ -76,14 +101,35 @@ class WorkspaceFileProvider extends FileProvider {
     const token = typeof context === 'number' ? context : context && context.rewriteToken
     const previous = this._gitRewriteAuthorization
     if (this._gitRewriteToken !== null && token === this._gitRewriteToken) this._gitRewriteAuthorization = token
-    try { return fn() } finally { this._gitRewriteAuthorization = previous }
+    try {
+      const result = fn()
+      if (result && typeof result.then === 'function') {
+        const completion = result.then((value) => {
+          this._gitRewriteAuthorization = previous
+          return value
+        }, (error) => {
+          this._gitRewriteAuthorization = previous
+          throw error
+        })
+        // Legacy callback-only callers observe errors through the callback.
+        // Observe this branch too, without swallowing rejection for awaiters.
+        completion.catch(() => {})
+        return completion
+      }
+      this._gitRewriteAuthorization = previous
+      return result
+    } catch (error) {
+      this._gitRewriteAuthorization = previous
+      throw error
+    }
   }
 
   // Guard at the workspace-provider boundary, not only FileManager's async
   // entry points. File uploads and several legacy callers write through the
   // provider directly; an operation that started before checkout can also
-  // resume after an await. These mutations are synchronous in BrowserFS, so
-  // checking in the same JS stack as the actual write closes that TOCTOU.
+  // resume after an await. The AsyncMirror mutation is synchronous in memory,
+  // so checking in the same JS stack as that write closes the TOCTOU; the
+  // returned Promise then keeps authorization until IndexedDB is durable.
   set (path, content, cb, mutationContext) {
     try {
       return this._withGitWriteAuthorization(mutationContext, 'write files', () => super.set(path, content, cb))
@@ -109,9 +155,17 @@ class WorkspaceFileProvider extends FileProvider {
     return this._withGitWriteAuthorization(mutationContext, 'rename files', () => super.rename(oldPath, newPath, isFolder))
   }
 
+  prepareWorkspace (workspace) {
+    workspace = normalizeWorkspaceName(workspace)
+    const storage = this._workspaceStorage()
+    return storage ? storage.prepareWorkspace(workspace) : Promise.resolve()
+  }
+
   setWorkspace (workspace) {
-    this._assertGitWriteAllowed('switch workspaces')
-    workspace = workspace.replace(/^\/|\/$/g, '') // remove first and last slash
+    this._assertGitWriteAllowed('switch workspaces', undefined, true)
+    workspace = normalizeWorkspaceName(workspace)
+    const storage = this._workspaceStorage()
+    if (storage) storage.assertWorkspaceReady(workspace)
     if (workspace !== this.workspace) this._writeGeneration++
     this.workspace = workspace
     // restore-on-boot marker: the file panel prefers this over the first
@@ -119,6 +173,7 @@ class WorkspaceFileProvider extends FileProvider {
     // The module owns the writer rules (transient link-landing workspaces
     // never stamp; stamping is muted while a clone target is provisional).
     lastWorkspace.set(workspace)
+    this.event.emit('reviewModeChanged')
   }
 
   getWorkspace () {
@@ -155,9 +210,9 @@ class WorkspaceFileProvider extends FileProvider {
       cb(error)
       return false
     }
-    // FileProvider#set performs a synchronous BrowserFS write. Calling it in
-    // this same stack makes the state comparison and mutation indivisible with
-    // respect to normal UI events/workspace switches.
+    // FileProvider#set changes the synchronous mirror in this stack, making
+    // the comparison and mutation indivisible with respect to normal UI
+    // events/workspace switches. Its Promise separately waits for durability.
     return this.set(path, content, cb, mutationContext)
   }
 
@@ -166,22 +221,46 @@ class WorkspaceFileProvider extends FileProvider {
   }
 
   clearWorkspace () {
-    this._assertGitWriteAllowed('clear the workspace')
+    this._assertGitWriteAllowed('clear the workspace', undefined, true)
     if (this.workspace !== null) this._writeGeneration++
     this.workspace = null
+    this.event.emit('reviewModeChanged')
   }
 
   removePrefix (path) {
     if (!this.workspace) this.createWorkspace()
-    path = path.replace(/^\/|\/$/g, '') // remove first and last slash
-    if (path.startsWith(this.workspacesPath + '/' + this.workspace)) return path
-    if (path.startsWith(this.workspace)) return path.replace(this.workspace, this.workspacesPath + '/' + this.workspace)
-    path = super.removePrefix(path)
-    let ret = this.workspacesPath + '/' + this.workspace + '/' + (path === '/' ? '' : path)
+    if (typeof path !== 'string') throw new Error('Workspace paths must be strings')
+    if (path.includes('\\')) throw new Error('Workspace paths must use POSIX separators')
 
-    ret = ret.replace(/^\/|\/$/g, '')
-    if (!this.isSubDirectory(this.workspacesPath + '/' + this.workspace, ret)) throw new Error('Cannot read/write to path outside workspace')
+    const root = this._workspaceRoot()
+    const unwrapped = path.replace(/^\/+|\/+$/g, '')
+    const input = unwrapped || '/'
+    let ret
+
+    // A caller may hand the provider an already-scoped BrowserFS path. Match
+    // only the complete scope prefix; a workspace named "foo" must never make
+    // "foobar/..." resolve to the sibling workspace "foobar".
+    if (input === root || input.startsWith(root + '/')) {
+      ret = input
+    } else if (input === this.workspace || input.startsWith(this.workspace + '/')) {
+      ret = root + input.slice(this.workspace.length)
+    } else {
+      const relative = super.removePrefix(input)
+      ret = relative === '/' ? root : `${root}/${relative.replace(/^\/+/, '')}`
+    }
+
+    ret = this._normalizeWorkspacePath(ret)
+    if (!this.isSubDirectory(root, ret)) throw new Error('Cannot read/write to path outside workspace')
     return ret
+  }
+
+  _workspaceRoot () {
+    return this._normalizeWorkspacePath(`${this.workspacesPath}/${this.workspace}`)
+  }
+
+  _normalizeWorkspacePath (path) {
+    const posix = pathModule.posix || pathModule
+    return posix.normalize(path).replace(/^\/+|\/+$/g, '')
   }
 
   isSubDirectory (parent, child) {
@@ -194,11 +273,12 @@ class WorkspaceFileProvider extends FileProvider {
 
   resolveDirectory (path, callback) {
     if (!this.workspace) this.createWorkspace()
+    const workspace = this.workspace
     super.resolveDirectory(path, (error, files) => {
       if (error) return callback(error)
       const unscoped = {}
       for (const file in files) {
-        unscoped[file.replace(this.workspacesPath + '/' + this.workspace + '/', '')] = files[file]
+        unscoped[this._stripWorkspacePrefix(file, workspace)] = files[file]
       }
       callback(null, unscoped)
     })
@@ -207,14 +287,29 @@ class WorkspaceFileProvider extends FileProvider {
   async copyFolderToJson (directory, visitFile, visitFolder) {
     visitFile = visitFile || (() => {})
     visitFolder = visitFolder || (() => {})
-    const regex = new RegExp(`.workspaces/${this.workspace}/`, 'g')
-    let json = await super._copyFolderToJsonInternal(directory, ({ path, content }) => {
-      visitFile({ path: path.replace(regex, ''), content })
+    if (!this.workspace) this.createWorkspace()
+    const workspace = this.workspace
+    let json = await super._copyFolderToJsonInternal(directory, ({ path, content, rawBytes }) => {
+      visitFile({ path: this._stripWorkspacePrefix(path, workspace), content, rawBytes })
     }, ({ path }) => {
-      visitFolder({ path: path.replace(regex, '') })
+      visitFolder({ path: this._stripWorkspacePrefix(path, workspace) })
     })
-    json = JSON.stringify(json).replace(regex, '')
-    return JSON.parse(json)
+    return this._stripWorkspaceJson(json, workspace)
+  }
+
+  _stripWorkspacePrefix (value, workspace = this.workspace) {
+    if (typeof value !== 'string') return value
+    const prefix = `${this.workspacesPath}/${workspace}/`
+    return value.startsWith(prefix) ? value.slice(prefix.length) : value
+  }
+
+  _stripWorkspaceJson (value, workspace = this.workspace) {
+    if (!value || typeof value !== 'object') return value
+    if (Array.isArray(value)) return value.map(item => this._stripWorkspaceJson(item, workspace))
+    return Object.keys(value).reduce((result, key) => {
+      result[this._stripWorkspacePrefix(key, workspace)] = this._stripWorkspaceJson(value[key], workspace)
+      return result
+    }, {})
   }
 
   _normalizePath (path) {
@@ -224,9 +319,18 @@ class WorkspaceFileProvider extends FileProvider {
 
   createWorkspace (name) {
     this._assertGitWriteAllowed('create workspaces')
-    if (!name) name = 'default_workspace'
+    name = normalizeWorkspaceName(name || 'default_workspace')
     this.event.emit('createWorkspace', name)
   }
+}
+
+function normalizeWorkspaceName (workspace) {
+  if (typeof workspace !== 'string') throw new Error('Workspace name must be a string')
+  const normalized = workspace.replace(/^\/+|\/+$/g, '')
+  if (!normalized || normalized === '.' || normalized === '..' || normalized.includes('/') || normalized.includes('\\')) {
+    throw new Error('Workspace name must be a single safe path segment')
+  }
+  return normalized
 }
 
 module.exports = WorkspaceFileProvider

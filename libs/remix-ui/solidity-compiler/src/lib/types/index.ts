@@ -17,6 +17,8 @@
  * limitations under the License.
  */
 
+import { uiMessage } from '../../../../i18n'
+
 export interface SolidityCompilerProps {
   plugin: {
     contractMap: {
@@ -46,13 +48,14 @@ export interface CompilerContainerProps {
   config: any,
   queryParams: any,
   compileTabLogic: any,
-  tooltip: (message: string | JSX.Element) => void,
+  tooltip: (message: string | JSX.Element | ReturnType<typeof uiMessage>) => void,
   modal: (title: string, message: string | JSX.Element, okLabel: string, okFn: () => void, cancelLabel?: string, cancelFn?: () => void) => void,
   compiledFileName: string,
   setHardHatCompilation: (value: boolean) => void,
   updateCurrentVersion: any,
   isHardHatProject: boolean,
   configurationSettings: ConfigurationSettings
+  onHideWarningsChange: () => void
 }
 export interface ContractSelectionProps {
   contractMap: {

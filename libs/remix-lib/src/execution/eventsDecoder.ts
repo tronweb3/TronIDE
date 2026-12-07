@@ -27,9 +27,11 @@ import { visitContracts } from './txHelper'
   */
 export class EventsDecoder {
   resolveReceipt
+  resolveContract
 
-  constructor ({ resolveReceipt }) {
+  constructor ({ resolveReceipt, resolveContract = null }) {
     this.resolveReceipt = resolveReceipt
+    this.resolveContract = resolveContract
   }
 
   /**
@@ -67,28 +69,47 @@ export class EventsDecoder {
     return eventABI
   }
 
-  _eventsABI (compiledContracts): Record<string, unknown> {
-    const eventsABI: Record<string, unknown> = {}
+  _eventsABI (compiledContracts): Record<string, any[]> {
+    const eventsABI: Record<string, any[]> = Object.create(null)
     visitContracts(compiledContracts, (contract) => {
-      eventsABI[contract.name] = this._eventABI(contract.object)
+      // Topic signatures omit indexed positions. Keep every layout, including
+      // same-named artifacts, instead of letting source iteration pick a winner.
+      try {
+        for (const [topic, event] of Object.entries(this._eventABI(contract.object))) {
+          if (!eventsABI[topic]) eventsABI[topic] = []
+          eventsABI[topic].push(event)
+        }
+      } catch (_) { /* An unrelated malformed ABI must not erase this receipt. */ }
     })
     return eventsABI
   }
 
-  _event (hash, eventsABI) {
-    for (const k in eventsABI) {
-      if (eventsABI[k][hash]) {
-        const event = eventsABI[k][hash]
-        for (const input of event.inputs) {
-          if (input.type === 'function') {
-            input.type = 'bytes24'
-            input.baseType = 'bytes24'
-          }
-        }
-        return event
+  _event (hash, eventsABI, topicCount, knownContract) {
+    const known = knownContract && this._eventABI(knownContract.object)[hash]
+    const candidates = known ? [known] : (eventsABI[hash] || [])
+    const layouts = new Set()
+    const labels = new Set()
+    const eligible = []
+    let event
+    for (const candidate of candidates) {
+      if (candidate.object.anonymous || candidate.inputs.filter(input => input.indexed).length + 1 !== topicCount) continue
+      // Minimal ABI formatting omits names, including tuple component names,
+      // but retains canonical types, arrays and indexed positions.
+      layouts.add((event = candidate).object.format('minimal'))
+      labels.add(candidate.object.format('full'))
+      eligible.push(candidate)
+    }
+    if (layouts.size !== 1) return null
+    for (const input of event.inputs) {
+      if (input.type === 'function') {
+        input.type = 'bytes24'
+        input.baseType = 'bytes24'
       }
     }
-    return null
+    // Unknown emitters may share wire layout but disagree on semantic names.
+    // Never let compilation order turn owner into spender (including tuples).
+    const names = event.inputs.map((input, index) => eligible.every(candidate => candidate.inputs[index].name === input.name) ? input.name : String(index))
+    return { ...event, positional: labels.size > 1, names }
   }
 
   _stringifyBigNumber (value): string {
@@ -112,18 +133,34 @@ export class EventsDecoder {
     for (const i in logs) {
       // [address, topics, mem]
       const log = logs[i]
-      const topicId = log.topics[0]
-      const eventAbi = this._event(topicId.replace('0x', ''), eventsABI)
-      if (eventAbi) {
-        const decodedlog = eventAbi.abi.parseLog(log)
-        const decoded = {}
-        for (const v in decodedlog.args) {
-          decoded[v] = this._stringifyEvent(decodedlog.args[v])
+      try {
+        const topicId = log.topics[0]
+        const known = this.resolveContract && this.resolveContract(log.address, tx)
+        const eventAbi = this._event(topicId.replace(/^0x/i, '').toLowerCase(), eventsABI, log.topics.length, known)
+        if (eventAbi) {
+          const decodedlog = eventAbi.abi.parseLog(log)
+          const dataInputs = eventAbi.inputs.filter(input => !input.indexed)
+          const dataValues = eventAbi.inputs.flatMap((input, index) => input.indexed ? [] : [decodedlog.args[index]])
+          // ethers accepts surplus data. A different indexed layout must not
+          // appear valid simply because its decoder ignored the extra bytes.
+          if (ethers.utils.defaultAbiCoder.encode(dataInputs, dataValues).toLowerCase() !== log.data.toLowerCase()) throw new Error('Non-canonical event data.')
+          const decoded = {}
+          for (const v in decodedlog.args) {
+            if (eventAbi.positional && !/^\d+$/.test(v) && !eventAbi.names.includes(v)) continue
+            decoded[v] = this._stringifyEvent(decodedlog.args[v])
+          }
+          events.push({
+            from: log.address,
+            topic: topicId,
+            event: eventAbi.event,
+            args: decoded,
+            inputs: eventAbi.inputs.map(({ name, type }, index) => ({ name: eventAbi.positional ? eventAbi.names[index] : name, type })),
+            ...(eventAbi.positional ? { uncertainNames: true } : {})
+          })
+          continue
         }
-        events.push({ from: log.address, topic: topicId, event: eventAbi.event, args: decoded })
-      } else {
-        events.push({ from: log.address, data: log.data, topics: log.topics })
-      }
+      } catch (_) { /* Keep raw evidence and the transaction's terminal/Debug UI. */ }
+      events.push({ from: log?.address, data: log?.data, topics: log?.topics })
     }
     cb(null, { decoded: events, raw: logs })
   }

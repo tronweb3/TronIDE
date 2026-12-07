@@ -1,3 +1,4 @@
+import * as fs from 'fs'
 import { test, expect, Page } from '@playwright/test'
 import {
   gotoHome, treeItem, ensureFilePanel, ensureSidePanel, activateUml,
@@ -58,6 +59,16 @@ test.describe('Solidity UML interactions', () => {
     await page.locator('[data-id="umlGenerate"]').click()
     await expect(page.locator('[data-id="umlStatus"]')).toContainText('1_Storage.sol', { timeout: 40_000 })
     await expect(page.locator('[data-id="umlMermaidText"]')).toHaveValue(/class Alpha/, { timeout: 20_000 })
+    const downloadPromise = page.waitForEvent('download')
+    await page.locator('[data-id="umlDownloadSvg"]').click()
+    const download = await downloadPromise
+    expect(download.suggestedFilename()).toBe('1_Storage.svg')
+    const svg = fs.readFileSync((await download.path())!, 'utf8')
+    expect(svg).toContain('<svg')
+    expect(svg).toContain('http://www.w3.org/2000/svg')
+    expect(svg).toContain('Alpha')
+    expect(svg).not.toMatch(/<script|<foreignObject/i)
+
 
     // Switch the active file. onActivation subscribes to fileManager
     // 'currentFileChanged' → redraw(), so the diagram must follow WITHOUT a

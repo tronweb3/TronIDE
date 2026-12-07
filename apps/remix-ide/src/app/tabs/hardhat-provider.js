@@ -20,7 +20,7 @@
 import * as packageJson from '../../../../../package.json'
 import { Plugin } from '@remixproject/engine'
 import Web3 from 'web3'
-const yo = require('yo-yo')
+const { html: yo, i18nText } = require('../../../../../libs/remix-ui/i18n/dom')
 const modalDialogCustom = require('../ui/modal-dialog-custom')
 
 const profile = {
@@ -47,14 +47,9 @@ export default class HardhatProvider extends Plugin {
 
   hardhatProviderDialogBody () {
     return yo`
-        <div class="">
-          Note: To run Hardhat network node on your system, go to hardhat project folder and run command:
-          <div class="border p-1">npx hardhat node</div>
-        <br>
-        For more info, visit: <a href="https://hardhat.org/getting-started/#connecting-a-wallet-or-dapp-to-hardhat-network" target="_blank" rel="noopener noreferrer">Hardhat Documentation</a>
-        <br><br>
-        Hardhat JSON-RPC Endpoint
-      </div>
+        <div class=""> ${i18nText('Note: To run Hardhat network node on your system, go to hardhat project folder and run command:')} <div class="border p-1">npx hardhat node</div>
+        <br> ${i18nText('For more info, visit:')} <a href="https://hardhat.org/getting-started/#connecting-a-wallet-or-dapp-to-hardhat-network" target="_blank" rel="noopener noreferrer">${i18nText('Hardhat Documentation')}</a>
+        <br><br> ${i18nText('Hardhat JSON-RPC Endpoint')} </div>
     `
   }
 

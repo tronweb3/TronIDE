@@ -32,6 +32,11 @@
     "Liberation Mono", "Courier New", monospace;
   --ai-top-bg: #c9f4e9;
   --ai-title: #006180;
+  --ai-task-muted: #545968;
+  --ai-task-running: #0853b5;
+  --ai-task-warning: #805000;
+  --ai-task-success: #146c43;
+  --ai-task-danger: #aa2435;
   --ai-text: #0f7292;
   --ai-input: #fffff6;
   --ai-input-text: #495057;

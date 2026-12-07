@@ -17,6 +17,7 @@
  * limitations under the License.
  */
 
+import { I18nText } from '../../../i18n/react'
 import React from 'react' //eslint-disable-line
 
 interface ErrorRendererProps {
@@ -71,10 +72,19 @@ const ErrorRenderer = ({ message, opt, editor }: ErrorRendererProps) => {
           <span className='h6 font-weight-bold'>{opt.name}</span>
           { opt.item.warning }
           {opt.item.more
-            ? <span><a href={opt.item.more} target='_blank' rel='noopener noreferrer'>more</a></span>
+            ? <span><a href={opt.item.more} target='_blank' rel='noopener noreferrer' onClick={event => event.stopPropagation()}><I18nText message={'more'} /></a></span>
             : <span> </span>
           }
-          <span title={`Position in ${opt.errFile}`}>Pos: {opt.locationString}</span>
+          <button
+            type="button"
+            className="btn btn-link text-left p-0 align-self-start"
+            title={`Position in ${opt.errFile}`}
+            disabled={!opt.location?.start || !opt.location?.end}
+            onClick={event => {
+              event.stopPropagation()
+              handlePointToErrorOnClick(opt.location, opt.fileName)
+            }}
+          ><I18nText message={'Pos:'} /> {opt.locationString}</button>
         </span>
       </div>
     </div>

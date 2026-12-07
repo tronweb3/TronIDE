@@ -24,15 +24,18 @@ import { toBuffer, addHexPrefix } from 'ethereumjs-util'
 import { EventManager } from '../eventManager'
 import * as utils from '../util'
 import { decodeResponse } from './txFormat'
-import { getFunction, getReceiveInterface, getConstructorInterface, visitContracts, tMakeFullTypeDefinition } from './txHelper'
+import { receiptStatus, isSuccessfulReceipt } from './receipt-status'
+import { resolveContract } from './contractResolver'
+import { getFunction, getReceiveInterface, getConstructorInterface, tMakeFullTypeDefinition } from './txHelper'
 
 function addExecutionCosts (txResult, tx, execResult) {
   if (txResult) {
     if (execResult) {
       tx.returnValue = execResult.returnValue
-      if (execResult.gasUsed) tx.executionCost = execResult.gasUsed.toString(10)
+      const used = execResult.gasUsed ?? execResult.executionGasUsed
+      if (used != null) tx.executionCost = used.toString(10)
     }
-    if (txResult.receipt && txResult.receipt.gasUsed) tx.transactionCost = txResult.receipt.gasUsed.toString(10)
+    if (txResult.receipt && txResult.receipt.gasUsed != null) tx.transactionCost = txResult.receipt.gasUsed.toString(10)
   }
 }
 
@@ -49,6 +52,9 @@ export class TxListener {
   _resolvedTransactions
   _api
   _resolvedContracts
+  _resolvedContractsEpoch
+  _resolvedContractsSnapshot
+  _transactionContractSnapshots: WeakMap<object, { contract: any; address: any }>
   _isListening: boolean
   _listenOnNetwork:boolean
   _loopId
@@ -62,18 +68,55 @@ export class TxListener {
     this._api = opt.api
     this._resolvedTransactions = {}
     this._resolvedContracts = {}
+    this._transactionContractSnapshots = new WeakMap()
     this._isListening = false
     this._listenOnNetwork = false
     this._loopId = null
     this.init()
+    let contextGeneration = 0
+    const operationContexts = new WeakMap()
+    const contextEpoch = () => this.executionContext.getProviderContextEpoch?.()
+    opt.event.udapp.register('initiatingTransaction', (_timestamp, transaction) => {
+      if (transaction) {
+        // A workspace transition clears the current compiler registry while
+        // this transaction may still be waiting for its original receipt.
+        let contracts = null
+        try { contracts = this._api.contracts?.() || null } catch (_) {}
+        operationContexts.set(transaction, {
+          generation: contextGeneration,
+          epoch: contextEpoch(),
+          provider: this.executionContext.getProvider(),
+          contracts,
+          pendingTransactionSnapshot: transaction.pendingTransactionSnapshot && { ...transaction.pendingTransactionSnapshot }
+        })
+      }
+    })
+    const takeContext = transaction => {
+      const context = transaction && operationContexts.get(transaction)
+      if (transaction) operationContexts.delete(transaction)
+      return context && {
+        ...context,
+        get stale () { return context.generation !== contextGeneration || context.epoch !== contextEpoch() }
+      }
+    }
+    const emitKnownTransaction = (context, result, transaction = result?.tx) => {
+      if (!transaction || !result?.receipt) return
+      const tx = { ...transaction, pendingTransactionSnapshot: context?.pendingTransactionSnapshot || transaction.pendingTransactionSnapshot, envMode: context?.provider || this.executionContext.getProvider(), status: result.receipt.status }
+      addExecutionCosts(result, tx, null)
+      this.event.trigger('newTransaction', [tx, result.receipt, context?.contracts])
+    }
     this.executionContext.event.register('contextChanged', (context) => {
+      contextGeneration++
+      this._resolvedContracts = {}
       if (this._isListening) {
         this.stopListening()
         this.startListening()
       }
     })
 
-    opt.event.udapp.register('callExecuted', async (error, from, to, data, lookupOnly, txResult) => {
+    opt.event.udapp.register('callExecuted', async (error, from, to, data, lookupOnly, txResult, _timestamp, _payload, transaction) => {
+      const context = takeContext(transaction)
+      if (context?.stale) return
       if (error) return
       // we go for that case if
       // in VM mode
@@ -84,7 +127,10 @@ export class TxListener {
       let returnValue
       let execResult
       if (this.executionContext.isVM()) {
-        execResult = await this.executionContext.web3().eth.getExecutionResultFromSimulator(txResult.transactionHash)
+        try {
+          execResult = await this.executionContext.web3().eth.getExecutionResultFromSimulator(txResult.transactionHash)
+        } catch (error) { return console.log(error) }
+        if (context?.stale) return
         returnValue = execResult.returnValue
       } else {
         returnValue = toBuffer(addHexPrefix(txResult.result))
@@ -95,49 +141,71 @@ export class TxListener {
         input: data,
         hash: txResult.transactionHash ? txResult.transactionHash : 'call' + (from || '') + to + data,
         isCall: true,
+        pendingTransactionSnapshot: context?.pendingTransactionSnapshot,
         returnValue,
         envMode: this.executionContext.getProvider()
       }
 
       addExecutionCosts(txResult, call, execResult)
-      this._resolveTx(call, call, (error, resolvedData) => {
+      // A read-only call need not have a mined receipt. The simulator may
+      // return revert data without raising an RPC error.
+      const receipt = execResult?.exceptionError ? { status: false } : txResult.receipt
+      this._resolveTx(call, receipt, (error, resolvedData) => {
         if (!error) {
-          this.event.trigger('newCall', [call])
+          this.event.trigger('newCall', [call, context?.contracts])
         }
-      })
+      }, context?.contracts)
     })
 
-    opt.event.udapp.register('transactionExecuted', (error, from, to, data, lookupOnly, txResult) => {
-      if (error) return
+    opt.event.udapp.register('transactionExecuted', (error, from, to, data, lookupOnly, txResult, _timestamp, _payload, transaction) => {
+      const context = takeContext(transaction)
+      // A mined TRON transaction can fail on-chain while still carrying the
+      // exact tx and receipt needed by the terminal. Ignore pre-broadcast
+      // failures, but retain mined failures so users can inspect them instead
+      // of seeing the transaction disappear after signing.
+      if (error && (!txResult || !txResult.tx || !txResult.receipt)) return
       if (lookupOnly) return
       // we go for that case if
       // in VM mode
       // in web3 mode && listen remix txs only
       if (!this._isListening) return // we don't listen
+      if (context?.stale) {
+        // Keep mined evidence without resolving it against a new environment.
+        emitKnownTransaction(context, txResult)
+        return
+      }
       if (this._loopId && this.executionContext.getProvider() !== 'vm') return // we seems to already listen on a "web3" network
       if (!this.executionContext.isVM()) {
         const { tx } = txResult
+        tx.pendingTransactionSnapshot = context?.pendingTransactionSnapshot || tx.pendingTransactionSnapshot
         addExecutionCosts(txResult, tx, null)
         tx.envMode = this.executionContext.getProvider()
         tx.status = txResult.receipt.status // 0x0 or 0x1
         this._resolve([tx], () => {
-        })
+        }, context?.contracts)
         return
       }
 
-      this.executionContext.web3().eth.getTransaction(txResult.transactionHash, async (error, tx) => {
+      const transactionWeb3 = this.executionContext.web3()
+      transactionWeb3.eth.getTransaction(txResult.transactionHash, async (error, tx) => {
         if (error) return console.log(error)
+        tx.pendingTransactionSnapshot = context?.pendingTransactionSnapshot || tx.pendingTransactionSnapshot
+        if (context?.stale) return emitKnownTransaction(context, txResult, tx)
 
         let execResult
-        if (this.executionContext.isVM()) {
-          execResult = await this.executionContext.web3().eth.getExecutionResultFromSimulator(txResult.transactionHash)
+        try {
+          execResult = await transactionWeb3.eth.getExecutionResultFromSimulator(txResult.transactionHash)
+        } catch (error) {
+          console.log(error)
+          return emitKnownTransaction(context, txResult, tx)
         }
+        if (context?.stale) return emitKnownTransaction(context, txResult, tx)
 
         addExecutionCosts(txResult, tx, execResult)
         tx.envMode = this.executionContext.getProvider()
         tx.status = txResult.receipt.status // 0x0 or 0x1
         this._resolve([tx], () => {
-        })
+        }, context?.contracts)
       })
     })
   }
@@ -231,8 +299,23 @@ export class TxListener {
     * @return {String} - contract name
     */
   resolvedContract (address) {
-    if (this._resolvedContracts[address]) return this._resolvedContracts[address].name
+    try {
+      const key = utils.addressToHex(address)
+      const contract = key && this._contractCache()[key]
+      if (contract) return contract.name
+    } catch (_) { /* An unknown address has no resolved contract. */ }
     return null
+  }
+
+  _contractCache () {
+    const epoch = this.executionContext?.getProviderContextEpoch?.()
+    const snapshot = this.executionContext?.isVM?.() ? this.executionContext.web3().currentProvider?.snapshotRevision : undefined
+    if (epoch !== this._resolvedContractsEpoch || snapshot !== this._resolvedContractsSnapshot) {
+      this._resolvedContracts = {}
+      this._resolvedContractsEpoch = epoch
+      this._resolvedContractsSnapshot = snapshot
+    }
+    return this._resolvedContracts
   }
 
   /**
@@ -245,6 +328,17 @@ export class TxListener {
     return this._resolvedTransactions[txHash]
   }
 
+  // Bind emitter identity to the original transaction, not the address cache
+  // of whichever provider happens to be current when a late receipt arrives.
+  resolvedTransactionContract (tx, address) {
+    try {
+      const snapshot = this._transactionContractSnapshots?.get(tx)
+      const key = utils.addressToHex(address)
+      if (key && snapshot && key === utils.addressToHex(snapshot.address)) return snapshot.contract
+    } catch (_) { /* Unknown/invalid emitters remain raw unless unambiguous. */ }
+    return null
+  }
+
   _newBlock (block) {
     this.blocks.push(block)
     this._resolve(block.transactions, () => {
@@ -252,7 +346,7 @@ export class TxListener {
     })
   }
 
-  _resolve (transactions, callback) {
+  _resolve (transactions, callback, compilerContracts?) {
     each(transactions, (tx, cb) => {
       this._api.resolveReceipt(tx, (error, receipt) => {
         if (error) return cb(error)
@@ -261,18 +355,21 @@ export class TxListener {
           if (resolvedData) {
             this.event.trigger('txResolved', [tx, receipt, resolvedData])
           }
-          this.event.trigger('newTransaction', [tx, receipt])
+          this.event.trigger('newTransaction', [tx, receipt, compilerContracts])
           cb()
-        })
+        }, compilerContracts)
       })
     }, () => {
       callback()
     })
   }
 
-  _resolveTx (tx, receipt, cb) {
-    const contracts = this._api.contracts()
+  _resolveTx (tx, receipt, cb, compilerContracts?) {
+    const contracts = compilerContracts === undefined ? this._api.contracts() : compilerContracts
     if (!contracts) return cb()
+    // Capture the table for this operation. A late RPC can still decode its
+    // original transaction, but must not populate a replacement context's cache.
+    const resolvedContracts = this._contractCache()
     let fun
     let contract
     if (!tx.to || tx.to === '0x0') { // testrpc returns 0x0 in that case
@@ -282,19 +379,25 @@ export class TxListener {
       const code = tx.input
       contract = this._tryResolveContract(code, contracts, true)
       if (contract) {
-        const address = receipt.contractAddress
-        this._resolvedContracts[address] = contract
-        fun = this._resolveFunction(contract, tx, true)
+        const address = receipt?.contractAddress
+        // Failed/partial creation receipts may have no valid created address.
+        // Still decode their input, but do not manufacture an address cache hit.
+        try {
+          const key = utils.addressToHex(address)
+          if (key) resolvedContracts[key] = contract
+        } catch (_) {}
+        fun = this._resolveFunction(contract, tx, true, receipt)
         if (this._resolvedTransactions[tx.hash]) {
           this._resolvedTransactions[tx.hash].contractAddress = address
         }
+        this._transactionContractSnapshots.set(tx, { contract, address })
         return cb(null, { to: null, contractName: contract.name, function: fun, creationAddress: address })
       }
       return cb()
     } else {
       // first check known contract, resolve against the `runtimeBytecode` if not known
       const to = utils.addressToHex(tx.to)
-      contract = this._resolvedContracts[to]
+      contract = resolvedContracts[to]
       if (!contract) {
         if (!this.executionContext.isVM()) {
           return this.executionContext
@@ -310,8 +413,8 @@ export class TxListener {
                   false
                 )
                 if (contract) {
-                  this._resolvedContracts[to] = contract
-                  const fun = this._resolveFunction(contract, tx, false)
+                  resolvedContracts[to] = contract
+                  const fun = this._resolveFunction(contract, tx, false, receipt)
                   return cb(null, {
                     to: tx.to,
                     contractName: contract.name,
@@ -329,8 +432,8 @@ export class TxListener {
           if (code) {
             const contract = this._tryResolveContract(code, contracts, false)
             if (contract) {
-              this._resolvedContracts[tx.to] = contract
-              const fun = this._resolveFunction(contract, tx, false)
+              resolvedContracts[to] = contract
+              const fun = this._resolveFunction(contract, tx, false, receipt)
               return cb(null, { to: tx.to, contractName: contract.name, function: fun })
             }
           }
@@ -339,18 +442,20 @@ export class TxListener {
         return
       }
       if (contract) {
-        fun = this._resolveFunction(contract, tx, false)
+        fun = this._resolveFunction(contract, tx, false, receipt)
         return cb(null, { to: tx.to, contractName: contract.name, function: fun })
       }
       return cb()
     }
   }
 
-  _resolveFunction (contract, tx, isCtor) {
+  _resolveFunction (contract, tx, isCtor, receipt) {
     if (!contract) {
       console.log('txListener: cannot resolve contract - contract is null')
       return
     }
+    if (!this._transactionContractSnapshots) this._transactionContractSnapshots = new WeakMap()
+    this._transactionContractSnapshots.set(tx, { contract, address: isCtor ? null : tx.to })
     const abi = contract.object.abi
     const inputData = tx.input.replace('0x', '')
     if (!isCtor) {
@@ -364,7 +469,10 @@ export class TxListener {
             fn: fn,
             params: this._decodeInputParams(inputData.substring(8), fnabi)
           }
-          if (tx.returnValue) {
+          // Revert bytes are diagnostics, not ABI return values. Keep the raw
+          // buffer and decoded input; never infer the outcome from a selector.
+          const status = receiptStatus(receipt)
+          if (tx.returnValue && (isSuccessfulReceipt(status) || (tx.isCall && status == null))) {
             this._resolvedTransactions[tx.hash].decodedReturnValue = decodeResponse(tx.returnValue, fnabi)
           }
           return this._resolvedTransactions[tx.hash]
@@ -404,15 +512,7 @@ export class TxListener {
   }
 
   _tryResolveContract (codeToResolve, compiledContracts, isCreation) {
-    let found = null
-    visitContracts(compiledContracts, (contract) => {
-      const bytes = isCreation ? contract.object.evm.bytecode.object : contract.object.evm.deployedBytecode.object
-      if (utils.compareByteCode(codeToResolve, '0x' + bytes)) {
-        found = contract
-        return true
-      }
-    })
-    return found
+    return resolveContract(codeToResolve, compiledContracts, isCreation)
   }
 
   _decodeInputParams (data, abi) {

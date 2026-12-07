@@ -18,19 +18,23 @@
  */
 
 'use strict'
-var yo = require('yo-yo')
+const { html: yo, i18nText } = require('../../../../../libs/remix-ui/i18n/dom')
 var copyToClipboard = require('./copy-to-clipboard')
 
 // -------------- styling ----------------------
 var csjs = require('csjs-inject')
 var remixLib = require('@remix-project/remix-lib')
-var debuggerUI = require('@remix-ui/debugger-ui')
+var debuggerUI = require('../../../../../libs/remix-ui/debugger-ui/src/lib/debug-trace-capability')
 
 var EventManager = require('../../lib/events')
 var helper = require('../../lib/helper')
 var modalDialog = require('./modal-dialog-custom')
 var typeConversion = remixLib.execution.typeConversion
 var globlalRegistry = require('../../global/registry')
+var transactionStatus = require('./transaction-status')
+const { normalizeTronResourceUsage } = require('../lib/tron-resource-accounting')
+const { decodedValue, displayEvent } = require('./transaction-display')
+const { resolveWorkspaceOutput } = require('../lib/workspace-output-scopes')
 
 const tronExplorerLinks = {
   main: { tx: 'https://tronscan.org/#/transaction/', address: 'https://tronscan.org/#/address/' },
@@ -42,6 +46,7 @@ function tronExplorerLink (blockchain, type, value) {
   if (!value || !blockchain || blockchain.getProvider() === 'vm') return null
   const networkStatus = blockchain.getCurrentNetworkStatus && blockchain.getCurrentNetworkStatus()
   const networkId = networkStatus && networkStatus.network && networkStatus.network.id
+  if (type === 'tx') value = String(value).replace(/^0x/i, '')
   return tronExplorerLinks[networkId] && tronExplorerLinks[networkId][type] ? tronExplorerLinks[networkId][type] + value : null
 }
 
@@ -198,12 +203,12 @@ class TxLogger {
       }
     })
 
-    this.txListener.event.register('newTransaction', (tx, receipt) => {
-      log(this, tx, receipt)
+    this.txListener.event.register('newTransaction', (tx, receipt, compilerContracts) => {
+      log(this, tx, receipt, compilerContracts)
     })
 
-    this.txListener.event.register('newCall', (tx) => {
-      log(this, tx, null)
+    this.txListener.event.register('newCall', (tx, compilerContracts) => {
+      log(this, tx, null, compilerContracts)
     })
 
     this.terminal.updateJournal({ type: 'select', value: 'unknownTransaction' })
@@ -229,27 +234,32 @@ function debug (e, data, self) {
   window?.gtag('event', 'click', { event_category: 'logger_user_action', event_label: 'logger_debug' })
 }
 
-function log (self, tx, receipt) {
+function log (self, tx, receipt, initiatingContracts) {
+  const logScoped = (command, data) => {
+    const workspace = resolveWorkspaceOutput(tx.pendingTransactionSnapshot?.workspace, tx.pendingTransactionSnapshot?.workspaceOutputId)
+    if (typeof workspace === 'string' && workspace && command.forWorkspace) command.forWorkspace(workspace, data)
+    else command(data)
+  }
   var resolvedTransaction = self.txListener.resolvedTransaction(tx.hash)
   if (resolvedTransaction) {
-    var compiledContracts = null
-    if (self._deps.compilersArtefacts.__last) {
+    var compiledContracts = initiatingContracts === undefined ? null : initiatingContracts
+    if (initiatingContracts === undefined && self._deps.compilersArtefacts.__last) {
       compiledContracts = self._deps.compilersArtefacts.__last.getContracts()
     }
     self.eventsDecoder.parseLogs(tx, resolvedTransaction.contractName, compiledContracts, (error, logs) => {
       if (!error) {
-        self.logKnownTX({ tx: tx, receipt: receipt, resolvedData: resolvedTransaction, logs: logs })
+        logScoped(self.logKnownTX, { tx: tx, receipt: receipt, resolvedData: resolvedTransaction, logs: logs })
       } else {
         // Log decoding can fail for a freshly broadcast tx (e.g. receipt/logs not
         // yet populated). Still render the known transaction so the terminal shows
         // status/hash/from/to instead of staying stuck on "pending...".
         console.error(error)
-        self.logKnownTX({ tx: tx, receipt: receipt, resolvedData: resolvedTransaction, logs: null })
+        logScoped(self.logKnownTX, { tx: tx, receipt: receipt, resolvedData: resolvedTransaction, logs: null })
       }
     })
   } else {
     // contract unknown - just displaying raw tx.
-    self.logUnknownTX({ tx: tx, receipt: receipt })
+    logScoped(self.logUnknownTX, { tx: tx, receipt: receipt })
   }
 }
 
@@ -265,13 +275,12 @@ function renderKnownTransaction (self, data, blockchain) {
         ${context(self, { from, to, data }, blockchain)}
         <div class=${css.buttons}>
           <button
+            type="button"
             class="${css.debug} btn btn-primary btn-sm"
             data-shared="txLoggerDebugButton"
             data-id="txLoggerDebugButton${data.tx.hash}"
             onclick=${(e) => debug(e, data, self)}
-          >
-            Debug
-          </div>
+          > ${i18nText('Debug')} </button>
         </div>
         <i class="${css.arrow} fas fa-angle-down"></i>
       </div>
@@ -282,7 +291,7 @@ function renderKnownTransaction (self, data, blockchain) {
 
 function renderCall (self, data) {
   var to = data.resolvedData.contractName + '.' + data.resolvedData.fn
-  var from = data.tx.from ? data.tx.from : ' - '
+  var from = data.tx.from ? remixLib.util.addressToBase58(data.tx.from) : ' - '
   var input = data.tx.input ? helper.shortenHexData(data.tx.input) : ''
   var obj = { from, to }
   var txType = 'call'
@@ -291,13 +300,13 @@ function renderCall (self, data) {
       <div class="${css.log}" onclick=${e => txDetails(e, tx, data, obj, self)}>
         ${checkTxStatus(data.tx, txType)}
         <span class=${css.txLog}>
-          <span class=${css.tx}>[call]</span>
-          <div class=${css.txItem}><span class=${css.txItemTitle}>from:</span> ${from}</div>
-          <div class=${css.txItem}><span class=${css.txItemTitle}>to:</span> ${to}</div>
+          <span class=${css.tx}>${i18nText('[call]')}</span>
+          <div class=${css.txItem}><span class=${css.txItemTitle}>${i18nText('from:')}</span> ${from}</div>
+          <div class=${css.txItem}><span class=${css.txItemTitle}>${i18nText('to:')}</span> ${to}</div>
           <div class=${css.txItem}><span class=${css.txItemTitle}>data:</span> ${input}</div>
         </span>
         <div class=${css.buttons}>
-          <div class="${css.debug} btn btn-primary btn-sm" onclick=${(e) => debug(e, data, self)}>Debug</div>
+          <button type="button" class="${css.debug} btn btn-primary btn-sm" onclick=${(e) => debug(e, data, self)}>${i18nText('Debug')}</button>
         </div>
         <i class="${css.arrow} fas fa-angle-down"></i>
       </div>
@@ -317,7 +326,7 @@ function renderUnknownTransaction (self, data, blockchain) {
         ${checkTxStatus(data.receipt || data.tx, txType)}
         ${context(self, { from, to, data }, blockchain)}
         <div class=${css.buttons}>
-          <div class="${css.debug} btn btn-primary btn-sm" onclick=${(e) => debug(e, data, self)}>Debug</div>
+          <button type="button" class="${css.debug} btn btn-primary btn-sm" onclick=${(e) => debug(e, data, self)}>${i18nText('Debug')}</button>
         </div>
         <i class="${css.arrow} fas fa-angle-down"></i>
       </div>
@@ -329,20 +338,20 @@ function renderUnknownTransaction (self, data, blockchain) {
 function renderEmptyBlock (self, data) {
   return yo`
     <span class=${css.txLog}>
-      <span class='${css.tx}'><div class=${css.txItem}>[<span class=${css.txItemTitle}>block:${data.block.number} - </span> 0 transactions]</span></span>
+      <span class='${css.tx}'><div class=${css.txItem}>[<span class=${css.txItemTitle}>block:${data.block.number} - </span> ${i18nText('0 transactions]')}</span></span>
     </span>`
 }
 
 function checkTxStatus (tx, type) {
-  if (tx.status === '0x1' || tx.status === true) {
+  if (transactionStatus.isSuccessfulReceipt(tx)) {
     return yo`<i class="${css.txStatus} ${css.succeeded} fas fa-check-circle"></i>`
   }
   if (type === 'call' || type === 'unknownCall') {
-    return yo`<i class="${css.txStatus} ${css.call}">call</i>`
-  } else if (tx.status === '0x0' || tx.status === false) {
+    return yo`<i class="${css.txStatus} ${css.call}">${i18nText('call')}</i>`
+  } else if (transactionStatus.isFailedReceipt(tx)) {
     return yo`<i class="${css.txStatus} ${css.failed} fas fa-times-circle"></i>`
   } else {
-    return yo`<i class="${css.txStatus} ${css.notavailable} fas fa-circle-thin" title='Status not available' ></i>`
+    return yo`<i class="${css.txStatus} ${css.notavailable} fas fa-circle-thin" data-i18n-title='Status not available' title='Status not available' ></i>`
   }
 }
 
@@ -364,15 +373,15 @@ function context (self, opts, blockchain) {
     return yo`
       <div>
         <span class=${css.txLog}>
-          <span class=${css.tx}>[VM (Tron)]</span>
-          <div class=${css.txItem}><span class=${css.txItemTitle}>from:</span> ${from}</div>
-          <div class=${css.txItem}><span class=${css.txItemTitle}>to:</span> ${to}</div>
-          <div class=${css.txItem}><span class=${css.txItemTitle}>value:</span> ${value} sun</div>
+          <span class=${css.tx}>${i18nText('[VM (Tron)]')}</span>
+          <div class=${css.txItem}><span class=${css.txItemTitle}>${i18nText('from:')}</span> ${from}</div>
+          <div class=${css.txItem}><span class=${css.txItemTitle}>${i18nText('to:')}</span> ${to}</div>
+          <div class=${css.txItem}><span class=${css.txItemTitle}>${i18nText('value:')}</span> ${value} sun</div>
           <div class=${css.txItem}><span class=${css.txItemTitle}>tokenId:</span> ${tokenId}</div>
           <div class=${css.txItem}><span class=${css.txItemTitle}>tokenValue:</span> ${tokenValue}</div>
           <div class=${css.txItem}><span class=${css.txItemTitle}>data:</span> ${input}</div>
-          <div class=${css.txItem}><span class=${css.txItemTitle}>logs:</span> ${logs}</div>
-          <div class=${css.txItem}><span class=${css.txItemTitle}>hash:</span> ${hash}</div>
+          <div class=${css.txItem}><span class=${css.txItemTitle}>${i18nText('logs:')}</span> ${logs}</div>
+          <div class=${css.txItem}><span class=${css.txItemTitle}>${i18nText('hash:')}</span> ${hash}</div>
         </span>
       </div>`
   } else if (blockchain.getProvider() !== 'vm' && data.resolvedData) {
@@ -380,14 +389,14 @@ function context (self, opts, blockchain) {
       <div>
         <span class=${css.txLog}>
         <span class='${css.tx}'>[block:${block} txIndex:${i}]</span>
-          <div class=${css.txItem}><span class=${css.txItemTitle}>from:</span> ${from}</div>
-          <div class=${css.txItem}><span class=${css.txItemTitle}>to:</span> ${to}</div>
-          <div class=${css.txItem}><span class=${css.txItemTitle}>value:</span> ${value} sun</div>
+          <div class=${css.txItem}><span class=${css.txItemTitle}>${i18nText('from:')}</span> ${from}</div>
+          <div class=${css.txItem}><span class=${css.txItemTitle}>${i18nText('to:')}</span> ${to}</div>
+          <div class=${css.txItem}><span class=${css.txItemTitle}>${i18nText('value:')}</span> ${value} sun</div>
           <div class=${css.txItem}><span class=${css.txItemTitle}>tokenId:</span> ${tokenId}</div>
           <div class=${css.txItem}><span class=${css.txItemTitle}>tokenValue:</span> ${tokenValue}</div>
           <div class=${css.txItem}><span class=${css.txItemTitle}>data:</span> ${input}</div>
-          <div class=${css.txItem}><span class=${css.txItemTitle}>logs:</span> ${logs}</div>
-          <div class=${css.txItem}><span class=${css.txItemTitle}>hash:</span> ${hash}</div>
+          <div class=${css.txItem}><span class=${css.txItemTitle}>${i18nText('logs:')}</span> ${logs}</div>
+          <div class=${css.txItem}><span class=${css.txItemTitle}>${i18nText('hash:')}</span> ${hash}</div>
         </span>
       </div>`
   } else {
@@ -397,9 +406,9 @@ function context (self, opts, blockchain) {
       <div>
         <span class=${css.txLog}>
           <span class='${css.tx}'>[block:${block} txIndex:${i}]</span>
-          <div class=${css.txItem}><span class=${css.txItemTitle}>from:</span> ${from}</div>
-          <div class=${css.txItem}><span class=${css.txItemTitle}>to:</span> ${to}</div>
-          <div class=${css.txItem}><span class=${css.txItemTitle}>value:</span> ${value} sun</div>
+          <div class=${css.txItem}><span class=${css.txItemTitle}>${i18nText('from:')}</span> ${from}</div>
+          <div class=${css.txItem}><span class=${css.txItemTitle}>${i18nText('to:')}</span> ${to}</div>
+          <div class=${css.txItem}><span class=${css.txItemTitle}>${i18nText('value:')}</span> ${value} sun</div>
         </span>
       </div>`
   }
@@ -450,11 +459,12 @@ function txDetails (e, tx, data, obj, self) {
     log.removeChild(arrow)
     log.appendChild(arrowUp)
     var output = data?.tx?.returnValue
-    var outputBase16 = Array.isArray(output) && output?.length > 0 ? output && '0x' + output.map(byte => byte.toString(16).padStart(2, '0')).join('') : output
+    var outputBase16 = Array.isArray(output) || output instanceof Uint8Array ? '0x' + Array.from(output, byte => byte.toString(16).padStart(2, '0')).join('') : output
     table = createTable({
       blockchain: self.blockchain,
+      receipt: data.receipt,
       hash: data.tx.hash,
-      status: data.receipt ? data.receipt.status : null,
+      status: data.receipt ? transactionStatus.receiptStatus(data.receipt) : null,
       isCall: data.tx.isCall,
       contractAddress: data.tx.contractAddress,
       data: data.tx,
@@ -463,8 +473,8 @@ function txDetails (e, tx, data, obj, self) {
       gas: data.tx.gas,
       input: data.tx.input,
       output: outputBase16,
-      'decoded input': data.resolvedData && data.resolvedData.params ? JSON.stringify(typeConversion.stringify(data.resolvedData.params), null, '\t') : ' - ',
-      'decoded output': data.resolvedData && data.resolvedData.decodedReturnValue ? JSON.stringify(typeConversion.stringify(data.resolvedData.decodedReturnValue), null, '\t') : ' - ',
+      'decoded input': data.resolvedData && data.resolvedData.params ? JSON.stringify(decodedValue(data.resolvedData.params), null, '\t') : ' - ',
+      'decoded output': data.resolvedData && data.resolvedData.decodedReturnValue ? JSON.stringify(decodedValue(data.resolvedData.decodedReturnValue), null, '\t') : ' - ',
       logs: data.logs,
       val: data.tx.value,
       tokenId: data.tx.tokenId,
@@ -481,17 +491,17 @@ function createTable (opts) {
   if (!opts.isCall) {
     var msg = ''
     if (opts.status !== undefined && opts.status !== null) {
-      if (opts.status === '0x0' || opts.status === false) {
+      if (transactionStatus.isFailedReceipt(opts.status)) {
         msg = ' Transaction mined but execution failed'
-      } else if (opts.status === '0x1' || opts.status === true) {
-        msg = ' Transaction mined and execution succeed'
+      } else if (transactionStatus.isSuccessfulReceipt(opts.status)) {
+        msg = ' Transaction mined and execution succeeded'
       }
     } else {
       msg = ' Status not available at the moment'
     }
     table.appendChild(yo`
       <tr class="${css.tr}">
-        <td class="${css.td}" data-shared="key_${opts.hash}"> status </td>
+        <td class="${css.td}" data-shared="key_${opts.hash}"> ${i18nText('status')} </td>
         <td class="${css.td}" data-id="txLoggerTableStatus${opts.hash}" data-shared="pair_${opts.hash}">${opts.status}${msg}</td>
       </tr>`)
   }
@@ -499,7 +509,7 @@ function createTable (opts) {
   const txLink = tronExplorerLink(opts.blockchain, 'tx', opts.hash)
   var transactionHash = yo`
     <tr class="${css.tr}">
-      <td class="${css.td}" data-shared="key_${opts.hash}"> transaction hash </td>
+      <td class="${css.td}" data-shared="key_${opts.hash}"> ${i18nText('transaction hash')} </td>
       <td class="${css.td}" data-id="txLoggerTableHash${opts.hash}" data-shared="pair_${opts.hash}">${txLink ? yo`<a href="${txLink}" target="_blank" rel="noopener noreferrer">${opts.hash}</a>` : opts.hash}
         ${copyToClipboard(() => opts.hash)}
       </td>
@@ -511,7 +521,7 @@ function createTable (opts) {
   const contractLink = tronExplorerLink(opts.blockchain, 'address', contractBase58Address)
   var contractAddress = yo`
     <tr class="${css.tr}">
-      <td class="${css.td}" data-shared="key_${opts.hash}"> contract address </td>
+      <td class="${css.td}" data-shared="key_${opts.hash}"> ${i18nText('contract address')} </td>
       <td class="${css.td}" data-id="txLoggerTableContractAddress${opts.hash}" data-shared="pair_${opts.hash}">${contractLink ? yo`<a href="${contractLink}" target="_blank" rel="noopener noreferrer">${contractBase58Address}</a>` : opts.contractAddress}
         ${copyToClipboard(() => opts.contractAddress)}
       </td>
@@ -524,7 +534,7 @@ function createTable (opts) {
   }
   var from = yo`
     <tr class="${css.tr}">
-      <td class="${css.td} ${css.tableTitle}" data-shared="key_${opts.hash}"> from </td>
+      <td class="${css.td} ${css.tableTitle}" data-shared="key_${opts.hash}"> ${i18nText('from')} </td>
       <td class="${css.td}" data-id="txLoggerTableFrom${opts.hash}" data-shared="pair_${opts.hash}">${opts.from}
         ${copyToClipboard(() => opts.from)}
       </td>
@@ -534,71 +544,49 @@ function createTable (opts) {
 
   var toHash
   var data = opts.data // opts.data = data.tx
-  if (data.to) {
-    data.to = remixLib.util.addressToBase58(data.to)
-  }
-  if (data.to) {
-    toHash = opts.to + ' ' + data.to
+  const toAddress = data.to ? remixLib.util.addressToBase58(data.to) : ''
+  if (toAddress) {
+    toHash = opts.to + ' ' + toAddress
   } else {
     toHash = opts.to
   }
   var to = yo`
     <tr class="${css.tr}">
-    <td class="${css.td}" data-shared="key_${opts.hash}"> to </td>
+    <td class="${css.td}" data-shared="key_${opts.hash}"> ${i18nText('to')} </td>
     <td class="${css.td}" data-id="txLoggerTableTo${opts.hash}" data-shared="pair_${opts.hash}">${toHash}
-      ${copyToClipboard(() => data.to ? data.to : toHash)}
+      ${copyToClipboard(() => toAddress || toHash)}
     </td>
     </tr>
   `
   if (opts.to) table.appendChild(to)
 
-  var gas = yo`
-    <tr class="${css.tr}">
-      <td class="${css.td}" data-shared="key_${opts.hash}"> fee </td>
-      <td class="${css.td}" data-id="txLoggerTableGas${opts.hash}" data-shared="pair_${opts.hash}">${opts.gas} fee
-        ${copyToClipboard(() => opts.gas)}
-      </td>
-    </tr>
-  `
-  if (opts.gas) table.appendChild(gas)
-
+  const isVM = opts.data.envMode === 'vm'
   var callWarning = ''
   if (opts.isCall) {
     callWarning = '(Cost only applies when called by a contract)'
   }
-  if (opts.transactionCost) {
+  // Show one measured cost, never the transaction's gas budget as a fee.
+  const cost = opts.transactionCost ?? (opts.isCall ? opts.executionCost : null)
+  if (cost != null) {
     table.appendChild(yo`
     <tr class="${css.tr}">
-      <td class="${css.td}" data-shared="key_${opts.hash}"> transaction cost </td>
-      <td class="${css.td}" data-id="txLoggerTableTransactionCost${opts.hash}" data-shared="pair_${opts.hash}">${opts.transactionCost} fee ${callWarning}
-        ${copyToClipboard(() => opts.transactionCost)}
+      <td class="${css.td}" data-shared="key_${opts.hash}"> ${i18nText(isVM ? 'Gas used (VM simulation)' : 'Transaction fee (SUN)')} </td>
+      <td class="${css.td}" data-id="txLoggerTableTransactionCost${opts.hash}" data-shared="pair_${opts.hash}">${cost} ${callWarning}
+        ${copyToClipboard(() => cost)}
       </td>
     </tr>`)
   }
 
-  if (opts.executionCost) {
-    table.appendChild(yo`
-    <tr class="${css.tr}">
-      <td class="${css.td}" data-shared="key_${opts.hash}"> execution cost </td>
-      <td class="${css.td}" data-id="txLoggerTableExecutionHash${opts.hash}" data-shared="pair_${opts.hash}">${opts.executionCost} fee ${callWarning}
-        ${copyToClipboard(() => opts.executionCost)}
-      </td>
-    </tr>`)
+  if (!isVM && !opts.isCall) {
+    const usage = normalizeTronResourceUsage(opts.receipt)
+    for (const [label, amount] of [['Energy', usage.energyUsageTotal], ['Bandwidth', usage.netUsage]]) {
+      if (amount != null) table.appendChild(yo`<tr class="${css.tr}"><td class="${css.td}">${i18nText(label)}</td><td class="${css.td}">${amount}</td></tr>`)
+    }
   }
-
-  var hash = yo`
-    <tr class="${css.tr}">
-      <td class="${css.td}" data-shared="key_${opts.hash}"> hash </td>
-      <td class="${css.td}" data-id="txLoggerTableHash${opts.hash}" data-shared="pair_${opts.hash}">${opts.hash}
-        ${copyToClipboard(() => opts.hash)}
-      </td>
-    </tr>
-  `
-  if (opts.hash) table.appendChild(hash)
 
   var input = yo`
     <tr class="${css.tr}">
-      <td class="${css.td}" data-shared="key_${opts.hash}"> input </td>
+      <td class="${css.td}" data-shared="key_${opts.hash}"> ${i18nText('input')} </td>
       <td class="${css.td}" data-id="txLoggerTableInput${opts.hash}" data-shared="pair_${opts.hash}">${helper.shortenHexData(opts.input)}
         ${copyToClipboard(() => opts.input)}
       </td>
@@ -608,7 +596,7 @@ function createTable (opts) {
 
   var output = yo`
     <tr class="${css.tr}">
-      <td class="${css.td}" data-shared="key_${opts.hash}"> output </td>
+      <td class="${css.td}" data-shared="key_${opts.hash}"> ${i18nText('output')} </td>
       <td class="${css.td}" data-id="txLoggerTableInput${opts.hash}" data-shared="pair_${opts.hash}">${opts.output}
         ${copyToClipboard(() => opts.output)}
       </td>
@@ -619,7 +607,7 @@ function createTable (opts) {
   if (opts['decoded input']) {
     var inputDecoded = yo`
     <tr class="${css.tr}">
-      <td class="${css.td}" data-shared="key_${opts.hash}"> decoded input </td>
+      <td class="${css.td}" data-shared="key_${opts.hash}"> ${i18nText('decoded input')} </td>
       <td class="${css.td}" data-id="txLoggerTableDecodedInput${opts.hash}" data-shared="pair_${opts.hash}">${opts['decoded input']}
         ${copyToClipboard(() => opts['decoded input'])}
       </td>
@@ -630,7 +618,7 @@ function createTable (opts) {
   if (opts['decoded output']) {
     var outputDecoded = yo`
     <tr class="${css.tr}">
-      <td class="${css.td}" data-shared="key_${opts.hash}"> decoded output </td>
+      <td class="${css.td}" data-shared="key_${opts.hash}"> ${i18nText('decoded output')} </td>
       <td class="${css.td}" id="decodedoutput" data-id="txLoggerTableDecodedOutput${opts.hash}" data-shared="pair_${opts.hash}">${opts['decoded output']}
         ${copyToClipboard(() => opts['decoded output'])}
       </td>
@@ -638,26 +626,25 @@ function createTable (opts) {
     table.appendChild(outputDecoded)
   }
 
-  var stringified = ' - '
-  if (opts.logs && opts.logs.decoded) {
-    stringified = typeConversion.stringify(opts.logs.decoded)
+  if (opts.logs) {
+    const decoded = JSON.stringify((opts.logs.decoded || []).map(displayEvent), null, 2)
+    const raw = JSON.stringify(opts.logs.raw || [], null, 2)
+    table.appendChild(yo`
+      <tr class="${css.tr}">
+        <td class="${css.td}">${i18nText('logs')}</td>
+        <td class="${css.td}" id="logs" data-id="txLoggerTableLogs${opts.hash}">
+          ${(opts.logs.decoded || []).some(log => log.uncertainNames === true) ? yo`<div role="note" data-id="txLoggerEventNamesNotice${opts.hash}">${i18nText('Some event parameter names are uncertain because the emitter is unknown and matching ABIs disagree. Agreed names are retained; other names use positions.')}</div>` : ''}
+          <pre class="mb-0" style="white-space:pre-wrap">${decoded}</pre>
+          ${copyToClipboard(() => decoded, 'Copy decoded events')}
+          <details><summary>${i18nText('Raw logs')}</summary><pre style="white-space:pre-wrap">${raw}</pre>${copyToClipboard(() => raw, 'Copy raw logs')}</details>
+        </td>
+      </tr>`)
   }
-  var logs = yo`
-    <tr class="${css.tr}">
-      <td class="${css.td}" data-shared="key_${opts.hash}"> logs </td>
-      <td class="${css.td}" id="logs" data-id="txLoggerTableLogs${opts.hash}" data-shared="pair_${opts.hash}">
-        ${JSON.stringify(stringified, null, '\t')}
-        ${copyToClipboard(() => JSON.stringify(stringified, null, '\t'))}
-        ${copyToClipboard(() => JSON.stringify(opts.logs.raw || '0'))}
-      </td>
-    </tr>
-  `
-  if (opts.logs) table.appendChild(logs)
 
   var val = opts.val != null ? typeConversion.toInt(opts.val) : 0
   val = yo`
     <tr class="${css.tr}">
-      <td class="${css.td}" data-shared="key_${opts.hash}"> value </td>
+      <td class="${css.td}" data-shared="key_${opts.hash}"> ${i18nText('value')} </td>
       <td class="${css.td}" data-id="txLoggerTableValue${opts.hash}" data-shared="pair_${opts.hash}">${val} sun
         ${copyToClipboard(() => `${typeConversion.toInt(opts.val)} sun`)}
       </td>

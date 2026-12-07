@@ -1,6 +1,6 @@
 import { test, expect, Page } from '@playwright/test'
 import { keccak256 } from 'js-sha3'
-import { dismissWelcomeModal } from './helpers'
+import { dismissWelcomeModal, expandRunModule, ensureFilePanel, useBuiltinCompiler } from './helpers'
 
 // TC-VM-002 / TC-VM-003: state-changing calls update VM state correctly, and
 // reverting calls surface a failed transaction (they are not reported as
@@ -9,7 +9,8 @@ import { dismissWelcomeModal } from './helpers'
 async function compileAndOpenUdapp (page: Page, file: string, contractName: string) {
   await page.goto('/')
   await dismissWelcomeModal(page)
-  await page.locator('[data-id="landingWorkspaceStatus"]').waitFor({ timeout: 30_000 })
+  // Reload restores the active editor tab; Home need not be visible.
+  await ensureFilePanel(page)
 
   const sourceFile = page.locator(`[data-id="treeViewLitreeViewItemcontracts/${file}"]`)
   if (!await sourceFile.isVisible()) {
@@ -18,6 +19,8 @@ async function compileAndOpenUdapp (page: Page, file: string, contractName: stri
   await sourceFile.click()
 
   await page.locator('#icon-panel div[plugin="solidity"]').click()
+  // These cases verify the VM, not availability of the external TVM compiler CDN.
+  await useBuiltinCompiler(page)
   await page.locator('*[data-id="compilerContainerCompileBtn"]').click()
   await expect(page.locator('*[data-id="compiledContracts"]')).toContainText(contractName, { timeout: 30_000 })
 
@@ -35,17 +38,51 @@ test.describe('JavaScript VM (Tron) state changes and reverts', () => {
 
     const instance = page.locator('.instance, *[data-id^="instance"]').first()
     await expect(instance).toBeVisible({ timeout: 30_000 })
+    await expect(instance.getByRole('button', { name: 'Expand Storage contract instance' })).toBeVisible()
+    await expect(instance.getByRole('button', { name: 'Copy contract address' })).toBeVisible()
+    await expect(instance.getByRole('button', { name: 'Remove Storage contract instance' })).toBeVisible()
     await instance.locator('[data-id="universalDappUiTitleExpander"]').click()
+
+    // Pin the displayed value before the write so the UI can prove it does not
+    // leave that old result looking current afterward.
+    await instance.locator('button[title="retrieve - call"]', { hasText: 'retrieve' }).click()
+    await expect(instance.locator('[data-contract-call-result="read"]')).toContainText('0', { timeout: 15_000 })
 
     // store(42) — a state-changing transaction.
     await page.locator('#runTabView input[title="uint256 num"]').fill('42')
     await instance.locator('button[title="store - transact (not payable)"]', { hasText: 'store' }).click()
+    await expect(instance.locator('[data-id="contractCallResultStale"]')).toContainText('call again', { timeout: 15_000 })
 
     // retrieve() — view call must reflect the stored value.
     await instance.locator('button[title="retrieve - call"]', { hasText: 'retrieve' }).click()
     const decoded = page.locator('*[data-id="treeViewDiv0"]')
     await expect(decoded).toContainText('uint256', { timeout: 15_000 })
     await expect(decoded).toContainText('42')
+
+    // Keyboard disclosure must retain the original compact layout. Native
+    // buttons must not inherit the 100px action-button rule and hide inputs.
+    const parameters = instance.locator('[class^="contractProperty"]').filter({ has: page.locator('input[title="uint256 num"]') })
+    const expand = parameters.locator('[data-id="expandMethodParameters"]')
+    const collapse = parameters.locator('[data-id="collapseMethodParameters"]')
+    await expect(expand).toHaveCSS('width', '12px')
+    const singleInput = parameters.locator('input[title="uint256 num"]')
+    expect((await singleInput.boundingBox())!.width).toBeGreaterThan(50)
+    await expand.press('Enter')
+    const expandedInput = parameters.locator('[data-id="multiParamManagerInputnum"]')
+    await expect(expandedInput).toBeFocused()
+    await expect(expandedInput).toHaveValue('"42"')
+    const headerWidth = (await collapse.boundingBox())!.width
+    expect(headerWidth).toBeGreaterThan(100)
+    await expandedInput.fill('43')
+    await parameters.getByRole('button', { name: 'transact', exact: true }).click()
+    await instance.locator('button[title="retrieve - call"]', { hasText: 'retrieve' }).click()
+    await expect(decoded).toContainText('43')
+    await collapse.press('Space')
+    await expect(expand).toBeFocused()
+    await expect(singleInput).toHaveValue('"43"')
+    const callLog = ((await page.locator('[data-id="terminalJournal"]').textContent()) || '').replace(/\s+/g, ' ')
+    expect(callLog).toMatch(/\[call\].*from:\s*T[1-9A-HJ-NP-Za-km-z]{33}/)
+    expect(callLog).not.toMatch(/\[call\].*from:\s*0x[0-9a-f]{40}/i)
   })
 
   test('TC-VM-003: a reverting call is reported as a failed transaction, not success', async ({ page }) => {
@@ -69,6 +106,14 @@ test.describe('JavaScript VM (Tron) state changes and reverts', () => {
     // failure signal that a reverting call produces and a deploy never does.)
     const journal = page.locator('*[data-id="terminalJournal"]')
     await expect(journal).toContainText(/revert|errored|execution failed/i, { timeout: 30_000 })
+    expect(((await journal.textContent()) || '').replace(/\s+/g, ' ')).not.toMatch(/VM error:\s*revert\.\s*revert\b/i)
+    await expandRunModule(page, 'transactionHistoryCard')
+    const historyRows = page.locator('[data-id="transactionHistoryRow"]')
+    await expect(historyRows).toHaveCount(2)
+    await expect(historyRows.nth(0).locator('summary')).toContainText('Failed')
+    await expect(historyRows.nth(0).locator('summary')).not.toContainText('Success')
+    await expect(historyRows.nth(1).locator('summary')).toContainText('Success')
+    await expect(historyRows.nth(1).locator('summary')).not.toContainText('Failed')
   })
 
   test('TC-VM-007: ten consecutive deploys each produce a distinct instance (no polling hang)', async ({ page }) => {
@@ -137,6 +182,9 @@ test.describe('JavaScript VM (Tron) state changes and reverts', () => {
     const storagePanel = page.locator('#storagepanel')
     await expect(storagePanel).toContainText(new RegExp(expectedSlot.slice(0, 12), 'i'), { timeout: 30_000 })
     await expect(storagePanel).toContainText(/2a/i)
+    await expect(page.getByRole('button', { name: 'Step backward' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Step into' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Jump to next breakpoint' })).toBeVisible()
   })
 
   test('TC-VM-010: library linking and CREATE2 deploys survive the tvmjs APIs', async ({ page }) => {
@@ -183,7 +231,7 @@ test.describe('JavaScript VM (Tron) state changes and reverts', () => {
     expect(journal).not.toMatch(/make.*errored/i)
     await instance.locator('button[title*="last"]', { hasText: 'last' }).click()
     const lastValue = page.locator('*[data-id="treeViewDiv0"]').last()
-    await expect(lastValue).toContainText(/T\w{20,}|0x[0-9a-fA-F]{6,}/, { timeout: 15_000 })
+    await expect(lastValue).toContainText(/T[1-9A-HJ-NP-Za-km-z]{33}/, { timeout: 15_000 })
     // the zero address must be excluded in BOTH renderings: hex AND base58
     // (T9yD14… satisfied the patterns above vacuously — DEF-VM-1 lesson)
     await expect(lastValue).not.toContainText(/0x0{40}/)

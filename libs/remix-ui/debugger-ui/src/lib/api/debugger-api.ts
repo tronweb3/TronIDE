@@ -18,12 +18,13 @@
  */
 
 import Web3 from 'web3'
-import * as remixDebug from '@remix-project/remix-debug'
 import { CompilationOutput, Sources } from '../idebugger-api'
 import type { CompilationResult } from '@remix-project/remix-solidity-ts'
 import { isMissingTxReceiptError, missingTxReceiptResponse } from './receipt-normalization'
 import { debugTraceCapabilityForProvider } from '../debug-trace-capability'
-const { TransactionDebugger: Debugger } = remixDebug
+// Keep registration and provider capability checks on the startup path, but
+// load the trace engine only for debugging. Do not cache a rejected import.
+const loadDebuggerCore = () => import(/* webpackChunkName: "transaction-debugger-core" */ '@remix-project/remix-debug')
 
 export const DebuggerApiMixin = (Base) =>
   class extends Base {
@@ -74,6 +75,10 @@ export const DebuggerApiMixin = (Base) =>
       return await this.call('fileManager', 'getFile', path)
     }
 
+    async getEditorBreakpoints () {
+      return await this.call('editor', 'getBreakpoints')
+    }
+
     async setFile (path, content) {
       await this.call('fileManager', 'setFile', path, content)
     }
@@ -99,8 +104,11 @@ export const DebuggerApiMixin = (Base) =>
     }
 
     async fetchContractAndCompile (address, receipt) {
+      if (!receipt) throw new Error('transaction receipt unavailable')
+      const remixDebug = await loadDebuggerCore()
       const target = address && remixDebug.traceHelper.isContractCreation(address) ? receipt.contractAddress : address
       const targetAddress = target || receipt.contractAddress || receipt.to
+      if (!targetAddress) throw new Error('transaction contract address unavailable')
       const codeAtAddress = await this._web3.eth.getCode(targetAddress)
       const output = await this.call('fetchAndCompile', 'resolve', targetAddress, codeAtAddress, 'browser/.debug')
       if (output) {
@@ -110,6 +118,7 @@ export const DebuggerApiMixin = (Base) =>
     }
 
     async getDebugWeb3 () {
+      const remixDebug = await loadDebuggerCore()
       let web3
       let network
       try {
@@ -118,7 +127,7 @@ export const DebuggerApiMixin = (Base) =>
         web3 = this.web3()
       }
       if (!web3) {
-        const webDebugNode = remixDebug.init.web3DebugNode(network.name)
+        const webDebugNode = network && network.name ? remixDebug.init.web3DebugNode(network.name) : null
         web3 = !webDebugNode ? this.web3() : webDebugNode
       }
       remixDebug.init.extendWeb3(web3)
@@ -138,6 +147,7 @@ export const DebuggerApiMixin = (Base) =>
 
     async getTrace (hash) {
       if (!hash) return
+      const { TransactionDebugger: Debugger } = await loadDebuggerCore()
       const web3 = await this.getDebugWeb3()
       const currentReceipt = await web3.eth.getTransactionReceipt(hash)
       const debug = new Debugger({

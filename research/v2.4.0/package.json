@@ -1,0 +1,14 @@
+{
+  "name": "tronide-v240-conditional-research",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "probe:chain": "node chain-state/probe.mjs",
+    "test:zk": "npm run build --prefix zk && npm test --prefix zk",
+    "probe:zk": "npm run probe:nile --prefix zk"
+  },
+  "devDependencies": { "yjs": "13.6.32" }
+}

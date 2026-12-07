@@ -35,3 +35,38 @@ test.describe('Editor autosave', () => {
     await expect.poll(() => getEditorText(page), { timeout: 15_000 }).toContain(marker)
   })
 })
+
+test('emptying a saved file autosaves the empty bytes and survives reload', async ({ page }) => {
+  const { blockCompilerSources, readSavedFile } = await import('./helpers')
+  await blockCompilerSources(page)
+  await gotoHome(page)
+  await openStorage(page)
+  // First let the initial nonempty document settle, so an earlier debounce
+  // cannot accidentally save the later empty buffer on behalf of this edit.
+  await page.waitForTimeout(6_000)
+  await setEditorText(page, '')
+  await expect.poll(() => readSavedFile(page, 'contracts/1_Storage.sol'), { timeout: 10_000 }).toBe('')
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await page.locator('#workspacesSelect').waitFor({ timeout: 30_000 })
+  await openStorage(page)
+  await expect.poll(() => getEditorText(page)).toBe('')
+})
+
+test('returning to an editor tab does not accumulate change listeners', async ({ page }) => {
+  const { blockCompilerSources, createFile, readSavedFile } = await import('./helpers')
+  await blockCompilerSources(page)
+  await gotoHome(page)
+  await createFile(page, 'first.txt')
+  await createFile(page, 'second.txt')
+  await page.locator(treeItem('first.txt')).click()
+  const listeners = () => page.evaluate(() => (document.getElementById('input') as any).editor.session._eventRegistry.change.length)
+  const initial = await listeners()
+  for (let index = 0; index < 5; index++) {
+    await page.locator(treeItem('second.txt')).click()
+    await page.locator(treeItem('first.txt')).click()
+  }
+  expect(await listeners()).toBe(initial)
+  await setEditorText(page, 'one active edit')
+  await expect.poll(() => readSavedFile(page, 'first.txt'), { timeout: 10_000 }).toBe('one active edit')
+  expect(await readSavedFile(page, 'second.txt')).toBe('')
+})
