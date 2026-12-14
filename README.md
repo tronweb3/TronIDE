@@ -152,7 +152,7 @@ If you self-host or build from source, you can remove the `<script>` block refer
 
 ---
 
-## 6. License & Acknowledgements
+## 6. License & Acknowledgements.
 
 * **License (TronIDE modifications)**: TronIDE modifications and newly authored code are released under the **[Apache-2.0 License](./LICENSE)**. See [`NOTICE`](./NOTICE) for the consolidated attribution summary.
 * **Upstream**: This project is a fork of the [Remix Project](https://github.com/ethereum/remix-project). Upstream code retains its original licenses in-tree:
